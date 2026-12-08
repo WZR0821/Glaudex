@@ -15,8 +15,14 @@ const { isCredentialUsable, isRefreshTokenExpired, mergeRefreshedOAuth } = requi
 const { parseClaudeTimestamp, normalizeClaudeOfficialUsage, resolveClaudePlan } = require('./claude-usage');
 const { backfillFiles, settleDedupe } = require('./history-backfill');
 const {
+  cloudByDay: coworkCloudByDay,
+  cloudUsageByDay: coworkCloudUsageByDay,
   estimateSample: estimateCoworkSample,
+  findCycleRestart: findCoworkCycleRestart,
   mergeIntoDays: mergeCoworkIntoDays,
+  pendingCycleDrop: pendingCoworkCycleDrop,
+  segmentStartOf: coworkSegmentStartOf,
+  splitDays: splitCoworkDays,
   normalizeStore: normalizeCoworkStore,
   recordSample: recordCoworkSample,
   summarizeLocal: summarizeCoworkLocal
@@ -2296,28 +2302,64 @@ async function noteCoworkUsage() {
     }
     return;
   }
-  const local = windowStart ? summarizeCoworkLocal(entries, {
-    weekStart: windowStart,
-    weekEnd: Date.now(),
+  const now = Date.now();
+  const store = await ensureCoworkEstimate();
+  // 周中用了重置卡（3.0.6）：周额度在同一个周期里归零、各入口份额从 0 重算，本机用量也要从归零时刻算起，
+  // 不然每点合多少美元、Fable 倍数都会被归零前的本机用量带偏。归零从额度采样里认（recordUsageSample 已先记下这次读数）。
+  // 刚掉下来、还没有下一次读数确认的（也可能是读数抽风）：这次不记，等 5 分钟后的下一次。
+  if (windowStart && pendingCoworkCycleDrop(usageHistory.claude, { windowStart, resetAt: week.resetAt, now })) return;
+  const restartAt = windowStart
+    ? findCoworkCycleRestart(usageHistory.claude, { windowStart, resetAt: week.resetAt, now })
+    : null;
+  const segmentStart = windowStart ? coworkSegmentStartOf(store, { windowStart, restartAt }) : null;
+  const local = segmentStart ? summarizeCoworkLocal(entries, {
+    weekStart: segmentStart,
+    weekEnd: now,
     mixFrom: activityWindowStartTs(),
     costOf: entryCostUsd,
     isLocalCowork: (entry) => typeof entry.source === 'string' && entry.source.startsWith(`claude:${COWORK_SESSIONS_DIR}${path.sep}`)
   }) : null;
   const fable = (usage.extraWindows || []).find((item) => /fable|mythos/i.test(String(item?.name || '')) && !item.stale) || null;
-  const store = await ensureCoworkEstimate();
   const sample = estimateCoworkSample({ breakdown, weekly: week, fable, local, fableWeight: store.weight });
   if (!sample) return;
   const result = recordCoworkSample(store, {
     windowStart,
+    segmentStart,
     points: sample.points,
     fablePoints: sample.fablePoints,
-    day: formatLocalIsoDate(new Date()),
+    day: formatLocalIsoDate(new Date(now)),
+    at: now,
     calibration: sample.calibration,
-    learnedWeight: sample.learnedWeight
+    learnedWeight: sample.learnedWeight,
+    // 一次涨幅跨了几天（刚认出归零、应用关过）：按这几天周额度的涨幅减本机日志折出的点数分到各天。
+    shapeFor: (since) => coworkCloudUsageByDay({
+      samples: usageHistory.claude,
+      from: since,
+      to: now,
+      resetAt: week.resetAt,
+      entries,
+      costOf: entryCostUsd,
+      usdPerPoint: sample.calibration?.usdPerPoint,
+      weight: sample.calibration?.fableWeight || store.weight || 1
+    })
   });
-  if (!result.changed) return;
+  // 型号按天分（3.0.6，用户选的）：本周（或本次归零以来）的 Opus 分给周额度涨了、Fable 限额没跟着涨的那几天。
+  const usdPerPoint = sample.calibration?.usdPerPoint || store.latest?.usdPerPoint || null;
+  const splitChanged = splitCoworkDays(store, coworkCloudByDay({
+    samples: usageHistory.claude,
+    from: store.segment ?? store.window,
+    to: now,
+    resetAt: week.resetAt,
+    fableKey: fable?.name || null,
+    allowance: fable?.allowancePercent ?? null,
+    entries,
+    costOf: entryCostUsd,
+    usdPerPoint,
+    weight: store.latest?.fableWeight || store.weight || 1
+  }));
+  if (!result.changed && !splitChanged) return;
   await writeFileAtomic(COWORK_ESTIMATE_PATH, `${JSON.stringify(store)}\n`).catch(() => {});
-  if (result.daysChanged && isProviderEnabled('claude', settings.providerSettings)) refreshClaudeActivity().catch(() => {});
+  if ((result.daysChanged || splitChanged) && isProviderEnabled('claude', settings.providerSettings)) refreshClaudeActivity().catch(() => {});
 }
 
 // 把 Cowork 估算并进 Claude 的 Token 活动：近 30 天并进 days，更早的并进存档的 history.days。

@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`3.0.5`
+- 当前基线版本：`3.0.6`
 - 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
 - Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -468,6 +468,7 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
     按 x = y 算出的云端 Fable 点数不少于云端总点数时，云端全是 Fable，两条等式解出 x、y，记下倍数 r = x / y（`store.weight`，跨周保留）；
     否则 x = r·y（r 用学到的，没有就 1），按 Fable 限额算出云端的 Fable，分给 Cowork 的 Fable / Opus 两部分（3.0.5 起先算给 Cowork，见 6.12）。
     本机 Cowork（虚拟机）的用量按同样的比例折成点数，从官方 Cowork 点数里扣掉（它已经在本机日志里）。
+    「本周」的本机用量从周期开始算；本周期里用过重置卡（周额度归零）时从归零那一刻算（3.0.6，见 6.13）。
   - token：等价费用 ÷ 本机近 30 天同一类型号「每个 token 多少美元」（`summarizeLocal` 的 `mix`；Fable 约 1.18 美元 / 百万、Opus 约 0.45）。
     一类没用过时借另一类的比例。
   - 型号键：`glaudex:cowork-estimate:fable`（「Cowork · Fable」）、`…:opus`（「Cowork · Opus」）、
@@ -559,6 +560,47 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
      现在 `history-backfill.js` 的 `settleDedupe` 整轮读全才记 `dedupe`，读不全记 `dedupeTries`、下一轮再整份重读，连着 3 轮读不全就算了。
   4. 3.0.2 因价格表新增门槛翻倍的记录（同一条里新旧两套分档键都在），再读到时所有键都已存着，`tierSchemeChanged` 看不出来。
      现在存着的键自己重叠时（`tierKeysOverlap`），把和这次某个键区间重叠、又不是同一个键的旧键删掉，再逐键取大。本机真实存档里没有这种记录。
+
+### 6.13 3.0.6：周中用了重置卡，Cowork 估算从归零处重新记
+
+用户 12-08 问「为什么又不显示cowork用量了？」，看过排查结论后选「切到 Opus 修」。
+
+- **原因**：用户 12-04 23:45–23:58 用了重置卡，周额度 100% → 0、Fable 限额 46% → 0，但 `resets_at` 和 `seven_day_breakdown.window_started_at`
+  都没变（仍是 12-02 21:00 起的那一周）。各入口的份额也跟着从 0 重算（12-08 上午 Claude Code 62 + Cowork 13 + Duet 1 ≈ 周已用 75.7）。
+  3.0.5 只按周期开始时间认「新的一周」，认不出这次归零：
+  1. `recordSample` 只记比 `seen.total`（归零前的 13.83 点）多出来的部分，归零后 Cowork 从 0 涨到 12 点一点没记，7 天图 12-05 起没有 Cowork 段；
+  2. `noteCoworkUsage` 的本机用量从周期开始（12-02）算，官方点数却只从归零后算：每点美元从约 14 算成 33.9，
+     Fable 倍数从约 2.0 学成 2.63（存进 `weight`），12-02 那天（没有自己的倍数）的 Cowork 从约 3,670 万 token 缩成 2,642 万。
+- **认出归零**：`findCycleRestart(samples, { windowStart, resetAt, now })` 在额度采样（`usageHistory.claude`，`recordUsageSample` 已先记下这次读数）里找
+  同一周期（`weekReset` 相差 1 小时以内）中一次掉了 ≥ 10 点、而且下一次读数没弹回去的地方（单次读数抽风掉到 0 不算；刚掉下来、还没有下一次读数的等下次再认），
+  返回归零前最后一次读数的时间（那时多半已经用满停着）。采样压缩（24 小时前的压成 15 分钟一个）会保留归零前的峰值，时间不变。
+  最新一次读数刚掉了一大截、还没确认（`pendingCycleDrop`）时这次不记：官方份额已经从 0 重算，本机用量的起点却还是旧的，换算会把比例带偏。
+- **从归零处重新记**：`segmentStartOf(store, { windowStart, restartAt })` 取周期开始、这次认出的归零、存档里记着的本周期归零三者最晚的（采样历史丢了也不会退回周期开始）。
+  `noteCoworkUsage` 用它作本机用量的起点（`summarizeLocal` 的 `weekStart`），再传给 `recordSample` 的 `segmentStart`：
+  比存档的 `segment` 晚 1 小时以上就是一次新的归零——归零前的天按那时的 `latest.fableShare` 用 `freezeWeek` 定下来，`seen` 清零，`segment` 记下。换周时 `segment` 清空。
+- **补记摊回各天**：一次涨幅从上一次读数（`lastAt`，挪了 15 分钟以上才存）或这次从 0 记起的时间算起跨了几天（刚认出归零、应用关过几天、第一次看到某个周期），
+  `recordSample` 调 `shapeFor(since)` 拿各天的形状，按比例分到 `since` 那天到今天，都是 0 或算不出来就全记今天。
+  `cloudUsageByDay` 给形状：每天周额度涨了几点（整数百分比；归零处从 0 重涨，抖一下、抽风弹回不算），减去本机日志那天折出的点数（Fable 乘倍数）。总数仍以官方份额为准，形状只定分配。
+  补的天用这次的比例，已有自己比例的天不动。
+- **从 3.0.5 升级**：旧版认不出归零时，归零后 Cowork 涨过旧最高值的那一点已经记在归零之后的日子里（开发者本机 12-08 记了约 1.1 点，比例也是歪的）。
+  新版认出归零时先把归零那天之后的 `unsplit` 去掉，再按新读数整个重记，不会记两遍（测试 `upgrading from 3.0.5 after a mid-week reset`）。
+  自动修不了的：旧版归零后算出的 `latest.fableShare` 和 `weight` 是按偏了的比例算的，认出归零时归零前的日子按这个占比定下来，可能多一小段 Opus；
+  `weight` 下一次云端全是 Fable 时会重新学。开发者本机装机前手动把这两项改回了归零前（12-04）记下的值。
+- **真实数据核对**（隔离数据目录跑新代码）：认出 12-04 23:45:52 归零；每点 13.23 美元；12-02 回到 3,450 万 token；
+  归零后 14.04 点按天分成 12-05 0.42、12-06 0.09、12-07 4.35、12-08 9.19；下一次读数不重复认归零、新涨幅只记今天。
+  独立脚本按 3 小时分段对照：本机只用 Fable 的时段每美元扣的点数约是 Opus 的 2 倍（倍数 2.0 没错）；归零后云端 15.6 点里 Fable 约 11.5 点，
+  差的集中在 12-06 夜里、12-07 上午（周额度在涨、Fable 限额不动）。所以这周 Cowork 约 85% Fable、15% Opus（`fableShare` 0.85）；第一版按周分，今天也带 Opus 段，后来改成按天分（下一条）。
+- **型号按天分**（用户看过上面的核对后说「少量我用fable多一些，大量的一般用opus」，选了「按天分」）：
+  按周一个比例分，12-07 那次大任务（云端 5.13 点只有 0.29 点扣了 Fable 限额）被画成大半 Fable，12-08 上午全扣在 Fable 上的却带着 15% 的 Opus。
+  现在 Opus 一共多少仍按 `latest.fableShare` 算（总数不变），但 `splitDays(store, cloud)` 把它分给「周额度涨了、Fable 限额没跟着涨」超出误差的那几天：
+  `cloudByDay` 给每天 `all`（周额度涨幅 − 本机折出的点数）、`fable`（Fable 限额涨幅 × 它占周额度的比例 − 本机 Fable 折出的点数）、
+  `noise`（1.5 点 + 本机点数的 5%：周额度一天两头各差 0.5 点、Fable 限额折成周额度两头各差 0.25 点；第一版按 1 点，装机后 12-08 上午取整就冒出 0.25 点 Opus），Opus 按 `all − fable − noise` 的比例分，
+  每天最多分到它自己型号未定的点数，放不下的、或者哪天都看不出来的，按各天剩下的点数平摊（等于按周分）。
+  结果记在每天的 `share`（这一天型号未定的点数里 Fable 占多少）；`estimateForDay` 和换周 / 归零时的 `freezeWeek` 都先看它，没有才用 `latest.fableShare`。
+  `noteCoworkUsage` 每次读数后从本周期（或本次归零）开始重算一遍，比例变了 0.5% 以上才写存档、重画。
+  本机真实数据（隔离实例）：12-07 Fable 48% / Opus 52%（Opus 约 2.29 点、7,750 万 token），12-05、12-06、12-08 只有 Fable；下一次读数比例不跳。
+  Opus 每点折出的 token 约是 Fable 的 6 倍（每点美元高一倍、每个 token 便宜约三倍），所以 12-07 的 Opus 段看起来比点数显得大。
+- **没改的**：提醒（`checkUsageAlerts` 早就按「回落 ≥ 30」认新窗口）、额度曲线、周报。周报、节奏预测里按「本周」算的部分没查是否受周中归零影响。
 
 ## 7. 前台应用自动切换
 

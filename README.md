@@ -1,7 +1,7 @@
 # Glaudex
 
 > [!IMPORTANT]
-> **最新版 3.0.5 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+> **最新版 3.0.6 由 Claude Fable 5.2 + Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
 >
 > **3.0.0 起改名 Glaudex（原名 Codex Menu Meter）**：G 取自 GPT 和 Google，laude 取自 Claude，ex 取自 Codex。仓库地址也从 `WZR0821/Codex-Menu-Meter` 改成了 `WZR0821/Glaudex`，旧链接会自动跳转。
 
@@ -10,6 +10,10 @@
 Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code 与 Google（Antigravity）的剩余额度、重置时间和本地 Token 活动，以及 GPT 的模型雷达，支持 Touch Bar、手机查看和加密云同步。还可按需启用 Kimi / GLM Coding Plan 额度查询；Qwen 在当前版本中仅提供说明入口。
 
 > [!TIP]
+> **3.0.6 的变化：**
+> - **用过重置卡以后 Cowork 照样记**：重置卡会让 Claude 的周额度在同一周里归零，重置时间却不变。3.0.5 认不出这种归零，归零后的 Cowork 要先涨回原来的高度才会再记，换算比例也被带偏。现在从额度采样里认出周中归零，之后从 0 记起，本机用量也从归零那一刻算；补记跨了几天时按各天的云端用量摊回去。升级后会自动把本周漏记的补上。
+> - **Cowork 的 Fable / Opus 按天分**：每周 Opus 一共多少仍按官方读数算，但只分给「周额度涨了、Fable 周限额没跟着涨」的那几天（差 1.5 个点以内看作读数误差），不再每天切同样的比例；看不出来时照旧按周。
+>
 > **3.0.5 的变化：**
 > - **切换平台时面板不再变高变矮**：3.0.4 里型号多的平台（例如 Claude 有六个型号、两个 Cowork 各占两行），7 天图例比图表区高，把这一格撑高 8px，切到它或从 7 天切到 30 天时窗口跟着变。现在这一格只按 30 天格子的高度排，型号再多也只是图例收紧行距，还放不下就在图例栏里上下滚动。
 > - **Cowork 只写「Cowork · Fable」「Cowork · Opus」**：图例、悬停提示里不再带「云端·估算」，图例一项一行；展开「统计详情」时，按模型的拆分里有 Cowork 就在下面注一句它是按官方各入口用量估算的。
@@ -44,7 +48,7 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 
 | 平台 | 当前版本 | 开发者 | 许可 |
 |---|---|---|---|
-| macOS（Intel / Apple Silicon） | 3.0.5 | Jerry Wong | [MIT](LICENSE) |
+| macOS（Intel / Apple Silicon） | 3.0.6 | Jerry Wong | [MIT](LICENSE) |
 
 ## 主要功能
 
@@ -189,6 +193,7 @@ npm run qa:cloud
 
 ## 版本记录
 
+- **3.0.6**：周中用了重置卡（周额度同一周里归零、重置时间不变）以后 Cowork 照样记：从额度采样认出归零，之后从 0 记起、本机用量从归零时算起，补记跨天时按各天云端用量摊回；Cowork 的 Fable / Opus 改成按天分，每周 Opus 总数不变、只分给周额度涨了而 Fable 周限额没跟着涨的日子。[发布记录](docs/RELEASE-3.0.6.md)
 - **3.0.5**：切换平台或 7 天 / 30 天时面板不再变高（Token 活动那一格只按 30 天格子的高度排，型号多时图例收紧或在栏内滚动）；Cowork 的名称去掉「云端·估算」，改在展开的统计详情里注明是估算；云端 Cowork 估算在本机日志读完前不记、按份额的取整误差判断是否全是 Fable、云端的 Fable 先算给 Cowork、Opus 只算超出误差的部分、本周按最新占比整周一起分；Claude 历史去重重读要整轮读全才算完成；3.0.2 翻倍的分档记录再读到时修回来。[发布记录](docs/RELEASE-3.0.5.md)
 - **3.0.4**：7 天直方图的型号图例改成竖排在柱区右边（和额度曲线一样、左边缘对齐），Token 活动区域调高 20px，柱子约高一倍；长型号名折行，Cowork 的「云端·估算」写成第二行小字。手机页面 414 宽及以上同样排，更窄的手机图例仍在上面。[发布记录](docs/RELEASE-3.0.4.md)
 - **3.0.3**：云端 Cowork 的估算按 Fable / Opus 分开换算（3.0.2 按 Opus 的比例算，Fable 的 token 高估好几倍）；30 天视图的型号颜色和 7 天一致；设置改成两级展开、默认一屏放完；修了价格表新增分档时当天用量翻倍、Claude 历史跨文件重复计数、设置保存失败后重试写回旧值、改名迁移先于单实例检查、GPT 额度沿用上一周期数字等问题。[发布记录](docs/RELEASE-3.0.3.md)
