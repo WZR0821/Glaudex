@@ -100,7 +100,13 @@ function normalizeClaudeOfficialUsage(raw, { planType = null } = {}) {
   const limits = Array.isArray(raw?.limits) ? raw.limits.filter((limit) => limit && typeof limit === 'object') : [];
   const limitOfKind = (kind) => limits.find((limit) => limit.kind === kind);
   const primary = normalizeClaudeWindow(raw?.five_hour) || normalizeClaudeWindow(limitOfKind('session'));
-  const secondary = normalizeClaudeWindow(raw?.seven_day) || normalizeClaudeWindow(limitOfKind('weekly_all'));
+  const weeklyAll = normalizeClaudeWindow(limitOfKind('weekly_all'));
+  const secondary = normalizeClaudeWindow(raw?.seven_day) || weeklyAll;
+  if (secondary && secondary.usedPrecise === undefined && weeklyAll?.usedPrecise !== undefined
+    && secondary.usedPercent === weeklyAll.usedPercent && secondary.resetAt && weeklyAll.resetAt
+    && Math.abs(secondary.resetAt - weeklyAll.resetAt) < 1000) {
+    secondary.usedPrecise = weeklyAll.usedPrecise;
+  }
   if (!primary && !secondary) return null;
 
   const extraWindows = [];

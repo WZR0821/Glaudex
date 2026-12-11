@@ -1,33 +1,35 @@
 'use strict';
 
-// Cowork（云端）用量估算（3.0.2 起；3.0.3 起按型号拆开）。
+// 云端用量估算：对话、Cowork 等不在本机留日志的入口，合成一项（3.0.8）。
 //
-// 在云端跑的 Cowork 不在本机留日志，官方用量接口只给百分比：
-//   - seven_day_breakdown：本周各入口（Claude Code、对话、Cowork…）各占本周用量的百分比；
-//   - limits[] 里 Fable 的周限额（精确到一位小数）和 weekly_scoped_shares 里它占周额度的比例（目前 50%）。
+// 这些入口在云端跑，本机没有记录，官方用量接口只给百分比：
+//   seven_day_breakdown：本周各入口（Claude Code、对话、Cowork、Claude Duet、其他）各占本周用量的百分比（整数）。
 // 换算办法（下面的「点」= 周额度的 1%）：
-//   1. Cowork 的点数 = Cowork 份额 × 周已用的精确百分比，减去本机 Cowork（虚拟机里跑的、本机有日志）折出的点数；
-//   2. 等价费用：本机 Claude Code 这一周的等价 API 费用 ÷ 官方给 Claude Code 的点数 = 每点多少美元，
-//      额度大体按等价费用扣（实测 12-02、12-03 两次读数和这个假设相差在 1 个点以内）；
-//   3. 型号：Fable 限额折成周额度的点数，减去本机（Claude Code + 本机 Cowork）Fable 用掉的，剩下的就是云端各入口用的 Fable，
-//      先算给 Cowork（3.0.5 起；以前按 Cowork 在云端各入口里的占比摊），Cowork 里不够的算 Opus（Cowork 只有这两种型号可选）；
-//   4. token 数：等价费用 ÷ 本机近 30 天同一型号「每个 token 多少美元」。Fable 单价是 Opus 的两倍、
-//      缓存读取占比也不同，本机实测每个 token 的费用约是 Opus 的 2.6 倍，所以必须分型号换算；
-//      3.0.2 一律按 Opus 的比例换算，Fable 的 token 数会高估两三倍。
-// 都是估算：份额是取整后的整数，每次读数有 ±0.5% 的误差。
-// 型号按周分（3.0.5）：本周的点数按本周最新一次读数的 Fable 占比整周一起分，换周时按上一周最后的占比定下来。
-// 型号按天分（3.0.6）：Opus 一共多少仍按本周的占比，但分给周额度涨了、Fable 限额没跟着涨的那几天（splitDays）；看不出来时照旧按周。
+//   1. 云端的点数 = Claude Code 以外各入口的份额 × 周已用的精确百分比，加起来，
+//      再减去本机 Cowork（虚拟机里跑的、本机有日志，官方算在 Cowork 里）折出的点数；
+//   2. 每点多少美元：本机 Claude Code 这一周的等价 API 费用 ÷ 官方给 Claude Code 的点数
+//      （Fable 每美元扣的额度约是其他型号的 2 倍，按存档里学到的倍数折，没学到过按 2）；
+//   3. token 数：点数 × 本机 Claude Code 这一周「每点多少 token」。云端这一段在图里占的高度，
+//      大致就是它占周额度的比例，和本机的柱子可以直接比。
+// 都是估算：份额是取整后的整数，每次读数有 ±0.5% × 周已用 的误差。
+//
+// 沿革：
+//   3.0.2 只算 Cowork 一行；3.0.3–3.0.7 再拆成 Fable / Opus 两段（按周分、按天分、留不留余量，改了四版）。
+//   3.0.8：用户说的用量一直在「对话」那一行（12-11 本周对话占 12%、约 10 点，Cowork 是 0%），应用只盯 Cowork，
+//   所以一直不显示、不更新。改成 Claude Code 以外的入口全算，合成一项，不再分型号（用户原话「只显示综合的用量，不分模型了」）。
+//   以前存档里分好型号的天照旧按当时的比例折 token（数字不变），显示时并成一项。
 // 周中归零（3.0.6）：用了重置卡，周额度会在同一个周期里掉回 0，重置时间和周期开始时间都不变，各入口的份额也从 0 重新算。
-//   从额度采样里认出来（findCycleRestart），归零前的点数按那时的占比定下来，之后从 0 记起；本机用量也从归零时刻算起，
-//   不然换算比例把归零前的本机用量也算进去（本机 12-04 用了重置卡，每点美元从 14 被算成 34，Cowork 一点没记）。
-// 补记摊回各天（3.0.6）：一次读数比上一次多出来的点数，要是跨了几天（应用关着、刚认出归零），
-//   按这几天周额度的涨幅减去本机日志折出的点数分到各天（cloudUsageByDay），不再全记在今天。
+//   从额度采样里认出来（findCycleRestart），之后从 0 记起；本机用量也从归零时刻算起，不然换算比例把归零前的本机用量也算进去。
+// 补记摊回各天（3.0.6）：一次读数比上一次多出来的点数，要是跨了几天（应用关着、刚认出归零、刚升级），
+//   按这几天周额度的涨幅减去本机日志折出的点数分到各天（cloudUsageByDay），不全记在今天。
 
 const COWORK_MODEL_KEY = 'glaudex:cowork-estimate';
-const COWORK_FABLE_KEY = `${COWORK_MODEL_KEY}:fable`;
-const COWORK_OPUS_KEY = `${COWORK_MODEL_KEY}:opus`;
-const STORE_VERSION = 2;
+// 本机有日志的入口：它的用量已经在 Token 活动里，不算云端。
+const LOCAL_SURFACE_KEY = 'claude_code';
+const STORE_VERSION = 3;
 const MIN_CALIBRATION_POINTS = 0.5;
+// Fable 每美元扣的额度是其他型号的几倍：存档里没有学到过的倍数时用（本机 12 月几次解出来 1.86–2.2）。
+const DEFAULT_FABLE_WEIGHT = 2;
 const WINDOW_TOLERANCE_MS = 10 * 60 * 1000;
 // 周中归零：同一个周期里周额度一次掉了这么多点、下一次读数没有弹回去，才算用了重置卡（单次读数抽风掉到 0 不算）。
 const RESTART_DROP_POINTS = 10;
@@ -35,6 +37,8 @@ const RESTART_DROP_POINTS = 10;
 const RESTART_TOLERANCE_MS = 60 * 60 * 1000;
 // lastAt 挪动这么多才写存档：每 5 分钟读一次额度，不必每次都写。
 const LAST_AT_SAVE_MS = 15 * 60 * 1000;
+// 整数读数重建曲线时，两次读数隔这么久以内的跳变才当成「刚过整数」。
+const TICK_GAP_MS = 15 * 60 * 1000;
 const MAX_DAYS = 800;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -49,6 +53,7 @@ function positive(value) {
   return number !== null && number > 0 ? number : null;
 }
 
+// 以前分型号时的两个名字（glaudex:cowork-estimate:fable / :opus）也认，旧的快照里可能还有。
 function isCoworkKey(name) {
   return typeof name === 'string' && (name === COWORK_MODEL_KEY || name.startsWith(`${COWORK_MODEL_KEY}:`));
 }
@@ -58,15 +63,69 @@ function modelClass(model) {
   return /fable|mythos/i.test(String(model || '')) ? 'fable' : 'other';
 }
 
-// 某个入口占周额度的点数：优先用份额 × 周已用的精确百分比（两位小数），没有再用接口给的整数。
-function surfacePoints(breakdown, weeklyWindow, key) {
-  const row = (Array.isArray(breakdown?.rows) ? breakdown.rows : []).find((item) => item?.key === key);
-  if (!row) return null;
-  const share = finite(row.sharePercent);
+function rowPoints(row, weeklyWindow) {
+  const share = finite(row?.sharePercent);
   const used = finite(weeklyWindow?.usedPrecise ?? weeklyWindow?.usedPercent);
   if (share !== null && used !== null) return Math.max(0, (share / 100) * used);
-  const ofLimit = finite(row.limitPercent);
+  const ofLimit = finite(row?.limitPercent);
   return ofLimit === null ? null : Math.max(0, ofLimit);
+}
+
+// 将入口明细与同一时刻的周额度配对。接口若返回了较早的明细，直接使用
+// 明细自身的绝对点数，避免把当时的份额乘上现在的周用量。
+function cloudObservation(usage, fetchedAt, history) {
+  const breakdown = usage?.surfaceBreakdown;
+  const week = usage?.secondaryWindow;
+  if (!breakdown?.rows?.length || !week || week.stale || !positive(fetchedAt)) return null;
+  const windowStart = breakdown.windowStart || (week.resetAt && week.resetAt - 7 * 86_400_000);
+  const at = Math.min(breakdown.asOf || fetchedAt, fetchedAt);
+  if (!windowStart || at < windowStart || (week.resetAt && at >= week.resetAt)) return null;
+  const delayed = fetchedAt - at > 5 * 60_000;
+  const samples = history.filter((sample) => sample.t <= at);
+  let weekly = week;
+  if (delayed) {
+    weekly = {};
+    if (breakdown.rows.some((row) => finite(row.limitPercent) === null)) {
+      const nearby = samples.findLast((sample) => sample.t >= windowStart && at - sample.t <= 5 * 60_000
+        && finite(sample.week) !== null && sameCycleSample(sample, week.resetAt));
+      if (!nearby) return null;
+      weekly = { usedPrecise: nearby.wp, usedPercent: nearby.week };
+    }
+  }
+  if (!delayed && samples.at(-1)?.t !== at) {
+    samples.push({ t: at, week: week.usedPercent, wp: week.usedPrecise, weekReset: week.resetAt });
+  }
+  return { breakdown, weekly, windowStart, at, samples, resetAt: week.resetAt };
+}
+
+// 某个入口占周额度的点数：优先用份额 × 周已用的精确百分比，没有再用接口给的整数。
+function surfacePoints(breakdown, weeklyWindow, key) {
+  const row = (Array.isArray(breakdown?.rows) ? breakdown.rows : []).find((item) => item?.key === key);
+  return row ? rowPoints(row, weeklyWindow) : null;
+}
+
+// 云端各入口（Claude Code 以外的每一行：对话、Cowork、Claude Duet、其他，以后多出来的也算）加起来占周额度的点数。
+// 没有各入口的数据返回 null；只有 Claude Code 一行就是 0。
+function cloudSurfacePoints(breakdown, weeklyWindow, lowerBound = false) {
+  const rows = Array.isArray(breakdown?.rows) ? breakdown.rows : [];
+  if (!rows.length) return null;
+  let sum = 0;
+  for (const row of rows) {
+    if (!row || row.key === LOCAL_SURFACE_KEY) continue;
+    const points = rowPoints(row, weeklyWindow);
+    if (points !== null) {
+      // 整数份额有半个百分比的舍入空间。只增加周总量也可能推高乘积。
+      const used = finite(weeklyWindow?.usedPrecise ?? weeklyWindow?.usedPercent);
+      const roundedShare = Number.isInteger(row.sharePercent);
+      let margin = 0;
+      if (lowerBound) {
+        if (used !== null && roundedShare) margin = used / 200;
+        else if ((row.sharePercent == null || used === null) && Number.isInteger(row.limitPercent)) margin = 1;
+      }
+      sum += Math.max(0, points - margin);
+    }
+  }
+  return sum;
 }
 
 function emptyBucket() {
@@ -80,9 +139,9 @@ function emptyPair() {
 /**
  * 本机日志里换算要用的几个数：
  *   code        本周 Claude Code 的等价费用和 token（按型号两类）
- *   coworkLocal 本周本机 Cowork（虚拟机）的等价费用和 token——官方把它算在 Cowork 里，要从 Cowork 的点数里扣掉
- *   mix         近 30 天两类型号各自的等价费用和 token，用来把费用折回 token
- * 没有价格的记录（costOf 返回 null）不算：它们的费用是未知的。
+ *   coworkLocal 本周本机 Cowork（虚拟机）的等价费用和 token——官方把它算在 Cowork 里，要从云端的点数里扣掉
+ *   mix         近 30 天两类型号各自的等价费用和 token（以前分好型号的天折 token 用）
+ * 未定价记录仍有真实 token，但含有它的费用合计不能用于换算。
  */
 function summarizeLocal(entries, { weekStart, weekEnd = Infinity, mixFrom = -Infinity, costOf, isLocalCowork = () => false }) {
   const out = { code: emptyPair(), coworkLocal: emptyPair(), mix: emptyPair() };
@@ -92,16 +151,17 @@ function summarizeLocal(entries, { weekStart, weekEnd = Infinity, mixFrom = -Inf
     const inWeek = weekStart !== null && weekStart !== undefined && ts >= weekStart && ts <= weekEnd;
     if (!inWeek && ts < mixFrom) continue;
     const cost = costOf(entry);
-    if (cost === null || cost === undefined || !Number.isFinite(Number(cost))) continue;
+    const priced = cost !== null && cost !== undefined && Number.isFinite(Number(cost));
     const tokens = Math.max(0, Number(entry.tokens) || 0);
     const kind = modelClass(entry.model);
-    if (ts >= mixFrom) {
+    if (ts >= mixFrom && ts <= weekEnd && priced) {
       out.mix[kind].usd += Number(cost);
       out.mix[kind].tokens += tokens;
     }
     if (inWeek) {
       const target = isLocalCowork(entry) ? out.coworkLocal : out.code;
-      target[kind].usd += Number(cost);
+      if (priced) target[kind].usd += Number(cost);
+      else if (tokens > 0) target.unpriced = true;
       target[kind].tokens += tokens;
     }
   }
@@ -128,7 +188,6 @@ function cycleSamples(samples, { from = -Infinity, to = Infinity, resetAt = null
 }
 
 // 归零后第一次读数的下标：比前一次少 RESTART_DROP_POINTS 以上，而且后一次也没弹回去。
-// valueOf 取要看的那条曲线（默认周已用；Fable 限额用 ex 里的值，没有的读数跳过）。
 function restartIndexes(list, valueOf = (sample) => finite(sample.week)) {
   const out = new Set();
   const points = list.map((sample, index) => [index, valueOf(sample)]).filter(([, value]) => value !== null);
@@ -141,34 +200,114 @@ function restartIndexes(list, valueOf = (sample) => finite(sample.week)) {
   return out;
 }
 
-// 一条累计曲线每天涨了多少：归零处从 0 重涨，取整往下抖、抽风弹回都不算，回到原来的高度也不重复算。
-function growthByDay(list, start, valueOf) {
-  const restarts = restartIndexes(list, valueOf);
-  const out = {};
-  let level = null;
-  for (const [index, sample] of list.entries()) {
-    const value = valueOf(sample);
-    if (value === null) continue;
-    const t = Number(sample.t);
-    if (t <= start) {
-      level = value;
-      continue;
+/**
+ * 一条累计曲线每天涨了多少：{ 天: 涨了多少 }，只含涨了的天。
+ * valueOf 取值（有小数用小数）；exactOf 这次读数是不是官方的小数（3.0.7 起采样里另存，以前只有整数）。
+ *
+ * 重建：官方的整数是向上取整的（85.3% 给 86），一次读数只说明真实值在 (n − 1, n]，直接拿整数相减，一天两头最多差 1 点。
+ * 但整数刚跳上去的那次读数（上一次还是 n − 1，五分钟以后是 n），真实值刚过 n − 1：这些「跳变」几乎是准的。
+ * 所以用小数读数和跳变点作锚点（相隔超过 TICK_GAP_MS、或一次跳了不止 1 的，只知道在这一格里，取 n − 0.5），
+ * 锚点之间按时间线性插，再夹在前后读数给的范围里；一天的涨幅 = 当天结束时的值 − 开始时的值。
+ * 归零（restartIndexes）处分段：新的一段从归零前那次读数的时间、值 0 起算，各段的涨幅接着累加。
+ * 夹在小数中间、偶尔缺小数的读数跳过（累计曲线少一个点不丢总数）。
+ */
+function growthByDay(list, start, valueOf, exactOf = () => false) {
+  const valued = list.filter((sample) => valueOf(sample) !== null);
+  const exactAt = valued.map((sample) => Boolean(exactOf(sample)));
+  const firstExact = exactAt.indexOf(true);
+  const lastExact = exactAt.lastIndexOf(true);
+  const kept = valued.filter((_, index) => exactAt[index] || index < firstExact || index > lastExact || firstExact === -1);
+  const growth = {};
+  if (!kept.length) return growth;
+  const restarts = restartIndexes(kept, valueOf);
+
+  // 分段：每段 { samples: [{ t, value, exact }], anchors: [{ t, value, exact }] }
+  const segments = [];
+  for (const [index, sample] of kept.entries()) {
+    const point = { t: Number(sample.t), value: valueOf(sample), exact: Boolean(exactOf(sample)) };
+    if (!segments.length || restarts.has(index)) {
+      const from = segments.length ? { t: Number(kept[index - 1].t), value: 0, exact: true } : null;
+      segments.push({ samples: from ? [from] : [], anchors: [] });
     }
-    let grew = 0;
-    if (level === null) level = value;
-    else if (restarts.has(index)) {
-      grew = value;
-      level = value;
-    } else {
-      grew = Math.max(0, value - level);
-      level = Math.max(level, value);
-    }
-    if (grew > 0) {
-      const day = localDay(t);
-      out[day] = (out[day] || 0) + grew;
-    }
+    segments[segments.length - 1].samples.push(point);
   }
-  return out;
+  for (const segment of segments) {
+    let high = null;
+    let highAt = null;
+    for (const point of segment.samples) {
+      if (point.exact) {
+        segment.anchors.push({ t: point.t, value: point.value, exact: true });
+      } else if (high === null) {
+        segment.anchors.push({ t: point.t, value: Math.max(0, point.value - 0.5), exact: false });
+      } else if (point.value - 1 >= high - 1e-9) {
+        const tight = point.value - high <= 1 + 1e-9 && point.t - highAt <= TICK_GAP_MS;
+        segment.anchors.push({ t: point.t, value: Math.max(0, point.value - (tight ? 1 : 0.5)), exact: false });
+      }
+      if (high === null || point.value >= high) high = point.value;
+      highAt = point.t;
+    }
+    // 锚点不往回走：整数推出来的锚点不高于它后面的小数读数（小数为准），然后从前往后取不减。
+    let cap = Infinity;
+    for (let index = segment.anchors.length - 1; index >= 0; index -= 1) {
+      const anchor = segment.anchors[index];
+      if (anchor.exact) cap = Math.min(cap, anchor.value);
+      else anchor.value = Math.min(anchor.value, cap);
+    }
+    let top = -Infinity;
+    for (const anchor of segment.anchors) {
+      top = Math.max(top, anchor.value);
+      anchor.value = top;
+    }
+    segment.start = segment.samples[0].t;
+    segment.end = segment.samples[segment.samples.length - 1].t;
+  }
+
+  // 一段里某一刻的值：锚点之间线性插，再夹在前后读数给的范围里。
+  const valueAt = (segment, t) => {
+    const { anchors, samples } = segment;
+    let value;
+    if (!anchors.length) value = 0;
+    else if (t <= anchors[0].t) value = anchors[0].value;
+    else if (t >= anchors[anchors.length - 1].t) {
+      // 最后一个锚点以后又有整数读数、没再跳：只知道在那一格里，取中间（不然一直停在跳变那一刻的值，少算最多 1 点）。
+      const lastAnchor = anchors[anchors.length - 1];
+      const latest = [...samples].reverse().find((point) => point.t <= t);
+      value = latest && !latest.exact && latest.t > lastAnchor.t ? Math.max(lastAnchor.value, latest.value - 0.5) : lastAnchor.value;
+    } else {
+      const after = anchors.findIndex((anchor) => anchor.t >= t);
+      const left = anchors[after - 1];
+      const right = anchors[after];
+      value = right.t === left.t ? right.value : left.value + ((right.value - left.value) * (t - left.t)) / (right.t - left.t);
+    }
+    const before = [...samples].reverse().find((point) => point.t <= t);
+    const after = samples.find((point) => point.t >= t);
+    const low = before ? (before.exact ? before.value : before.value - 1) : -Infinity;
+    const high = after ? after.value : Infinity;
+    if (low <= high) value = Math.min(high, Math.max(low, value));
+    return value;
+  };
+  // 从最早的读数起累计涨了多少（跨归零接着加）。
+  const total = (t) => {
+    let sum = 0;
+    for (const segment of segments) {
+      if (t <= segment.start) break;
+      sum += valueAt(segment, Math.min(t, segment.end)) - valueAt(segment, segment.start);
+      if (t <= segment.end) break;
+    }
+    return sum;
+  };
+
+  const last = segments[segments.length - 1].end;
+  if (!(last > start)) return growth;
+  const first = Math.max(start, segments[0].start);
+  for (let dayStart = startOfLocalDay(first); dayStart < last; dayStart = nextLocalDay(dayStart)) {
+    const from = Math.max(first, dayStart);
+    const to = Math.min(last, nextLocalDay(dayStart));
+    if (!(to > from)) continue;
+    const grew = total(to) - total(from);
+    if (grew > 1e-9) growth[localDay(from)] = grew;
+  }
+  return growth;
 }
 
 /**
@@ -210,261 +349,100 @@ function segmentStartOf(store, { windowStart, restartAt = null } = {}) {
 }
 
 /**
- * 一段时间里按天的云端用量（点，3.0.6）：
- *   all   每天周额度涨了几点，减去本机日志那天折出的点数；
- *   fable 每天 Fable 限额涨了几点（按它占周额度的比例折成周额度的点），减去本机 Fable 那天折出的点数；不知道就 null；
- *   noise 这一天的读数误差：周额度和 Fable 限额都是整数百分比，周额度一天两头各差 0.5 点、Fable 限额折成周额度两头各差 0.25 点，
- *         合起来最多 1.5 点；本机折出的点数按 5% 算。按 1 点算时，12-08 上午取整就冒出 0.25 点假的 Opus。
- * 只用来定形状（补记分到哪几天、每周的 Opus 分到哪几天），总数仍以官方的份额为准。
- * @param samples 额度采样 [{ t, week, weekReset, ex }]；from / to 毫秒；resetAt 本周期的重置时间
- * @param fableKey 采样 ex 里 Fable 限额的名字（如 'Fable'）；allowance 它占周额度的百分比（如 50）
+ * 一段时间里按天的云端用量（点）：每天周额度涨了几点，减去本机日志那天折出的点数。{ 'YYYY-MM-DD': 点数 }，只含大于 0 的天。
+ * 只用来定形状（一次补记的点数分到哪几天），总数仍以官方的份额为准。
+ * @param samples 额度采样 [{ t, week, wp, weekReset }]（wp 是官方的小数，3.0.7 起才有）；from / to 毫秒；resetAt 本周期的重置时间
  * @param entries 本机日志；costOf 费用；usdPerPoint 其他型号每点多少美元，没有就不扣本机；weight Fable 倍数
- * @returns { 'YYYY-MM-DD': { all, fable, noise } }
  */
-function cloudByDay({
-  samples, from, to = Infinity, resetAt = null, fableKey = null, allowance = null, entries = [], costOf = () => null, usdPerPoint = null, weight = 1
-}) {
+function cloudUsageByDay({ samples, from, to = Infinity, resetAt = null, entries = [], costOf = () => null, usdPerPoint = null, weight = null }) {
   const start = finite(from);
   if (start === null) return {};
   const list = cycleSamples(samples, { to, resetAt });
-  const weekly = growthByDay(list, start, (sample) => finite(sample.week));
-  const share = positive(allowance);
-  const fableGrowth = fableKey && share
-    ? growthByDay(list, start, (sample) => finite(sample.ex?.[fableKey]))
-    : null;
+  const weekly = growthByDay(list, start, (sample) => finite(sample.wp) ?? finite(sample.week), (sample) => finite(sample.wp) !== null);
   const local = {};
   const perPoint = positive(usdPerPoint);
   if (perPoint) {
-    const r = positive(weight) ? clampWeight(weight) : 1;
+    const r = fableWeightOf(weight);
     for (const entry of entries || []) {
       const ts = finite(entry?.ts);
       if (ts === null || ts <= start || ts > to) continue;
       const cost = finite(costOf(entry));
       if (cost === null || cost <= 0) continue;
       const day = localDay(ts);
-      const bucket = local[day] || (local[day] = { all: 0, fable: 0 });
-      const isFable = modelClass(entry.model) === 'fable';
-      const points = (cost * (isFable ? r : 1)) / perPoint;
-      bucket.all += points;
-      if (isFable) bucket.fable += points;
+      local[day] = (local[day] || 0) + (cost * (modelClass(entry.model) === 'fable' ? r : 1)) / perPoint;
     }
   }
   const out = {};
-  for (const day of new Set([...Object.keys(weekly), ...Object.keys(fableGrowth || {})])) {
-    const mine = local[day] || { all: 0, fable: 0 };
-    out[day] = {
-      all: round3((weekly[day] || 0) - mine.all),
-      fable: fableGrowth ? round3(((fableGrowth[day] || 0) * share) / 100 - mine.fable) : null,
-      noise: round3(1.5 + 0.05 * mine.all)
-    };
+  for (const [day, grew] of Object.entries(weekly)) {
+    const cloud = round3(grew - (local[day] || 0));
+    if (cloud > 0.005) out[day] = cloud;
   }
   return out;
-}
-
-// 补记分到各天用的形状：只要云端总用量，{ 'YYYY-MM-DD': 点数 }，只含大于 0 的天。
-function cloudUsageByDay(options) {
-  const out = {};
-  for (const [day, value] of Object.entries(cloudByDay(options))) {
-    if (value.all > 0.005) out[day] = value.all;
-  }
-  return out;
-}
-
-// 把 amount 按 weight 分给各项，每项最多 room，分满的项不再分、剩下的按其余的 weight 再分。返回 { out, left }。
-function allocate(amount, items) {
-  const out = Object.fromEntries(items.map((item) => [item.key, 0]));
-  let left = amount;
-  let open = items.filter((item) => item.weight > 0 && item.room > 0);
-  while (left > 1e-9 && open.length) {
-    const sum = open.reduce((total, item) => total + item.weight, 0);
-    const full = open.filter((item) => out[item.key] + (left * item.weight) / sum >= item.room - 1e-9);
-    if (!full.length) {
-      for (const item of open) out[item.key] += (left * item.weight) / sum;
-      left = 0;
-      break;
-    }
-    for (const item of full) {
-      left -= item.room - out[item.key];
-      out[item.key] = item.room;
-    }
-    open = open.filter((item) => !full.includes(item));
-  }
-  return { out, left: Math.max(0, left) };
-}
-
-/**
- * 型号按天分（3.0.6，用户 12-08 选的「按天分」）：本周（或本次归零以来）型号未定的点数里，Opus 一共多少仍按本周最新的 Fable 占比算，
- * 但分给「周额度涨了、Fable 限额没跟着涨」超出误差的那几天（cloudByDay 的 all − fable − noise），而不是每天都切同样的比例。
- * 用户的习惯是零碎的用 Fable、大任务用 Opus：本机 12-07 一次大任务 4.85 点几乎没扣 Fable 限额，12-08 上午 10 点多全扣在 Fable 上，
- * 按周一个比例分，两天都画反了。看不出哪天用了 Opus（都在误差以内、或者没有 Fable 限额的曲线）时，照旧每天按同一个比例。
- * 结果记在每一天的 share（这一天型号未定的点数里 Fable 占多少），estimateForDay 和换周时的 freezeWeek 都按它。
- * @returns 有没有哪天的比例变了（变了要写存档、重画 Token 活动）
- */
-function splitDays(store, cloud) {
-  const share = finite(store?.latest?.fableShare);
-  const days = Object.entries(store?.days || {}).filter(([, entry]) => entry.unsplit > 0);
-  if (share === null || !days.length) return false;
-  const total = days.reduce((sum, [, entry]) => sum + entry.unsplit, 0);
-  const opus = (1 - Math.min(1, Math.max(0, share))) * total;
-  const evidence = (day) => {
-    const value = cloud?.[day];
-    if (!value || finite(value.fable) === null) return 0;
-    return Math.max(0, Math.max(0, value.all) - Math.max(0, value.fable) - Math.max(0, value.noise || 0));
-  };
-  const first = allocate(opus, days.map(([day, entry]) => ({ key: day, weight: evidence(day), room: entry.unsplit })));
-  // 有 Opus 迹象的天放不下（或者哪天都看不出来）的，按各天剩下的点数平摊。
-  const rest = allocate(first.left, days.map(([day, entry]) => {
-    const room = entry.unsplit - first.out[day];
-    return { key: day, weight: room, room };
-  }));
-  let changed = false;
-  for (const [day, entry] of days) {
-    const next = Math.round((1 - (first.out[day] + rest.out[day]) / entry.unsplit) * 10000) / 10000;
-    const clamped = Math.min(1, Math.max(0, next));
-    if (finite(entry.share) === null || Math.abs(entry.share - clamped) > 0.005) changed = true;
-    entry.share = clamped;
-  }
-  return changed;
-}
-
-/**
- * 一次官方读数加上本机汇总，算出这一刻云端 Cowork 的点数、其中 Fable 的点数和换算比例。
- *
- * 未知数是两类型号「每点多少美元」和云端用了多少 Fable，已知两条等式（x、y 是 Fable、其他型号每美元扣几点）：
- *   Claude Code 的点数 = 本机 Fable 费用·x + 本机其他型号费用·y
- *   Fable 限额折成的点数 = 本机 Fable 费用（含本机 Cowork）·x + 云端的 Fable 点数
- * 少一条，所以分两种情况：
- *   - 云端全是 Fable（按 x = y 算出来的云端 Fable 已经不少于云端总点数时就是这样）：解出 x、y，
- *     同时记下 Fable 的倍数 r = x / y（本机 12-02、12-03 两次读数解出其他型号都是 13.94 美元一点，Fable 约 1.9 倍）；
- *   - 云端有一部分不是 Fable：x = r·y，r 用以前解出来的（从没解出过就按 1），云端的 Fable 先算给 Cowork，不够的部分算 Opus。
- * @param breakdown   normalizeClaudeSurfaceBreakdown 的结果
- * @param weekly      周额度窗口（usedPrecise / usedPercent、resetAt）
- * @param fable       Fable 的周限额窗口（usedPrecise / usedPercent、allowancePercent、resetAt），没有就 null
- * @param local       summarizeLocal 的结果，没有就 null
- * @param fableWeight 以前解出来的 Fable 倍数，没有就 null
- * @returns { points, fablePoints, calibration } 或 null（读数不够，这次不记）
- *
- * 3.0.5：本机日志还没扫过（local 为 null，启动后第一次读额度通常比扫日志早）时不记。以前先记点数：
- * 本机虚拟机里的 Cowork 没扣掉、本机 Claude Code 用的 Fable 也没从 Fable 限额里扣掉，点数和 Fable 占比都偏大，
- * 而存档只记「比见过的最高值多出来的部分」，之后正确的读数改不回来。
- */
-function estimateSample({ breakdown, weekly, fable = null, local = null, fableWeight = null }) {
-  const coworkPoints = surfacePoints(breakdown, weekly, 'cowork');
-  if (coworkPoints === null || !local) return null;
-  const used = finite(weekly?.usedPrecise ?? weekly?.usedPercent);
-  const codePoints = surfacePoints(breakdown, weekly, 'claude_code');
-  const code = local?.code || emptyPair();
-  const coworkLocal = local?.coworkLocal || emptyPair();
-  const codeTokens = code.fable.tokens + code.other.tokens;
-  const enough = codePoints !== null && codePoints >= MIN_CALIBRATION_POINTS;
-  const tokensPerPoint = enough && codeTokens > 0 ? codeTokens / codePoints : null;
-  const known = positive(fableWeight);
-  let weight = known ? clampWeight(known) : 1;
-  let learned = null;
-
-  // 按 x = r·y 解出 y（其他型号每美元扣几点）。
-  const solveWithWeight = (r) => {
-    const base = code.fable.usd * r + code.other.usd;
-    return enough && base > 0 ? codePoints / base : null;
-  };
-  let y = solveWithWeight(weight);
-
-  // Fable 限额要和周额度同一个周期、知道它占周额度多少，才折得成同一种点数。
-  const fableUsed = finite(fable?.usedPrecise ?? fable?.usedPercent);
-  const allowance = finite(fable?.allowancePercent);
-  const sameCycle = !fable?.resetAt || !weekly?.resetAt || Math.abs(fable.resetAt - weekly.resetAt) < 60 * 60 * 1000;
-  const fableLimitPoints = fableUsed !== null && allowance !== null && allowance > 0 && sameCycle ? (fableUsed * allowance) / 100 : null;
-
-  let fableShare = null;
-  if (fableLimitPoints !== null && used !== null && codePoints !== null) {
-    // 各入口的份额是整数百分比，Claude Code 的点数（份额 × 周额度）最多差 0.5% × 周额度；
-    // 云端是不是全用 Fable 要按这个误差判断。以前只留 0.05 点，周额度 40% 时误差约 0.2 点，
-    // 全是 Fable 的云端也会被算成「98% Fable + 2% Opus」，图例里多出一个几乎看不见的「Cowork · Opus」（3.0.5 修）。
-    const slack = 0.005 * used + 0.05;
-    const localFableUsd = code.fable.usd + coworkLocal.fable.usd;
-    const cloudOf = (yy, r) => {
-      const localCowork = yy ? (coworkLocal.fable.usd * r + coworkLocal.other.usd) * yy : 0;
-      const all = Math.max(0, used - codePoints - localCowork);
-      const cloudFable = Math.max(0, fableLimitPoints - (yy ? localFableUsd * r * yy : 0));
-      return { all, cloudFable };
-    };
-    if (y || localFableUsd === 0) {
-      const { all, cloudFable } = cloudOf(y, weight);
-      if (all > 0.01 && cloudFable >= all - slack) {
-        // 云端全是 Fable：两条等式正好解出 x、y。本机 Fable 用得太少（不到 2 美元、折不到半点）时解出来不稳，不学。
-        fableShare = 1;
-        const localFablePoints = fableLimitPoints - all;
-        if (code.fable.usd >= 2 && localFablePoints >= 0.5 && enough) {
-          // 解 [codeF, codeO; codeF, -cwO]·[x; y] = [codePts; fableLimit - used + codePts]
-          const a = code.fable.usd;
-          const b = code.other.usd;
-          const d = coworkLocal.other.usd;
-          const rhs = fableLimitPoints - used + codePoints;
-          const det = -a * d - b * a;
-          if (Math.abs(det) > 1e-9) {
-            const x = (codePoints * -d - b * rhs) / det;
-            const yy = (a * rhs - a * codePoints) / det;
-            if (x > 0 && yy > 0) {
-              const r = x / yy;
-              if (r >= 0.25 && r <= 8) {
-                learned = clampWeight(r);
-                weight = learned;
-                y = yy;
-              }
-            }
-          }
-        }
-      } else if (all > 0.01) {
-        // 云端不全是 Fable：云端的 Fable 先算给 Cowork，够了 Cowork 就全是 Fable，剩下的才算别的云端入口（对话、claude_duet…）。
-        // 以前按 Cowork 在云端各入口里的占比摊，只要有别的入口，Cowork 必然被分走一点：本机 12-03 下午 claude_duet 占 1%，
-        // 云端 Fable 11.46 点、Cowork 11.47 点几乎相等，按比例却算成 96% Fable，图例里又多出一小段「Cowork · Opus」（3.0.5 修）。
-        // 代价：要是别的入口用了不少 Fable、Cowork 反而用 Opus，这样会把 Cowork 的 Fable 算多。
-        // 误差：Cowork 和 Claude Code 的份额各差最多 0.5% × 周额度；学到的 Fable 倍数前后会差 5% 上下（本机 12-03 先后解出 2.105、1.991），
-        // 本机 Fable 折出的点数也跟着差这么多。Opus 只算超出这些误差的部分，不然读数一抖就冒出一小段「Cowork · Opus」。
-        const localCowork = y ? (coworkLocal.fable.usd * weight + coworkLocal.other.usd) * y : 0;
-        const coworkCloud = Math.max(0, coworkPoints - localCowork);
-        const localFablePoints = y ? localFableUsd * weight * y : 0;
-        const noise = 0.01 * used + 0.05 * localFablePoints + 0.05;
-        if (coworkCloud > 0.01) fableShare = Math.min(1, Math.max(0, (cloudFable + noise) / coworkCloud));
-      }
-    }
-  }
-
-  const usdPerPoint = y ? 1 / y : null;
-  const localCoworkUsd = coworkLocal.fable.usd + coworkLocal.other.usd;
-  // 本机这周有虚拟机里的 Cowork、却还折不成点数（Claude Code 这周用得太少，比例不稳）：扣不掉，这次不记，等比例出来再记。
-  if (!y && localCoworkUsd > 0) return null;
-  const localCoworkPoints = y ? (coworkLocal.fable.usd * weight + coworkLocal.other.usd) * y : 0;
-  // 本机 Cowork 的日志已经记过了，从官方的 Cowork 点数里扣掉，剩下的才是云端的。
-  const points = Math.max(0, coworkPoints - localCoworkPoints);
-  const fablePoints = fableShare === null ? null : points * fableShare;
-
-  const mix = local?.mix || emptyPair();
-  const fablePerToken = perToken(mix.fable);
-  const otherPerToken = perToken(mix.other);
-  const calibration = usdPerPoint || tokensPerPoint
-    ? {
-        usdPerPoint,
-        // 只记真有依据的倍数（这次解出来的或以前学到的）；都没有时留空，日后学到了旧日子也能跟着改。
-        fableWeight: learned || (known ? clampWeight(known) : null),
-        tokensPerPoint,
-        // 某一类型号近 30 天本机没用过时，借另一类的比例（会偏，但比没有强）。
-        usdPerToken: fablePerToken || otherPerToken
-          ? { fable: fablePerToken || otherPerToken, other: otherPerToken || fablePerToken }
-          : null
-      }
-    : null;
-  return { points, fablePoints, calibration, learnedWeight: learned };
 }
 
 function clampWeight(value) {
   return Math.min(8, Math.max(0.25, value));
 }
 
+function fableWeightOf(value) {
+  const known = positive(value);
+  return known ? clampWeight(known) : DEFAULT_FABLE_WEIGHT;
+}
+
+/**
+ * 一次官方读数加上本机汇总，算出这一刻云端各入口合起来的点数和换算比例。
+ * @param breakdown   normalizeClaudeSurfaceBreakdown 的结果
+ * @param weekly      周额度窗口（usedPrecise / usedPercent）
+ * @param local       summarizeLocal 的结果，没有就 null
+ * @param fableWeight 存档里的 Fable 倍数，没有就按 DEFAULT_FABLE_WEIGHT
+ * @returns { points, minimumPoints, calibration } 或 null（读数不够，这次不记）
+ *
+ * 本机日志还没扫过（local 为 null，启动后第一次读额度通常比扫日志早）时不记（3.0.5）：本机虚拟机里的 Cowork 扣不掉，
+ * 点数偏大，而存档只记「比见过的最高值多出来的部分」，之后正确的读数改不回来。
+ */
+function estimateSample({ breakdown, weekly, local = null, fableWeight = null }) {
+  const cloudPoints = cloudSurfacePoints(breakdown, weekly);
+  if (cloudPoints === null || !local) return null;
+  const codePoints = surfacePoints(breakdown, weekly, LOCAL_SURFACE_KEY);
+  const code = local.code || emptyPair();
+  const coworkLocal = local.coworkLocal || emptyPair();
+  const weight = fableWeightOf(fableWeight);
+  const enough = codePoints !== null && codePoints >= MIN_CALIBRATION_POINTS;
+  const codeTokens = code.fable.tokens + code.other.tokens;
+  const tokensPerPoint = enough && codeTokens > 0 ? codeTokens / codePoints : null;
+  // Claude Code 的点数 = (本机 Fable 费用 × 倍数 + 本机其他型号费用) × y，解出 y（其他型号每美元扣几点）。
+  const base = code.fable.usd * weight + code.other.usd;
+  const y = enough && !code.unpriced && base > 0 ? codePoints / base : null;
+  const usdPerPoint = y ? 1 / y : null;
+
+  // 本机 Cowork 只和官方 cowork 行重合。缺乏换算比例时暂缓这一行，其余入口照记。
+  const localCoworkUsd = coworkLocal.fable.usd + coworkLocal.other.usd;
+  const coworkPoints = surfacePoints(breakdown, weekly, 'cowork') || 0;
+  const localCoworkPoints = y && !coworkLocal.unpriced ? (coworkLocal.fable.usd * weight + coworkLocal.other.usd) * y : coworkPoints;
+  const deduction = localCoworkUsd > 0 || coworkLocal.unpriced ? Math.min(coworkPoints, localCoworkPoints) : 0;
+  const points = Math.max(0, cloudPoints - deduction);
+
+  const mix = local.mix || emptyPair();
+  const fablePerToken = perToken(mix.fable);
+  const otherPerToken = perToken(mix.other);
+  const calibration = usdPerPoint || tokensPerPoint
+    ? {
+        usdPerPoint,
+        fableWeight: weight,
+        tokensPerPoint,
+        usdPerToken: fablePerToken || otherPerToken
+          ? { fable: fablePerToken || otherPerToken, other: otherPerToken || fablePerToken }
+          : null
+      }
+    : null;
+  const minimumPoints = Math.max(0, cloudSurfacePoints(breakdown, weekly, true) - deduction);
+  return { points, minimumPoints, calibration };
+}
+
 function emptyStore() {
-  // weekSplit（3.0.5）：本周的天都按本周最新的 Fable 占比分，见 recordSample。
   // segment（3.0.6）：本周期里最近一次周中归零的时间，没有就 null；lastAt：上一次读数的时间，补记时从这里摊起。
-  return { version: STORE_VERSION, window: null, segment: null, lastAt: null, weekSplit: false, seen: { total: 0, fable: null }, weight: null, latest: null, days: {} };
+  // weight：以前学到的 Fable 倍数（3.0.8 起不再学，留着用）。
+  return { version: STORE_VERSION, window: null, segment: null, lastAt: null, seen: { total: 0 }, weight: null, latest: null, days: {} };
 }
 
 function normalizePerToken(raw) {
@@ -474,7 +452,7 @@ function normalizePerToken(raw) {
 }
 
 // 换算比例：usdPerPoint 是其他型号（Opus 等）每点多少美元，Fable 每点 = usdPerPoint ÷ fableWeight；
-// usdPerToken 是两类型号每个 token 多少美元；tokensPerPoint 只在型号未定、又没有费用时兜底（3.0.2 的算法）。
+// tokensPerPoint 是本机 Claude Code 每点多少 token；usdPerToken 是两类型号每个 token 多少美元（以前分好型号的天用）。
 function normalizeCalibration(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const weight = positive(raw.fableWeight);
@@ -492,42 +470,47 @@ function clampShare(value) {
   return number === null ? null : Math.min(1, Math.max(0, number));
 }
 
+/**
+ * 读存档。每天一项 { points, fable, opus, 换算比例… }：
+ *   points 这一天云端的点数；fable / opus 是 3.0.3–3.0.7 分好型号的那部分（照旧按当时各自的比例折 token），
+ *   其余（points − fable − opus）不分型号。
+ * 旧存档：
+ *   version 2（3.0.3–3.0.7，只算 Cowork、分型号）：型号未定的点数按当时的 Fable 占比（那天自己的 share，没有就本周最新的）定下来；
+ *     lastAt 清掉——下一次读数里多出来的点数（对话等以前没算的入口）从本周期开始摊回各天，不全记在今天。
+ *   version 1（3.0.2，不分型号）：点数原样留着。
+ */
 function normalizeStore(raw) {
   const store = emptyStore();
   if (!raw || typeof raw !== 'object') return store;
+  const version = raw.version === STORE_VERSION ? 3 : raw.version === 2 ? 2 : 1;
   store.window = finite(raw.window);
-  const v2 = raw.version === STORE_VERSION;
-  if (v2) {
-    store.weekSplit = raw.weekSplit === true;
+  if (version >= 2) {
     store.segment = store.window === null ? null : finite(raw.segment);
-    store.lastAt = finite(raw.lastAt);
+    store.lastAt = version === 3 ? finite(raw.lastAt) : null;
     store.seen.total = Math.max(0, finite(raw.seen?.total) || 0);
-    const seenFable = finite(raw.seen?.fable);
-    store.seen.fable = seenFable === null ? null : Math.min(store.seen.total, Math.max(0, seenFable));
     const weight = positive(raw.weight);
     store.weight = weight ? clampWeight(weight) : null;
-    const latest = normalizeCalibration(raw.latest);
-    const share = clampShare(raw.latest?.fableShare);
-    if (latest || share !== null) {
-      store.latest = { ...(latest || { usdPerPoint: null, fableWeight: null, tokensPerPoint: null, usdPerToken: null }), fableShare: share };
-    }
+    store.latest = normalizeCalibration(raw.latest);
   } else {
-    // 3.0.2 的存档（version 1）：没分型号。已记的点数先算作「型号未定」，
-    // 下一次读到 Fable 限额时按那时的 Fable 占比分（见 estimateForDay）。
     store.seen.total = Math.max(0, finite(raw.points) || 0);
-    const latest = normalizeCalibration(raw.ratio);
-    if (latest) store.latest = { ...latest, fableShare: null };
+    store.latest = normalizeCalibration(raw.ratio);
   }
+  const weekShare = version === 2 ? clampShare(raw.latest?.fableShare) : null;
   for (const [day, value] of Object.entries(raw.days || {})) {
     const points = finite(value?.points);
     if (!ISO_DAY.test(day) || !(points > 0)) continue;
-    const entry = { points, fable: 0, unsplit: points };
-    if (v2) {
+    const entry = { points, fable: 0, opus: 0 };
+    if (version === 3) {
       entry.fable = Math.min(points, Math.max(0, finite(value.fable) || 0));
-      entry.unsplit = Math.min(points - entry.fable, Math.max(0, finite(value.unsplit) || 0));
-      // 这一天型号未定的点数里 Fable 占多少（3.0.6 按天分，splitDays 记的）。
-      const share = clampShare(value.share);
-      if (share !== null && entry.unsplit > 0) entry.share = share;
+      entry.opus = Math.min(points - entry.fable, Math.max(0, finite(value.opus) || 0));
+    } else if (version === 2) {
+      const fable = Math.min(points, Math.max(0, finite(value.fable) || 0));
+      const unsplit = Math.min(points - fable, Math.max(0, finite(value.unsplit) || 0));
+      const share = unsplit > 0 ? clampShare(value.share) ?? weekShare : null;
+      entry.fable = round3(fable + (share === null ? 0 : unsplit * share));
+      entry.opus = round3(Math.max(0, points - fable - unsplit) + (share === null ? 0 : unsplit * (1 - share)));
+      entry.fable = Math.min(points, entry.fable);
+      entry.opus = round3(Math.min(points - entry.fable, entry.opus));
     }
     const calibration = normalizeCalibration(value);
     if (calibration) Object.assign(entry, calibration);
@@ -560,18 +543,14 @@ function stampCalibration(entry, calibration) {
  * 记一次读数。返回 { changed: 存档要不要写, daysChanged: 某天的估算变了没有（要重画 Token 活动） }。
  * @param store normalizeStore 的结果（就地修改）
  * @param sample.windowStart 本周周期的开始时间（毫秒）
- * @param sample.points 云端 Cowork 占周额度的点数（estimateSample 的 points）
- * @param sample.fablePoints 其中 Fable 的点数，不知道就 null
- * @param sample.day 读数所在的本地日期
- * @param sample.calibration estimateSample 的 calibration（可为 null）
- * @param sample.learnedWeight 这次解出来的 Fable 倍数（可为 null），存下来给以后型号混用的周用
  * @param sample.segmentStart 本周期里最近一次周中归零的时间（segmentStartOf 的结果，等于周期开始就是没归零过）（3.0.6）
+ * @param sample.points 云端各入口合起来占周额度的点数（estimateSample 的 points）
+ * @param sample.day 读数所在的本地日期
  * @param sample.at 这次读数的时间（毫秒）
+ * @param sample.calibration estimateSample 的 calibration（可为 null）
  * @param sample.shapeFor (since) => { 'YYYY-MM-DD': 点数 }：涨幅跨了几天时按它分到各天（cloudUsageByDay），没有就全记在 day（3.0.6）
  */
-function recordSample(store, {
-  windowStart, segmentStart = null, points, fablePoints = null, day, at = Date.now(), calibration = null, learnedWeight = null, shapeFor = null
-}) {
+function recordSample(store, { windowStart, segmentStart = null, points, minimumPoints = points, day, at = Date.now(), calibration = null, shapeFor = null }) {
   const value = finite(points);
   if (value === null || !ISO_DAY.test(String(day || ''))) return { changed: false, daysChanged: false };
   let changed = false;
@@ -582,99 +561,50 @@ function recordSample(store, {
   // 接口每次给的周期开始时间小数秒都不一样（…800998、…800763），相差 10 分钟以内算同一周。
   const sameWindow = window !== null && store.window !== null && Math.abs(window - store.window) < WINDOW_TOLERANCE_MS;
   if (window !== null && !sameWindow) {
-    // 新的一周：上一周的点数按它最后的 Fable 占比定下来，再从 0 算起（第一次看到这个周期时，之前几天的点数按 shapeFor 摊回去）。
-    if (store.window !== null && freezeWeek(store)) daysChanged = true;
+    // 新的一周：从 0 算起（第一次看到这个周期时，之前几天的点数按 shapeFor 摊回去）。
     store.window = window;
     store.segment = null;
-    store.seen = { total: 0, fable: 0 };
-    store.weekSplit = true;
+    store.seen = { total: 0 };
     changed = true;
     freshSince = window;
-  } else if (window !== null && !store.weekSplit) {
-    // 3.0.3、3.0.4 按天记型号：某次读数的 Fable 点数低于见过的最高值（取整、倍数抖动），那次的涨幅就整段记成 Opus，改不回来。
-    // 升级后把本周的天改回型号未定，统一按本周最新的占比分。
-    const from = localDay(store.window);
-    for (const [day, entry] of Object.entries(store.days)) {
-      if (day < from || entry.unsplit === entry.points) continue;
-      entry.fable = 0;
-      entry.unsplit = entry.points;
-      daysChanged = true;
-    }
-    store.weekSplit = true;
-    changed = true;
   }
   // 周中归零（3.0.6）：各入口的份额也从 0 重新算，「只记比最高值多出来的部分」要从 0 重新比。
-  // 归零前的点数按那时最后的 Fable 占比定下来（这次读数的占比是归零以后的，下面才更新）。
   const segment = finite(segmentStart);
   if (window !== null && segment !== null && segment > window + WINDOW_TOLERANCE_MS
     && (store.segment === null || segment - store.segment > RESTART_TOLERANCE_MS)) {
-    // 从 3.0.5 升级时：旧版认不出归零，归零以后比旧最高值多出来的那点已经记在归零之后的日子里（本机 12-08 记了 1.1 点，比例也是歪的）。
-    // 下面会按这次的读数把归零以后的整个重记一遍，这些先去掉，免得记两遍。正常运行时归零一确认就到这里，那些日子还没有记录。
-    const restartDay = localDay(segment);
-    for (const [day, entry] of Object.entries(store.days)) {
-      if (day <= restartDay || !(entry.unsplit > 0)) continue;
-      entry.points = round3(entry.points - entry.unsplit);
-      entry.unsplit = 0;
-      delete entry.share;
-      if (!(entry.points > 0.0005)) delete store.days[day];
-      daysChanged = true;
-    }
-    if (freezeWeek(store)) daysChanged = true;
     store.segment = segment;
-    store.seen = { total: 0, fable: 0 };
+    store.seen = { total: 0 };
     changed = true;
     freshSince = segment;
   }
-  const learned = positive(learnedWeight);
-  if (learned && !close(store.weight, learned)) {
-    store.weight = clampWeight(learned);
-    changed = true;
-  }
-  const fableNow = finite(fablePoints) === null ? null : Math.min(Math.max(0, value), Math.max(0, Number(fablePoints)));
-  const shareNow = fableNow !== null && value > 0 ? fableNow / value : null;
-  const nextCalibration = normalizeCalibration(calibration);
-  if (nextCalibration || shareNow !== null) {
+  const next = normalizeCalibration(calibration);
+  if (next) {
     const before = store.latest;
-    const next = {
-      ...(nextCalibration || {
-        usdPerPoint: before?.usdPerPoint || null,
-        fableWeight: before?.fableWeight || null,
-        tokensPerPoint: before?.tokensPerPoint || null,
-        usdPerToken: before?.usdPerToken || null
-      }),
-      fableShare: shareNow !== null ? shareNow : before?.fableShare ?? null
-    };
     store.latest = next;
-    // 3.0.5：份额变了 0.5% 就存（以前 2%：本机存着的 98.1% 改成 100% 时存不下来，重启后又是 98.1%）。
-    const shareMoved = Math.abs((before?.fableShare ?? -1) - (next.fableShare ?? -1)) > 0.005;
-    if (!before || !sameCalibration(before, next) || shareMoved) {
+    if (!before || !sameCalibration(before, next)) {
       changed = true;
-      // 型号未定的点数按最新的 Fable 占比分、没记比例的天按最新的比例算：这些天要跟着重画。
-      const affected = Object.values(store.days).some((entry) => entry.unsplit > 0 || !(entry.usdPerPoint || entry.tokensPerPoint));
-      if (affected) daysChanged = true;
+      // 没记比例的天按最新的比例算：这些天要跟着重画。
+      if (Object.values(store.days).some((entry) => !(entry.usdPerPoint || entry.tokensPerPoint))) daysChanged = true;
     }
     // 今天还在累计：今天这一项跟着用最新的比例（差 5% 以内不算变）。
     const todayEntry = store.days[day];
-    if (todayEntry && nextCalibration && !sameCalibration(todayEntry, next)) {
+    if (todayEntry && !sameCalibration(todayEntry, next)) {
       stampCalibration(todayEntry, next);
       changed = true;
       daysChanged = true;
     }
   }
   // 份额和百分比都是取整后的数，读数会上下抖；只记比见过的最高值多出来的部分。
-  // 型号（3.0.5 起）：本周的涨幅一律先记作型号未定，按本周最新的 Fable 占比分（estimateForDay），一周结束才定下来（freezeWeek）。
-  // 官方的数都是整周累计的，按周分比按每次涨幅分稳：单次读数抖一下，下一次就改回来。
-  if (fableNow !== null) store.seen.fable = Math.min(value, Math.max(store.seen.fable || 0, fableNow));
   const delta = value - store.seen.total;
-  if (delta > 0.005) {
+  if (delta > 0.005 && (store.seen.total === 0 || minimumPoints > store.seen.total + 1e-9)) {
     // 从上一次读数（或这次从 0 记起的时间）到现在跨了几天：按这几天的云端用量分（3.0.6）。
+    // 不知道上一次读数是什么时候（刚从旧存档升级）：从本周期（或最近一次归零）起分。
     const floor = Math.max(finite(store.window) ?? -Infinity, finite(store.segment) ?? -Infinity);
     const lastAt = finite(store.lastAt);
-    const since = freshSince ?? (lastAt === null ? null : Math.max(lastAt, floor));
+    const since = freshSince ?? (lastAt === null ? (Number.isFinite(floor) ? floor : null) : Math.max(lastAt, floor));
     const calibrated = store.latest && (store.latest.usdPerPoint || store.latest.tokensPerPoint);
     for (const [target, share] of spreadOver(since, day, shapeFor)) {
-      const entry = store.days[target] || { points: 0, fable: 0, unsplit: 0 };
-      entry.unsplit = round3(entry.unsplit + delta * share);
+      const entry = store.days[target] || { points: 0, fable: 0, opus: 0 };
       entry.points = round3(entry.points + delta * share);
       // 以前的天已经有当天的比例就不动；今天和新补的天用最新的。
       if (calibrated && (target === day || !(entry.usdPerPoint || entry.tokensPerPoint))) stampCalibration(entry, store.latest);
@@ -700,6 +630,16 @@ function recordSample(store, {
 
 function round3(value) {
   return Math.round(value * 1000) / 1000;
+}
+
+function startOfLocalDay(ms) {
+  const date = new Date(ms);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function nextLocalDay(ms) {
+  const date = new Date(ms);
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
 }
 
 function localDay(ms) {
@@ -728,26 +668,10 @@ function spreadOver(since, day, shapeFor) {
   return parts.sort(([left], [right]) => left.localeCompare(right)).map(([target, points]) => [target, points / sum]);
 }
 
-// 一周结束：这一周型号未定的点数按这一周最后读到的 Fable 占比分好、定下来。
-// 3.0.6 起按天分：哪天记了自己的比例（splitDays）就按它，没记的按这一周最后的占比。
-function freezeWeek(store) {
-  const latest = finite(store.latest?.fableShare);
-  let frozen = false;
-  for (const entry of Object.values(store.days)) {
-    if (!(entry.unsplit > 0)) continue;
-    const share = finite(entry.share) ?? latest;
-    if (share === null) continue;
-    entry.fable = round3(Math.min(entry.points, entry.fable + entry.unsplit * share));
-    entry.unsplit = 0;
-    delete entry.share;
-    frozen = true;
-  }
-  return frozen;
-}
-
 /**
- * 某一天的估算：{ points, tokens, costUsd, parts: [{ key, points, tokens, costUsd }] }。
- * 换算比例用当天记下的（没有就用最新的）；型号未定的点数按最新的 Fable 占比分，一直不知道就单列一段「型号未定」。
+ * 某一天的估算：{ points, tokens, costUsd, parts: [{ key, points, tokens, costUsd }] }，parts 只有合起来的一项。
+ * 换算比例用当天记下的（没有就用最新的）。不分型号的点数：费用按其他型号每点多少美元，token 按本机 Claude Code 每点多少 token；
+ * 以前分好型号的（fable / opus）照旧按各自每个 token 的费用折，所以旧日子的数字和 3.0.7 一样。
  */
 function estimateForDay(store, day) {
   const entry = store?.days?.[day];
@@ -757,38 +681,38 @@ function estimateForDay(store, day) {
   const weight = entry.fableWeight || latest.fableWeight || store.weight || 1;
   const tokensPerPoint = entry.tokensPerPoint || latest.tokensPerPoint || null;
   const usdPerToken = entry.usdPerToken || latest.usdPerToken || null;
-  // 这一天自己的比例（3.0.6 按天分），没有就按本周最新的占比。
-  const share = finite(entry.share) ?? finite(latest.fableShare);
-  const unsplit = Math.max(0, Number(entry.unsplit) || 0);
-  const fablePoints = Math.max(0, Number(entry.fable) || 0) + (share !== null ? unsplit * share : 0);
-  const unknownPoints = share !== null ? 0 : unsplit;
-  const opusPoints = Math.max(0, entry.points - fablePoints - unknownPoints);
-  const parts = [
-    { key: COWORK_FABLE_KEY, points: fablePoints, usd: usdPerPoint ? usdPerPoint / weight : null, rate: usdPerToken?.fable },
-    { key: COWORK_OPUS_KEY, points: opusPoints, usd: usdPerPoint, rate: usdPerToken?.other },
-    // 型号未定：费用按其他型号的比例，token 按本机 Claude Code 这一周的整体比例（3.0.2 的算法）。
-    { key: COWORK_MODEL_KEY, points: unknownPoints, usd: usdPerPoint, rate: null }
-  ]
-    .filter((part) => part.points > 0.0005)
-    .map((part) => {
-      const costUsd = part.usd ? part.points * part.usd : null;
-      let tokens = 0;
-      if (costUsd !== null && part.rate) tokens = Math.round(costUsd / part.rate);
-      else if (tokensPerPoint) tokens = Math.round(part.points * tokensPerPoint);
-      return { key: part.key, points: round3(part.points), tokens, costUsd };
-    });
-  const costs = parts.map((part) => part.costUsd).filter((cost) => cost !== null);
+  const fablePoints = Math.min(entry.points, Math.max(0, Number(entry.fable) || 0));
+  const opusPoints = Math.min(entry.points - fablePoints, Math.max(0, Number(entry.opus) || 0));
+  const plainPoints = Math.max(0, entry.points - fablePoints - opusPoints);
+  let tokens = 0;
+  let costUsd = null;
+  for (const piece of [
+    { points: fablePoints, usd: usdPerPoint ? usdPerPoint / weight : null, rate: usdPerToken?.fable },
+    { points: opusPoints, usd: usdPerPoint, rate: usdPerToken?.other },
+    { points: plainPoints, usd: usdPerPoint, rate: null }
+  ]) {
+    if (!(piece.points > 0.0005)) continue;
+    const cost = piece.usd ? piece.points * piece.usd : null;
+    if (cost !== null && piece.rate) tokens += Math.round(cost / piece.rate);
+    else if (tokensPerPoint) tokens += Math.round(piece.points * tokensPerPoint);
+    if (cost !== null) costUsd = (costUsd || 0) + cost;
+  }
   return {
     points: entry.points,
-    tokens: parts.reduce((sum, part) => sum + part.tokens, 0),
-    costUsd: costs.length ? costs.reduce((sum, cost) => sum + cost, 0) : null,
-    parts
+    tokens,
+    costUsd,
+    parts: [{ key: COWORK_MODEL_KEY, points: round3(entry.points), tokens, costUsd }]
   };
 }
 
 // 把估算并进一份日汇总（Token 活动的 days 或存档的 history.days 里的一项）。
 function applyToDay(input, estimate) {
-  if (!estimate || !(estimate.tokens > 0)) return input;
+  if (!estimate) return input;
+  if (!(estimate.tokens > 0)) return { ...input, pendingCloudPoints: estimate.points };
+  if (input.pendingCloudPoints) {
+    input = { ...input };
+    delete input.pendingCloudPoints;
+  }
   // 已经并过一次的（同一份数据再并一次）先把上次的减掉，免得翻倍。
   const previous = input.coworkEstimate;
   const day = previous ? {
@@ -841,13 +765,13 @@ function emptyDay(day) {
   };
 }
 
-// 并进一份日汇总列表：已有的天叠上去，没有本机用量、只有 Cowork 的天补一项。只管 [fromDay, toDay) 里的天。
+// 并进一份日汇总列表：已有的天叠上去，没有本机用量、只有云端的天补一项。只管 [fromDay, toDay) 里的天。
 function mergeIntoDays(days, store, { fromDay = '0000-00-00', toDay = '9999-99-99' } = {}) {
   const list = Array.isArray(days) ? days : [];
   const byDay = new Map(list.map((item) => [item.day, item]));
   for (const day of Object.keys(store?.days || {})) {
     if (day < fromDay || day >= toDay || byDay.has(day)) continue;
-    if (!(estimateForDay(store, day)?.tokens > 0)) continue;
+    if (!(store.days[day]?.points > 0)) continue;
     byDay.set(day, emptyDay(day));
   }
   return [...byDay.values()]
@@ -856,11 +780,11 @@ function mergeIntoDays(days, store, { fromDay = '0000-00-00', toDay = '9999-99-9
 }
 
 module.exports = {
-  COWORK_FABLE_KEY,
   COWORK_MODEL_KEY,
-  COWORK_OPUS_KEY,
+  DEFAULT_FABLE_WEIGHT,
   applyToDay,
-  cloudByDay,
+  cloudObservation,
+  cloudSurfacePoints,
   cloudUsageByDay,
   emptyStore,
   estimateForDay,
@@ -873,7 +797,6 @@ module.exports = {
   pendingCycleDrop,
   recordSample,
   segmentStartOf,
-  splitDays,
   summarizeLocal,
   surfacePoints
 };

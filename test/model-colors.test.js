@@ -157,3 +157,37 @@ test('the store loads the file once, writes only when something changed, and sta
   assert.deepEqual(colors.createModelColorStore({ filePath, writeFile }).book(), {});
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('the Fable / Opus halves of the cloud estimate hand their colour to the single item (3.0.8)', () => {
+  // 本机 3.0.7 的登记表：Cowork · Fable 是 0 号（用户说过「不要改」的那个紫色），Cowork · Opus 是 1 号。
+  const upgraded = colors.normalizeRegistry({
+    version: 1,
+    mains: { claude: 'claude-fable-5-2' },
+    models: {
+      'claude-fable-5-2': { family: 'claude', shade: null, first: '2026-11-30' },
+      'glaudex:cowork-estimate:fable': { family: 'misc', shade: 0, first: '2026-12-03' },
+      'glaudex:cowork-estimate:opus': { family: 'misc', shade: 1, first: '2026-12-08' },
+      'kimi-k3': { family: 'misc', shade: 2, first: '2026-12-01' }
+    }
+  });
+  const book = colors.registryBook(upgraded);
+  assert.deepEqual(book['glaudex:cowork-estimate'], { family: 'misc', shade: 0, main: false });
+  assert.equal(book['glaudex:cowork-estimate:fable'], undefined);
+  assert.equal(book['glaudex:cowork-estimate:opus'], undefined);
+  assert.equal(book['kimi-k3'].shade, 2);
+  assert.equal(upgraded.models['glaudex:cowork-estimate'].first, '2026-12-03');
+  // 之后登记合起来的那一项：已经有号，不再发新的；写出去再读回来不变。
+  assert.equal(colors.syncRegistry(upgraded, [usage('glaudex:cowork-estimate', '2026-12-11', 5), usage('glaudex:cowork-estimate:fable', '2026-12-08', 5)], { today: TODAY }), false);
+  assert.deepEqual(colors.registryBook(colors.normalizeRegistry(JSON.parse(colors.serializeRegistry(upgraded)))), book);
+  // 已经有合起来的那一项：以它为准。
+  const kept = colors.normalizeRegistry({
+    version: 1,
+    mains: {},
+    models: { 'glaudex:cowork-estimate': { family: 'misc', shade: 3 }, 'glaudex:cowork-estimate:fable': { family: 'misc', shade: 0 } }
+  });
+  assert.deepEqual(colors.registryBook(kept), { 'glaudex:cowork-estimate': { family: 'misc', shade: 3, main: false } });
+  // 新装的：第一次登记直接是合起来的名字。
+  const fresh = colors.emptyRegistry();
+  colors.syncRegistry(fresh, [usage('glaudex:cowork-estimate', '2026-12-11', 5)], { today: TODAY });
+  assert.deepEqual(Object.keys(fresh.models), ['glaudex:cowork-estimate']);
+});

@@ -182,6 +182,8 @@ function sanitizeEstimates(day) {
     out.costUsdHigh = safeNumber(day.costUsdHigh) || 0;
   }
   if (day?.estimated) out.estimated = true;
+  const points = safeNumber(day?.pendingCloudPoints);
+  if (points > 0) out.pendingCloudPoints = points;
   return out;
 }
 

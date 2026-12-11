@@ -66,8 +66,11 @@
 
   // 登记表和配色用的型号名：去掉日期和思考档后缀，Claude 面板里的 claude-opus-5-5 和 Antigravity 里的
   // claude-opus-5-5-high 算同一个型号、同一个颜色。
+  // 云端估算（对话 · Cowork）以前分 Fable / Opus 两个名字（glaudex:cowork-estimate:fable / :opus），3.0.8 起合成一项、一个颜色。
   function colorKey(name) {
-    return String(name || '').toLowerCase()
+    const key = String(name || '').toLowerCase();
+    if (key.startsWith('glaudex:cowork-estimate')) return 'glaudex:cowork-estimate';
+    return key
       .replace(/-(\d{8})$/, '')
       .replace(/-(?:high|medium|low|max|xhigh|thinking)$/, '');
   }

@@ -502,3 +502,16 @@ test('an oversized cloud snapshot folds only the smallest models into a labelled
   // 原快照没有被改动。
   assert.equal(original.models.length, 60);
 });
+
+test('cloud-only Claude usage reaches the phone before a token conversion is available', () => {
+  const cards = require('../src/mobile/cards');
+  const state = sampleState();
+  const day = { day: '2026-12-11', tokens: 0, pendingCloudPoints: 2.5 };
+  state.claudeActivity = { status: 'ok', data: { days: [day] } };
+  const activity = createMobilePayload(state).providers.claude.activity.data;
+  const { totals } = cards.buildView('week', activity, { now: new Date(2026, 11, 11, 12) });
+  assert.equal(totals.tokens, 0);
+  assert.equal(totals.activeDays, 1);
+  assert.equal(totals.pendingCloudPoints, 2.5);
+  assert.match(cards.pendingCloudHtml(totals, 'zh-CN'), /2\.5/);
+});

@@ -1,7 +1,7 @@
 # Glaudex
 
 > [!IMPORTANT]
-> **最新版 3.0.6 由 Claude Fable 5.2 + Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+> **最新版 3.1.0 由 GPT-Astra 完成；3.0.8 由 Claude Fable 5.2 完成；3.0.6 由 Claude Fable 5.2 + Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
 >
 > **3.0.0 起改名 Glaudex（原名 Codex Menu Meter）**：G 取自 GPT 和 Google，laude 取自 Claude，ex 取自 Codex。仓库地址也从 `WZR0821/Codex-Menu-Meter` 改成了 `WZR0821/Glaudex`，旧链接会自动跳转。
 
@@ -10,6 +10,15 @@
 Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code 与 Google（Antigravity）的剩余额度、重置时间和本地 Token 活动，以及 GPT 的模型雷达，支持 Touch Bar、手机查看和加密云同步。还可按需启用 Kimi / GLM Coding Plan 额度查询；Qwen 在当前版本中仅提供说明入口。
 
 > [!TIP]
+> **3.1.0 更新**
+> - 本机 Cowork 只从官方 Cowork 一行扣重。Chat 的额度独立保留，入口明细延迟返回时按观测日期记账。
+> - 份额取整造成的小幅波动会等下一次可确认的涨幅一起入账。没有本机换算依据时，桌面和手机版先显示已记录的周额度点数。
+>
+> **3.0.8 的变化：**
+> - **对话的用量也算进来了**：Claude 官方把「对话（Chats）」和「Cowork」分成两行统计。以前只把 Cowork 那一行折进 Token 活动，在对话里用掉的额度一直不显示、也不更新。现在 Claude Code 以外的入口（对话、Cowork、Claude Duet 等，本机都没有日志）全部算上。
+> - **合成一项，不再分型号**：图例里只有一项「对话 · Cowork」。3.0.3–3.0.7 把 Cowork 拆成 Fable / Opus 两段，分法改了四版仍然不稳，这一版去掉。以前记下的日子数字不变，显示时并成一项，颜色沿用原来的紫色。
+> - 升级后第一次读到官方数据，会把本周以前没算的部分按各天的云端用量补回去；更早的周官方不再提供，补不了。
+>
 > **3.0.6 的变化：**
 > - **用过重置卡以后 Cowork 照样记**：重置卡会让 Claude 的周额度在同一周里归零，重置时间却不变。3.0.5 认不出这种归零，归零后的 Cowork 要先涨回原来的高度才会再记，换算比例也被带偏。现在从额度采样里认出周中归零，之后从 0 记起，本机用量也从归零那一刻算；补记跨了几天时按各天的云端用量摊回去。升级后会自动把本周漏记的补上。
 > - **Cowork 的 Fable / Opus 按天分**：每周 Opus 一共多少仍按官方读数算，但只分给「周额度涨了、Fable 周限额没跟着涨」的那几天（差 1.5 个点以内看作读数误差），不再每天切同样的比例；看不出来时照旧按周。
@@ -48,7 +57,7 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 
 | 平台 | 当前版本 | 开发者 | 许可 |
 |---|---|---|---|
-| macOS（Intel / Apple Silicon） | 3.0.6 | Jerry Wong | [MIT](LICENSE) |
+| macOS（Intel / Apple Silicon） | 3.1.0 | Jerry Wong | [MIT](LICENSE) |
 
 ## 主要功能
 
@@ -100,7 +109,7 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 - **Codex Token 活动**：离线统计 `~/.codex/sessions` 与 `~/.codex/archived_sessions` 里的 `token_count` 事件（覆盖 CLI / VS Code / 桌面版），排除子代理日志中继承的父任务历史。Codex 压缩成 `.jsonl.zst` 的闲置会话也会读取（分块边读边解压，解析结果缓存在本机）。
 - **Claude 用量**：读取 Claude Code CLI 的登录凭证（钥匙串 `Claude Code-credentials` 或 `~/.claude/.credentials.json`），请求 `api.anthropic.com/api/oauth/usage`。令牌临近过期或返回 401 时刷新一次，并把新令牌写回原来的凭证来源。官方请求失败时保留上一次结果并显示错误，不用本地记录推算额度。
 - **Claude Token 活动**：离线统计 `~/.claude/projects` 里的会话记录，以及 Claude 桌面端 Cowork 模式的会话记录（`~/Library/Application Support/Claude/local-agent-mode-sessions/` 下各会话的 `.claude/projects`，3.0.2 起）。续接会话时 Claude 抄进新文件的旧记录不重复计数（3.0.3 起补扫历史时也跨文件去重）。
-- **云端 Cowork（估算）**：在云端跑的 Cowork 本机没有记录。官方用量接口给出本周各入口（Claude Code、对话、Cowork…）各占周额度多少（`seven_day_breakdown`），以及 Fable 周限额占周额度的比例（`weekly_scoped_shares`）。Glaudex 每次读到时记下 Cowork 的点数涨了多少，用本机 Claude Code 这一周的等价费用解出 Fable、Opus 各自每点多少美元，再按本机近 30 天同一型号每个 token 的费用折成 token，记在当天，存在本机 `cowork-estimate.json`。这是估算：份额是整数百分比，从装上 3.0.2 起才有记录。
+- **云端入口（对话、Cowork 等，估算）**：对话、Cowork 这些在云端跑的入口本机没有记录。官方用量接口给出本周各入口（Claude Code、对话、Cowork…）各占周额度多少（`seven_day_breakdown`）。Glaudex 每次读到时记下 Claude Code 以外各入口合起来的点数涨了多少，按本机 Claude Code 这一周「每点多少 token、多少美元」折算，记在当天，合成一项「对话 · Cowork」、不分型号，存在本机 `cowork-estimate.json`。本机 Cowork 只从官方 Cowork 一行扣重。尚无换算依据时，活动页先显示记下的周额度点数。各入口份额取整，小幅用量可能要等下次读数超出舍入误差才反映在图上。3.0.2–3.0.7 只算了 Cowork 一行，对话从 3.0.8 装上的那一周起才有记录。
 - **Google（Antigravity）额度**：
   - Antigravity 运行时会在本机起一个语言服务，并把端口和本机鉴权令牌写在 `~/.gemini/antigravity/daemon/` 里。应用读这个文件，向 `127.0.0.1` 上的这个服务请求额度汇总（`RetrieveUserQuotaSummary`）和套餐名（`GetUserStatus`）。
   - Antigravity 没开、或本机服务读不到时（2.2.0 起）：读取 Antigravity 存在 macOS 钥匙串里的登录信息（服务名 `gemini`、账户 `antigravity`），向 `oauth2.googleapis.com` 换一个短期访问令牌，再只读请求 `daily-cloudcode-pa.googleapis.com` 的 `v1internal:retrieveUserQuotaSummary`（额度）和 `v1internal:loadCodeAssist`（套餐名）。换令牌用的客户端标识是运行时从本机安装的 Antigravity 程序里读出来的，源码里不含任何密钥。
@@ -193,6 +202,9 @@ npm run qa:cloud
 
 ## 版本记录
 
+- **3.1.0**：修复 Claude Chat 与本机 Cowork 的扣重、延迟采样和无本机日志时的显示，桌面与手机版同步。[发布记录](docs/RELEASE-3.1.0.md)
+- **3.0.8**（本地版本，并入 3.1.0）：云端用量改成对话、Cowork 等 Claude Code 以外的入口全算（以前只算 Cowork 一行，对话里的用量不显示）；合成一项「对话 · Cowork」，不再分 Fable / Opus；本机日志的快照过旧时先重扫再记。[发布记录](docs/RELEASE-3.0.8.md)
+- **3.0.7**（没有单独发布，并入 3.0.8）：额度采样另记官方的一位小数；只有整数时按整数跳变重建每天的涨幅。按天分 Fable / Opus 的部分已被 3.0.8 取代。[当时的记录](docs/RELEASE-3.0.7.md)
 - **3.0.6**：周中用了重置卡（周额度同一周里归零、重置时间不变）以后 Cowork 照样记：从额度采样认出归零，之后从 0 记起、本机用量从归零时算起，补记跨天时按各天云端用量摊回；Cowork 的 Fable / Opus 改成按天分，每周 Opus 总数不变、只分给周额度涨了而 Fable 周限额没跟着涨的日子。[发布记录](docs/RELEASE-3.0.6.md)
 - **3.0.5**：切换平台或 7 天 / 30 天时面板不再变高（Token 活动那一格只按 30 天格子的高度排，型号多时图例收紧或在栏内滚动）；Cowork 的名称去掉「云端·估算」，改在展开的统计详情里注明是估算；云端 Cowork 估算在本机日志读完前不记、按份额的取整误差判断是否全是 Fable、云端的 Fable 先算给 Cowork、Opus 只算超出误差的部分、本周按最新占比整周一起分；Claude 历史去重重读要整轮读全才算完成；3.0.2 翻倍的分档记录再读到时修回来。[发布记录](docs/RELEASE-3.0.5.md)
 - **3.0.4**：7 天直方图的型号图例改成竖排在柱区右边（和额度曲线一样、左边缘对齐），Token 活动区域调高 20px，柱子约高一倍；长型号名折行，Cowork 的「云端·估算」写成第二行小字。手机页面 414 宽及以上同样排，更窄的手机图例仍在上面。[发布记录](docs/RELEASE-3.0.4.md)

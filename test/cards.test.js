@@ -423,45 +423,42 @@ test('surface breakdown lists Cowork and active surfaces by share of the weekly 
 test('the 30-day view colours each model exactly like the 7-day bars (3.0.3)', () => {
   const activity = {
     days: [
-      { day: '2026-12-02', tokens: 300, models: [{ model: 'claude-opus-5-5', value: 200 }, { model: 'glaudex:cowork-estimate:fable', value: 100 }] },
+      { day: '2026-12-02', tokens: 300, models: [{ model: 'claude-opus-5-5', value: 200 }, { model: 'glaudex:cowork-estimate', value: 100 }] },
       { day: '2026-11-10', tokens: 900, models: [{ model: 'claude-sonnet-5-5', value: 900 }] }
     ],
     modelColors: {
       'claude-opus-5-5': { family: 'claude', shade: 0 },
       'claude-sonnet-5-5': { family: 'claude', shade: 5 },
-      'glaudex:cowork-estimate:fable': { family: 'misc', shade: 0 }
+      'glaudex:cowork-estimate': { family: 'misc', shade: 0 }
     }
   };
   const now = new Date('2026-12-03T10:00:00');
   const week = CARDS.seriesFor(CARDS.buildView('week', activity, { now }));
   const month = CARDS.seriesFor(CARDS.buildView('month', activity, { now }));
-  for (const model of ['claude-opus-5-5', 'glaudex:cowork-estimate:fable']) {
+  for (const model of ['claude-opus-5-5', 'glaudex:cowork-estimate']) {
     assert.equal(month.slots.get(model), week.slots.get(model));
   }
   assert.equal(month.slots.get('claude-sonnet-5-5'), 'claude-5');
   assert.deepEqual(CARDS.dayTooltipModels(activity.days[0], month).map((item) => [item.model, item.slot]), [
     ['claude-opus-5-5', 'claude-0'],
-    ['glaudex:cowork-estimate:fable', 'misc-0']
+    ['glaudex:cowork-estimate', 'misc-0']
   ]);
-  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate:fable', 'zh-CN'), 'Cowork · Fable');
-  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate:opus', 'en-US'), 'Cowork · Opus');
-  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate', 'ja-JP'), 'Cowork');
+  // 3.0.8：对话、Cowork 等云端入口合成一项；3.0.3–3.0.7 分型号的两个旧名字也写成同一项。
+  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate', 'zh-CN'), '对话 · Cowork');
+  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate:fable', 'zh-CN'), '对话 · Cowork');
+  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate:opus', 'en-US'), 'Chats · Cowork');
+  assert.equal(CARDS.modelLabel('glaudex:cowork-estimate', 'ja-JP'), 'チャット · Cowork');
 });
 
-test('Cowork is named without the estimate wording; expanded details carry the note instead (3.0.5)', () => {
+test('cloud usage is one legend item without the estimate wording; expanded details carry the note instead (3.0.5, one item since 3.0.8)', () => {
   const activity = {
     days: [
-      { day: '2026-12-02', tokens: 400, models: [
-        { model: 'claude-opus-5-5', value: 200 },
-        { model: 'glaudex:cowork-estimate:fable', value: 120 },
-        { model: 'glaudex:cowork-estimate:opus', value: 80 }
-      ] },
+      { day: '2026-12-02', tokens: 400, models: [{ model: 'claude-opus-5-5', value: 200 }, { model: 'glaudex:cowork-estimate', value: 200 }] },
       { day: '2026-12-01', tokens: 50, models: [{ model: 'claude-opus-5-5', value: 50 }] }
     ],
     modelColors: {
       'claude-opus-5-5': { family: 'claude', shade: 0 },
-      'glaudex:cowork-estimate:fable': { family: 'misc', shade: 0 },
-      'glaudex:cowork-estimate:opus': { family: 'misc', shade: 1 }
+      'glaudex:cowork-estimate': { family: 'misc', shade: 0 }
     }
   };
   const now = new Date('2026-12-03T10:00:00');
@@ -470,15 +467,28 @@ test('Cowork is named without the estimate wording; expanded details carry the n
   for (const [skin, prefix] of [['desktop', 'token-week'], ['mobile', 'week']]) {
     const html = CARDS.chartHtml(view, { lang: 'zh-CN', skin });
     const legend = html.slice(html.indexOf(`class="${prefix}-legend"`), html.indexOf(`class="${prefix}-plot"`));
-    // 图例一项一行：Cowork 的 Fable、Opus 都列出来，不带「估算」字样
-    assert.match(legend, new RegExp(`title="Cowork · Fable"><i class="[^"]*series-misc-0"[^>]*></i><span class="${prefix}-key-text">Cowork · Fable</span>`));
-    assert.match(legend, new RegExp(`title="Cowork · Opus"><i class="[^"]*series-misc-1"[^>]*></i><span class="${prefix}-key-text">Cowork · Opus</span>`));
-    assert.doesNotMatch(html, /估算|<small/);
+    // 图例里只有一项，不分 Fable / Opus，不带「估算」字样
+    assert.match(legend, new RegExp(`title="对话 · Cowork"><i class="[^"]*series-misc-0"[^>]*></i><span class="${prefix}-key-text">对话 · Cowork</span>`));
+    assert.equal(legend.match(/Cowork<\/span>/g).length, 1);
+    assert.doesNotMatch(html, /估算|<small|Fable|Opus ·|· Opus/);
   }
-  // 展开的按模型拆分：有 Cowork 才注一句是估算
-  const withCowork = CARDS.modelsHtml(activity.days[0], { lang: 'zh-CN', series });
-  assert.match(withCowork, /<span>Cowork · Opus<\/span>/);
-  assert.match(withCowork, /class="detail-note cowork-note">Cowork 在云端运行，本机没有记录：这里的 token 和费用是按 Claude 官方各入口用量估算的</);
-  assert.match(CARDS.modelsHtml(activity.days[0], { lang: 'en-US', series }), /cowork-note">Cowork runs in the cloud/);
+  // 展开的按模型拆分：有这一项才注一句是估算
+  const withCloud = CARDS.modelsHtml(activity.days[0], { lang: 'zh-CN', series });
+  assert.match(withCloud, /<span>对话 · Cowork<\/span>/);
+  assert.match(withCloud, /class="detail-note cowork-note">对话、Cowork 等入口在云端运行，本机没有记录：这一项是按 Claude 官方各入口用量估算的，合在一起、不分型号</);
+  assert.match(CARDS.modelsHtml(activity.days[0], { lang: 'en-US', series }), /cowork-note">Chats, Cowork and other cloud surfaces leave no logs/);
   assert.doesNotMatch(CARDS.modelsHtml(activity.days[1], { lang: 'zh-CN', series }), /cowork-note/);
+  // 旧快照（3.0.7 的手机缓存、云同步）里还分两段：两段用同一个颜色、图例仍然只有一项。
+  const old = {
+    days: [{ day: '2026-12-02', tokens: 400, models: [
+      { model: 'claude-opus-5-5', value: 200 },
+      { model: 'glaudex:cowork-estimate:fable', value: 120 },
+      { model: 'glaudex:cowork-estimate:opus', value: 80 }
+    ] }],
+    modelColors: activity.modelColors
+  };
+  const oldHtml = CARDS.chartHtml(CARDS.buildView('week', old, { now }), { lang: 'zh-CN', skin: 'desktop' });
+  const oldLegend = oldHtml.slice(oldHtml.indexOf('class="token-week-legend"'), oldHtml.indexOf('class="token-week-plot"'));
+  assert.equal(oldLegend.match(/对话 · Cowork<\/span>/g).length, 1);
+  assert.match(oldLegend, /series-misc-0/);
 });

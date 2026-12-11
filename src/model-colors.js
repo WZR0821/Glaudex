@@ -28,7 +28,17 @@ function normalizeRegistry(raw) {
   const registry = emptyRegistry();
   if (!raw || typeof raw !== 'object' || raw.version !== REGISTRY_VERSION) return registry;
   const taken = new Set();
-  for (const [key, entry] of Object.entries(raw.models || {})) {
+  const models = { ...(raw.models || {}) };
+  // 3.0.8：云端估算不再分 Fable / Opus，合成一项。旧登记表里那两段的号让给合起来的这一项（取小的那个，
+  // 本机就是用户说过「不要改」的那个紫色）；旧名字过不了下面 colorKey 的检查，随之丢掉。
+  const COWORK_KEY = 'glaudex:cowork-estimate';
+  if (!models[COWORK_KEY]) {
+    const legacy = Object.entries(models)
+      .filter(([key, entry]) => key.startsWith(`${COWORK_KEY}:`) && entry && typeof entry === 'object' && Number.isInteger(entry.shade) && entry.shade >= 0)
+      .sort((left, right) => left[1].shade - right[1].shade)[0];
+    if (legacy) models[COWORK_KEY] = legacy[1];
+  }
+  for (const [key, entry] of Object.entries(models)) {
     if (!key || key !== TOKEN_WEEK.colorKey(key) || !entry || typeof entry !== 'object') continue;
     const family = TOKEN_WEEK.shadeFamily(key);
     if (entry.family !== family) continue;

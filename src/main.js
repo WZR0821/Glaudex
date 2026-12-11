@@ -15,14 +15,13 @@ const { isCredentialUsable, isRefreshTokenExpired, mergeRefreshedOAuth } = requi
 const { parseClaudeTimestamp, normalizeClaudeOfficialUsage, resolveClaudePlan } = require('./claude-usage');
 const { backfillFiles, settleDedupe } = require('./history-backfill');
 const {
-  cloudByDay: coworkCloudByDay,
+  cloudObservation,
   cloudUsageByDay: coworkCloudUsageByDay,
   estimateSample: estimateCoworkSample,
   findCycleRestart: findCoworkCycleRestart,
   mergeIntoDays: mergeCoworkIntoDays,
   pendingCycleDrop: pendingCoworkCycleDrop,
   segmentStartOf: coworkSegmentStartOf,
-  splitDays: splitCoworkDays,
   normalizeStore: normalizeCoworkStore,
   recordSample: recordCoworkSample,
   summarizeLocal: summarizeCoworkLocal
@@ -469,8 +468,9 @@ function refreshStateSlice(jobKey, stateKey, loadData, { formatError, onSettled 
       };
     }
 
-    onSettled?.();
+    const settled = onSettled?.();
     sendState();
+    await settled;
     return state[stateKey];
   });
 }
@@ -2262,104 +2262,88 @@ function refreshClaudeUsage() {
       recordUsageSample('claude');
       syncClaudeReconnectWatch();
       scheduleResetRefresh();
-      noteCoworkUsage().catch(() => {});
+      return noteCoworkUsage().catch((error) => console.warn('[cowork-estimate]', error.message));
     }
   });
 }
 
-// ---- Cowork（云端）用量估算（3.0.2），算法见 src/cowork-estimate.js ----
-// 在云端跑的 Cowork 不在本机留日志：每次读到官方额度，记下 Cowork 占周额度的点数涨了多少，
-// 按本机 Claude Code「每个点多少 token / 美元」折算，作为型号 glaudex:cowork-estimate（3.0.5 起界面只写「Cowork」，是估算注在统计详情里）并进 Token 活动。
+// ---- 云端用量估算（对话、Cowork 等；3.0.2 起，3.0.8 合成一项），算法见 src/cowork-estimate.js ----
+// 对话、Cowork 这些在云端跑的入口不在本机留日志：每次读到官方额度，记下 Claude Code 以外各入口合起来占周额度的点数涨了多少，
+// 按本机 Claude Code「每个点多少 token / 美元」折算，作为型号 glaudex:cowork-estimate（界面写「对话 · Cowork」，是估算注在统计详情里）并进 Token 活动。
+// 3.0.7 以前只算 Cowork 一行、还分 Fable / Opus：用户的用量在「对话」那一行，一直不显示（12-11）。
 const COWORK_ESTIMATE_PATH = path.join(app.getPath('userData'), 'cowork-estimate.json');
 let coworkEstimateStore = null;
+let coworkEstimateLoad = null;
 
-async function ensureCoworkEstimate() {
-  if (coworkEstimateStore) return coworkEstimateStore;
-  try {
-    coworkEstimateStore = normalizeCoworkStore(JSON.parse(await fs.readFile(COWORK_ESTIMATE_PATH, 'utf8')));
-  } catch {
-    coworkEstimateStore = normalizeCoworkStore(null);
+function ensureCoworkEstimate() {
+  if (coworkEstimateStore) return Promise.resolve(coworkEstimateStore);
+  if (!coworkEstimateLoad) {
+    coworkEstimateLoad = fs.readFile(COWORK_ESTIMATE_PATH, 'utf8')
+      .catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+        return 'null';
+      })
+      .then((raw) => (coworkEstimateStore = normalizeCoworkStore(JSON.parse(raw))))
+      .finally(() => { coworkEstimateLoad = null; });
   }
-  return coworkEstimateStore;
+  return coworkEstimateLoad;
 }
 
-let claudeActivityKickedForCowork = false;
-
 async function noteCoworkUsage() {
-  const usage = state.claudeUsage?.status === 'ok' ? state.claudeUsage.data : null;
-  const breakdown = usage?.surfaceBreakdown;
-  const week = usage?.secondaryWindow;
-  if (!breakdown || !week || week.stale) return;
-  const windowStart = breakdown.windowStart || (week.resetAt ? week.resetAt - 7 * 24 * 60 * 60 * 1000 : null);
-  // 本机日志用刚扫过的那一份（Token 活动刷新时扫的）。还没扫过就这次不记（3.0.5：本机 Cowork 和本机 Fable 扣不掉，
-  // 记下来偏大而且改不回来），Token 活动刷新完会再调一次。
-  const entries = claudeEntriesSnapshot.entries;
-  if (!entries) {
-    // 没开手机页和云同步时，Claude 没选中就不刷新活动、日志一直没扫：扫一次（刷新完会再调这里）。
-    if (!claudeActivityKickedForCowork && isProviderEnabled('claude', settings.providerSettings)) {
-      claudeActivityKickedForCowork = true;
-      refreshClaudeActivity().catch(() => {});
-    }
-    return;
-  }
-  const now = Date.now();
-  const store = await ensureCoworkEstimate();
+  const slice = state.claudeUsage;
+  const usage = slice.status === 'ok' ? slice.data : null;
+  const reading = cloudObservation(usage, slice.fetchedAt, usageHistory.claude);
+  if (!reading) return;
+  const { breakdown, weekly, windowStart, at: now, samples, resetAt } = reading;
+  const saved = await ensureCoworkEstimate();
+  if (saved.lastAt !== null && now <= saved.lastAt) return;
+  // 只由成功的额度刷新触发。扫描晚于读数也只采用读数时刻之前的日志。
+  const entries = await collectClaudeEntries({ force: true, requireComplete: true });
+  if (!entries) return;
+  const store = structuredClone(saved);
   // 周中用了重置卡（3.0.6）：周额度在同一个周期里归零、各入口份额从 0 重算，本机用量也要从归零时刻算起，
-  // 不然每点合多少美元、Fable 倍数都会被归零前的本机用量带偏。归零从额度采样里认（recordUsageSample 已先记下这次读数）。
+  // 不然每点合多少美元会被归零前的本机用量带偏。归零从额度采样里认（recordUsageSample 已先记下这次读数）。
   // 刚掉下来、还没有下一次读数确认的（也可能是读数抽风）：这次不记，等 5 分钟后的下一次。
-  if (windowStart && pendingCoworkCycleDrop(usageHistory.claude, { windowStart, resetAt: week.resetAt, now })) return;
-  const restartAt = windowStart
-    ? findCoworkCycleRestart(usageHistory.claude, { windowStart, resetAt: week.resetAt, now })
-    : null;
-  const segmentStart = windowStart ? coworkSegmentStartOf(store, { windowStart, restartAt }) : null;
-  const local = segmentStart ? summarizeCoworkLocal(entries, {
+  if (pendingCoworkCycleDrop(samples, { windowStart, resetAt, now })) return;
+  const restartAt = findCoworkCycleRestart(samples, { windowStart, resetAt, now });
+  const segmentStart = coworkSegmentStartOf(store, { windowStart, restartAt });
+  const local = summarizeCoworkLocal(entries, {
     weekStart: segmentStart,
     weekEnd: now,
     mixFrom: activityWindowStartTs(),
     costOf: entryCostUsd,
     isLocalCowork: (entry) => typeof entry.source === 'string' && entry.source.startsWith(`claude:${COWORK_SESSIONS_DIR}${path.sep}`)
-  }) : null;
-  const fable = (usage.extraWindows || []).find((item) => /fable|mythos/i.test(String(item?.name || '')) && !item.stale) || null;
-  const sample = estimateCoworkSample({ breakdown, weekly: week, fable, local, fableWeight: store.weight });
+  });
+  const sample = estimateCoworkSample({ breakdown, weekly, local, fableWeight: store.weight });
   if (!sample) return;
   const result = recordCoworkSample(store, {
     windowStart,
     segmentStart,
     points: sample.points,
-    fablePoints: sample.fablePoints,
+    minimumPoints: sample.minimumPoints,
     day: formatLocalIsoDate(new Date(now)),
     at: now,
     calibration: sample.calibration,
-    learnedWeight: sample.learnedWeight,
-    // 一次涨幅跨了几天（刚认出归零、应用关过）：按这几天周额度的涨幅减本机日志折出的点数分到各天。
+    // 一次涨幅跨了几天（刚认出归零、应用关过、刚从旧存档升级）：按这几天周额度的涨幅减本机日志折出的点数分到各天。
     shapeFor: (since) => coworkCloudUsageByDay({
-      samples: usageHistory.claude,
+      samples,
       from: since,
       to: now,
-      resetAt: week.resetAt,
+      resetAt,
       entries,
       costOf: entryCostUsd,
       usdPerPoint: sample.calibration?.usdPerPoint,
-      weight: sample.calibration?.fableWeight || store.weight || 1
+      weight: sample.calibration?.fableWeight || store.weight
     })
   });
-  // 型号按天分（3.0.6，用户选的）：本周（或本次归零以来）的 Opus 分给周额度涨了、Fable 限额没跟着涨的那几天。
-  const usdPerPoint = sample.calibration?.usdPerPoint || store.latest?.usdPerPoint || null;
-  const splitChanged = splitCoworkDays(store, coworkCloudByDay({
-    samples: usageHistory.claude,
-    from: store.segment ?? store.window,
-    to: now,
-    resetAt: week.resetAt,
-    fableKey: fable?.name || null,
-    allowance: fable?.allowancePercent ?? null,
-    entries,
-    costOf: entryCostUsd,
-    usdPerPoint,
-    weight: store.latest?.fableWeight || store.weight || 1
-  }));
-  if (!result.changed && !splitChanged) return;
-  await writeFileAtomic(COWORK_ESTIMATE_PATH, `${JSON.stringify(store)}\n`).catch(() => {});
-  if ((result.daysChanged || splitChanged) && isProviderEnabled('claude', settings.providerSettings)) refreshClaudeActivity().catch(() => {});
+  if (!result.changed) return;
+  await writeFileAtomic(COWORK_ESTIMATE_PATH, `${JSON.stringify(store)}\n`);
+  coworkEstimateStore = store;
+  if (result.daysChanged && isProviderEnabled('claude', settings.providerSettings)) {
+    // 等使用旧存档构建的活动刷新结束，再公布包含这次读数的快照。
+    await refreshJobs.get('claude-activity');
+    await refreshClaudeActivity();
+  }
 }
 
 // 把 Cowork 估算并进 Claude 的 Token 活动：近 30 天并进 days，更早的并进存档的 history.days。
@@ -2527,32 +2511,35 @@ const claudeTranscriptCache = new Map();
 let claudeEntriesSnapshot = { entries: null, scannedAt: 0 };
 let claudeEntriesInflight = null;
 
-async function collectClaudeEntries({ force = false } = {}) {
-  if (!force && claudeEntriesSnapshot.entries && Date.now() - claudeEntriesSnapshot.scannedAt < CLAUDE_ENTRY_CACHE_MS) {
-    return claudeEntriesSnapshot.entries;
+async function collectClaudeEntries({ force = false, requireComplete = false } = {}) {
+  if (force || !claudeEntriesSnapshot.entries || Date.now() - claudeEntriesSnapshot.scannedAt >= CLAUDE_ENTRY_CACHE_MS) {
+    claudeEntriesInflight ||= collectClaudeEntriesNow()
+      .then((scan) => { claudeEntriesSnapshot = { ...scan, scannedAt: Date.now() }; })
+      .finally(() => { claudeEntriesInflight = null; });
+    await claudeEntriesInflight;
   }
-  if (claudeEntriesInflight) return claudeEntriesInflight;
-
-  claudeEntriesInflight = collectClaudeEntriesNow();
-  try {
-    const entries = await claudeEntriesInflight;
-    claudeEntriesSnapshot = { entries, scannedAt: Date.now() };
-    return entries;
-  } finally {
-    claudeEntriesInflight = null;
-  }
+  if (requireComplete && !claudeEntriesSnapshot.complete) return null;
+  return claudeEntriesSnapshot.entries;
 }
 
 async function collectClaudeEntriesNow() {
   // mtime 早于统计窗口起点的日志不可能含窗口内的记录（记录先产生、后写盘），不必每次启动都整份重读。
   const cutoffTs = activityWindowStartTs();
   const files = [];
-  for (const file of await listClaudeTranscripts()) {
+  let complete = true;
+  let paths;
+  try {
+    paths = await listClaudeTranscripts({ strict: true });
+  } catch {
+    complete = false;
+    paths = await listClaudeTranscripts();
+  }
+  for (const file of paths) {
     try {
       const stat = await fs.stat(file);
       if (stat.mtimeMs >= cutoffTs) files.push({ file, birthMs: claudeBirthMs(stat) });
-    } catch {
-      // 扫描和读取之间被删掉的文件直接跳过。
+    } catch (error) {
+      if (error.code !== 'ENOENT') complete = false;
     }
   }
   const fileSet = new Set(files.map((item) => item.file));
@@ -2565,7 +2552,13 @@ async function collectClaudeEntriesNow() {
   const seen = new Set();
   const entries = [];
   for (const { file, birthMs } of files) {
-    const fileEntries = await readClaudeTranscript(file);
+    let fileEntries;
+    try {
+      fileEntries = await readClaudeTranscript(file);
+    } catch {
+      complete = false;
+      fileEntries = claudeTranscriptCache.get(file)?.entries || [];
+    }
     labelClaudeEntries(fileEntries, file, birthMs);
     for (const entry of fileEntries) {
       if (entry.id) {
@@ -2575,7 +2568,7 @@ async function collectClaudeEntriesNow() {
       entries.push(entry);
     }
   }
-  return entries;
+  return { entries, complete };
 }
 
 function claudeBirthMs(stat) {
@@ -2683,6 +2676,7 @@ async function listCodexTranscripts(strict = false) {
 
 async function readClaudeTranscript(file) {
   return readTranscriptFile(file, claudeTranscriptCache, parseClaudeTranscriptLines, {
+    strict: true,
     retainFromTs: activityWindowStartTs()
   });
 }
@@ -2805,10 +2799,7 @@ function invalidateCodexEntrySnapshot() {
 }
 
 function refreshClaudeActivity() {
-  return refreshStateSlice('claude-activity', 'claudeActivity', readClaudeActivity, {
-    // 本机这一周的用量有了，Cowork 估算才有换算比例（第一次启动时额度往往比活动先读到）。
-    onSettled: () => { noteCoworkUsage().catch(() => {}); }
-  });
+  return refreshStateSlice('claude-activity', 'claudeActivity', readClaudeActivity);
 }
 
 const ACTIVITY_WINDOW_DAYS = 30;
@@ -2822,9 +2813,9 @@ function activityWindowStartTs() {
 
 async function readClaudeActivity() {
   const entries = await collectClaudeEntries();
-  if (!entries.length) throw new Error(tr('errNoLocalClaude'));
   const activity = await attachHistory('claude', buildLocalActivity(entries, 'claude_local', state.claudeUsage?.data), entries);
   const merged = await attachCoworkEstimate(attachRecap('claude', activity, entries, state.claudeUsage?.data));
+  if (!entries.length && !merged.days.length && !merged.history?.days?.length) throw new Error(tr('errNoLocalClaude'));
   // Cowork 估算的几段也登记进配色表：7 天、30 天、1 年里同一段永远同一个颜色（不登记的话每张图临时挑号，会对不上）。
   if (merged.days.some((day) => day.coworkEstimate) || merged.history?.days?.some((day) => day.coworkEstimate)) {
     attachModelColors(merged, { days: {} }, merged.history?.days);
@@ -3829,15 +3820,27 @@ function compactUsageHistory(now = Date.now()) {
   }
 }
 
+// 官方给的小数（Claude 的 utilization_precise / percent_precise，一位小数）：留两位，没有就不记（3.0.7）。
+function preciseValue(window) {
+  const value = Number(window?.usedPrecise);
+  return window && window.usedPrecise !== undefined && window.usedPrecise !== null && Number.isFinite(value)
+    ? Math.round(value * 100) / 100
+    : null;
+}
+
 function extraSampleValues(usage) {
   const used = {};
   const resets = {};
+  const precise = {};
   for (const extra of Array.isArray(usage?.extraWindows) ? usage.extraWindows : []) {
     if (!extra?.name || extra.inactive || !Number.isFinite(extra.usedPercent)) continue;
     used[extra.name] = extra.usedPercent;
     if (extra.resetAt) resets[extra.name] = extra.resetAt;
+    const value = preciseValue(extra);
+    if (value !== null) precise[extra.name] = value;
   }
-  return Object.keys(used).length ? { ex: used, exr: resets } : {};
+  if (!Object.keys(used).length) return {};
+  return Object.keys(precise).length ? { ex: used, exr: resets, exp: precise } : { ex: used, exr: resets };
 }
 
 function recordUsageSample(provider) {
@@ -3846,10 +3849,14 @@ function recordUsageSample(provider) {
   if (slice.status !== 'ok' || !slice.data) return;
   const usage = slice.data;
   const now = Date.now();
+  const week = Number.isFinite(usage.secondaryWindow?.usedPercent) && !usage.secondaryWindow.stale ? usage.secondaryWindow.usedPercent : null;
+  // 周额度的小数另存在 wp（3.0.7）：week 仍是官方的整数，曲线、节奏、提醒都照旧用它；Cowork 按天分型号时用小数。
+  const weekPrecise = week === null ? null : preciseValue(usage.secondaryWindow);
   const sample = {
     t: now,
     five: Number.isFinite(usage.primaryWindow?.usedPercent) && !usage.primaryWindow.stale ? usage.primaryWindow.usedPercent : null,
-    week: Number.isFinite(usage.secondaryWindow?.usedPercent) && !usage.secondaryWindow.stale ? usage.secondaryWindow.usedPercent : null,
+    week,
+    ...(weekPrecise === null ? {} : { wp: weekPrecise }),
     fiveReset: usage.primaryWindow?.resetAt || null,
     weekReset: usage.secondaryWindow?.resetAt || null,
     ...extraSampleValues(usage)
@@ -3862,10 +3869,12 @@ function recordUsageSample(provider) {
     && now - Number(prev.t) < 30_000
     && prev.five === sample.five
     && prev.week === sample.week
+    && prev.wp === sample.wp
     && prev.fiveReset === sample.fiveReset
     && prev.weekReset === sample.weekReset
     && JSON.stringify(prev.ex || null) === JSON.stringify(sample.ex || null)
-    && JSON.stringify(prev.exr || null) === JSON.stringify(sample.exr || null);
+    && JSON.stringify(prev.exr || null) === JSON.stringify(sample.exr || null)
+    && JSON.stringify(prev.exp || null) === JSON.stringify(sample.exp || null);
   if (!sameAntigravitySample) {
     list.push(sample);
   }

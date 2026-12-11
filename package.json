@@ -1,7 +1,7 @@
 {
   "name": "glaudex",
   "productName": "Glaudex",
-  "version": "3.0.6",
+  "version": "3.1.0",
   "author": "Jerry Wong",
   "description": "A macOS menu bar meter for GPT, Claude, and coding-model usage.",
   "license": "MIT",

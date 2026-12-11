@@ -1945,8 +1945,10 @@ function renderActivity(activitySlice) {
     }) : ''}
     </div>
     <details class="inline-details token-more" data-detail="token-metrics">
-      <summary><span id="selectedDayLabel">${escapeHtml(summaryText)}</span></summary>
-      <div class="disclosure-content">${detailBody}
+      <summary>${totals.pendingCloudPoints > 0
+        ? escapeHtml(CARDS.text(lang, 'pendingCloudShort', { n: Number(totals.pendingCloudPoints.toFixed(3)) }))
+        : `<span id="selectedDayLabel">${escapeHtml(summaryText)}</span>`}</summary>
+      <div class="disclosure-content">${CARDS.pendingCloudHtml(totals, lang)}${detailBody}
       </div>
     </details>
   `);

@@ -62,6 +62,11 @@ test('the book decides the slot, so a model keeps its color in every chart and o
   assert.equal(week.weekSeries(DAYS, BOOK).slots.get('claude-opus-5-5'), 'claude-0');
   assert.equal(week.colorKey('claude-opus-5-5-high'), 'claude-opus-5-5');
   assert.equal(week.colorKey('claude-opus-5-5-20261101'), 'claude-opus-5-5');
+  // 云端估算（对话 · Cowork）：以前分 Fable / Opus 的两个名字和合起来的是同一项、同一个颜色（3.0.8）。
+  assert.equal(week.colorKey('glaudex:cowork-estimate:fable'), 'glaudex:cowork-estimate');
+  assert.equal(week.colorKey('glaudex:cowork-estimate:opus'), 'glaudex:cowork-estimate');
+  assert.equal(week.colorKey('glaudex:cowork-estimate'), 'glaudex:cowork-estimate');
+  assert.equal(week.colorKey('glaudex:folded-models'), 'glaudex:folded-models');
 });
 
 test('raw names that share a color key become one legend entry with one color', () => {

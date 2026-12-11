@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`3.0.6`
+- 当前基线版本：`3.1.0`
 - 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
 - Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -601,6 +601,71 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
   本机真实数据（隔离实例）：12-07 Fable 48% / Opus 52%（Opus 约 2.29 点、7,750 万 token），12-05、12-06、12-08 只有 Fable；下一次读数比例不跳。
   Opus 每点折出的 token 约是 Fable 的 6 倍（每点美元高一倍、每个 token 便宜约三倍），所以 12-07 的 Opus 段看起来比点数显得大。
 - **没改的**：提醒（`checkUsageAlerts` 早就按「回落 ≥ 30」认新窗口）、额度曲线、周报。周报、节奏预测里按「本周」算的部分没查是否受周中归零影响。
+
+### 6.14 3.0.7：Cowork 按天分型号改准——记官方的小数、整数按跳变重建、一周的 Opus 不再留余量
+
+用户 12-08 16 点说「问题是我今天使用了cowork的opus啊」，3.0.6 却把 12-08 整天画成 Fable；第一版 3.0.7（只记小数）装上后，
+用户 17 点发来截图（Cowork 里用 Opus 5.5「超高」做教案第三章，约 11 点结束）问「为什么这个一大块还是没有显示用opus」，选「一起改」。
+
+- **核对**（官方接口 + 本机日志，按读数切段）：09:24–10:27 本机没用 Fable，周额度 +8 点、Fable 限额 26% → 43%（折 +8.5 点），
+  云端那一小时全是 Fable。云端不是 Fable 的是 10:27–11:20 约 1.5 点，对得上教案任务（它 10:49 还改过 kyoan 插件的说明，约 11 点结束）。
+  1.5 点 Opus 折约 5,000 万 token，和当天 Fable 那段差不多大。Cowork 的逐条记录不在本机：`~/Library/Application Support/Claude/local-agent-mode-sessions`
+  只有 7–8 月本机虚拟机跑的会话；Claude 应用 Local Storage 里的 `epitaxy-session-result:*` 是 Code 会话的费用；IndexedDB 里的对话列表缓存有对话级的 `model`，
+  但没有逐条回复的型号。
+- **3.0.6 为什么看不到**（两处都偏向 Fable）：
+  1. 按天：直接拿整数相减，误差按 1.5 点算。接口的整数是向上取整的（`utilization` 86 对 `utilization_precise` 85.3、88 对 87.2），
+     一天两头周额度最多各差 1 点、Fable 限额折成周额度各差 0.5 点。12-08 前一小时取整「−0.7」又抵掉一截，整天只剩约 1 点。
+  2. 一周：`estimateSample` 的 Fable 占比留了约 1.6 点余量（0.01 × 周已用 + 本机 Fable 的 5% + 0.05，3.0.5 为了不冒出假的一小段 Opus），
+     这周 Opus 只算出 2.4 点（不留余量约 4 点），按天分时又先减 1.5 点误差，全给了 12-07。
+- **采样记小数**：`recordUsageSample` 另存 `wp`（周额度的小数，`secondaryWindow.usedPrecise`）和 `exp`（`extraWindows` 里各限额的小数，如 `{ Fable: 50.4 }`），
+  保留两位，没有就不写。`week`、`ex` 仍是官方的整数，额度曲线、节奏、提醒都照旧；压缩（`compactSamples`）留整个读数，小数跟着留。
+- **按重建的曲线算每天**（`growthByDay(list, start, valueOf, exactOf)`，`cloudByDay` 里周额度取 `wp ?? week`、Fable 取 `exp ?? ex`）：
+  - 锚点：小数读数；整数「刚跳上去」的读数（比上一次读数高 1、相隔不超过 15 分钟 `TICK_GAP_MS`）取 n − 1；隔得久或一次跳了不止 1 的取 n − 0.5；
+    最后一个锚点以后又有整数读数、没再跳的，取那一格的中间（n − 0.5）。整数推出的锚点不高于它后面的小数（小数为准），再从前往后取不减。
+  - 锚点之间按时间线性插，再夹在前后读数给的范围里（整数 n 说明在 (n − 1, n]）；一天的涨幅 = 当天结束时的值 − 开始时的值。
+    读数隔了几个小时（应用关着）时，中间的涨幅按时间摊到两边——3.0.6 是哪天读到就算哪天。
+  - 归零（`restartIndexes`）处分段，新的一段从归零前那次读数的时间、值 0 起算。夹在两次小数读数中间、偶尔缺小数的读数跳过。
+  - 误差：每天头尾各一份，看离它最近的锚点——两边都是小数 0.05（`EXACT_ERROR`）；15 分钟内有跳变 0.15（`TICK_ERROR`）；再远 0.5（`LOOSE_ERROR`）。
+    周额度和 Fable 限额（乘它占周额度的比例）各算，合起来至少 0.2（`MIN_DAY_NOISE`），再加本机点数的 5%，就是 `noise`。
+    有小数的一天约 0.2 点，读数密的一天 0.45–1.2 点（Fable 一直没跳时两头各 0.5），读数稀的一天 1.5 点（和 3.0.6 一样）。
+- **一周的 Opus**（`splitDays`）：`estimateSample` 另给 `fablePointsRaw`（云端 Fable 不加余量），`recordSample` 记成 `latest.fableShareRaw`。
+  某天「all − fable」超过它 `noise` 的一半（`noise` 是按最坏情况加起来的，一般差不到一半）就算明显用了 Opus：
+  这时一周的 Opus 按不留余量的占比算，按各天 all − fable 的比例分给这些天（不再先减 `noise`）；哪天都看不出来时仍用留了余量的 `fableShare`，
+  一周全是 Fable 时不会冒出 Opus。3.0.6 的存档没有 `fableShareRaw`，下一次读数就有了。
+- **真实数据**（隔离实例，用户本机 12-08 17:5x 的存档副本）：不留余量的占比 0.764（留余量 0.871）；12-07 Opus 2.85 点（约 9,600 万 token）、Fable 1.59 点；
+  12-08 Opus 0.88 点（约 3,000 万 token）、Fable 9.71 点（约 5,400 万 token）；12-05、12-06 只有 Fable（12-06 差 0.62 点、误差一半约 0.84）。
+  下一次读数 12-08 的 Fable 占比 0.917 → 0.909、12-07 0.358 → 0.363，不来回跳。
+- **局限**：今天以前只有整数，12-08 的 Opus 还是比按读数切段估的 1.5 点少（整天看，凌晨本机折算偏多 0.4 点又抵掉一截）；
+  从 3.0.7 装上起记小数，之后每天误差约 0.2 点。按天看的 `all` 里也有 Cowork 以外的云端（Claude Duet 约 1–2%），按比例分时会让有它的日子多分一点 Opus。
+
+### 6.15 3.0.8：云端用量改成「对话 + Cowork 等」合成一项，不分型号
+
+用户 12-11 说「cowork 用量显示还是有问题，每次修一点就加一点，不修就不显示不自动更新」「要不干脆只显示综合的用量，不分模型了」，
+排查中又补了一句：「其实我一直在说的都是 chat，但是 chat 和 cowork 应该是一个东西吧」。
+
+- **原因**：官方 `seven_day_breakdown` 把「对话（`chat`）」和「Cowork（`cowork`）」分成两行。3.0.2–3.0.7 只把 `cowork` 那一行折进 Token 活动。
+  12-11 中午的原始返回：Claude Code 87%、对话 12%（约 10 点）、Cowork 0%、Claude Duet 1%。用户的用量在对话那一行，应用一点没记。
+  按时段核对（官方周额度的小数涨幅 − 本机日志折出的点数）：这约 10 点几乎都在 12-11 08:00–11:50，Fable 周限额同期没动。
+  以前几次「修完就多出一点」是每次改算法时把当时 Cowork 那一行重算了一遍，之后对话里的用量照样不记。
+- **现在算什么**（`cloudSurfacePoints`）：`claude_code` 以外的每一行（对话、Cowork、Claude Duet、其他，以后多出来的也算）份额 × 周已用的小数，加起来，
+  再减本机虚拟机 Cowork（本机有日志）折出的点数。本机有日志的只有 Claude Code，所以两边加起来就是官方的周用量。
+- **不分型号**：`estimateSample` 只回 `{ points, calibration }`；`splitDays`、`cloudByDay`、Fable 占比（`fableShare` / `fableShareRaw`）、
+  学 Fable 倍数都删了。Fable 倍数用存档里以前学到的 `weight`，没有就按 2（`DEFAULT_FABLE_WEIGHT`），只用来解「其他型号每点多少美元」和扣本机用量。
+  新记的点数：token = 点数 × 本机 Claude Code 这一周每点多少 token（`tokensPerPoint`），费用 = 点数 × `usdPerPoint`。
+  这一段在图里的高度大致就是它占周额度的比例，和本机的柱子能直接比。
+- **存档 version 3**（`cowork-estimate.json`）：每天 `{ points, fable, opus, 换算比例 }`，`fable` / `opus` 是旧版分好型号的那部分，
+  照旧按各自每个 token 的费用折（旧日子的数字不变），其余不分型号。`normalizeStore` 读 version 2 时把型号未定的点数按当时的占比
+  （那天自己的 `share`，没有就 `latest.fableShare`）定下来，并把 `lastAt` 清掉：下一次读数里多出来的点数（对话等以前没算的）
+  从本周期（或最近一次归零）开始按 `cloudUsageByDay` 摊回各天，不全记在今天。更早的周官方不再给各入口的份额，补不了。
+- **显示**：`estimateForDay` 的 `parts` 只有一项 `glaudex:cowork-estimate`，界面写「对话 · Cowork」（`modelCoworkEstimate`），
+  旧快照里的 `:fable` / `:opus` 也写成同一项。配色：`colorKey` 把三个名字归成一个；`normalizeRegistry` 把旧登记表里 `:fable` / `:opus`
+  里小的那个号让给合起来的这一项（用户说过那个紫色不要改），旧名字丢掉。统计详情里的说明（`coworkNote`）改成对话、Cowork 等合在一起、不分型号。
+- **自动更新**：`noteCoworkUsage` 用的本机日志快照超过 10 分钟（没开手机页和云同步、Claude 又没选中时活动不刷新）就先催一次重扫再记，
+  10 分钟内只催一次。周中归零（6.13）、补记摊回各天、采样记小数和按跳变重建每天涨幅（6.14 的 `growthByDay`，去掉了误差估计）都留着。
+- **精度**：各入口份额是整数百分比，云端点数每次读数有 ±0.5% × 周已用 的误差（周已用 80% 时约 0.4 点、折 1,400 万 token 上下）；
+  只记比见过的最高值多出来的部分，所以小额用量要等份额跨过一个整数才跳出来。
+- **真实数据**（12-11 12:04 的采样和本机日志，仓库函数干跑）：云端 10.89 点；本周以前只记了 Cowork 0.32 点，多出来的 10.57 点
+  摊成 12-10 +0.21、12-11 +10.36（约 3.6 亿 token、121 美元）；12-02 到 12-09 各天点数、token、费用和 3.0.7 一样。
 
 ## 7. 前台应用自动切换
 

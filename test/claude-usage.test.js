@@ -228,3 +228,11 @@ test('weekly_scoped_shares gives a scoped limit its share of the weekly quota (3
   assert.equal(usage.secondaryWindow.allowancePercent, undefined);
   assert.equal(usage.extraWindows.length, 1);
 });
+
+test('补入同一周窗口的精确值，忽略另一周期的同名读数', () => {
+  const weekly = { ...LIVE_USAGE.limits[1], percent_precise: 3.6 };
+  const read = (limit) => normalizeClaudeOfficialUsage({ ...LIVE_USAGE, limits: [limit] }).secondaryWindow;
+  assert.equal(read(weekly).usedPrecise, 3.6);
+  assert.equal(read({ ...weekly, resets_at: '2026-11-25T12:00:00Z' }).usedPrecise, undefined);
+  assert.equal(read({ ...weekly, percent: 9 }).usedPrecise, undefined);
+});

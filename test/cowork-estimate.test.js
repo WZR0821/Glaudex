@@ -2,10 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const CE = require('../src/cowork-estimate.js');
 
-// 3.0.2 起：在云端跑的 Cowork 不在本机留日志，按官方「各入口占周额度」折算后并进 Token 活动。
-// 3.0.3 起：按 Fable / Opus 分开换算（Fable 每美元扣的额度约是 Opus 的 1.9 倍，每个 token 的费用也高得多）。
+// 3.0.2 起：在云端跑的入口不在本机留日志，按官方「各入口占周额度」折算后并进 Token 活动。
+// 3.0.8 起：对话、Cowork 等 Claude Code 以外的入口合成一项，不分型号（以前只算 Cowork 一行、还拆 Fable / Opus）。
 const round3 = (value) => Math.round(value * 1000) / 1000;
 const near = (actual, expected, tolerance = 1e-6) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} ≉ ${expected}`);
+const zero = () => ({ fable: { usd: 0, tokens: 0 }, other: { usd: 0, tokens: 0 } });
 
 const BREAKDOWN = {
   rows: [
@@ -16,21 +17,21 @@ const BREAKDOWN = {
 };
 const WEEK = { usedPercent: 12, usedPrecise: 12.1 };
 
-// 本机 2026-12-03 10:09 的真实读数（周额度 25.0%，Fable 限额 28.6%、占周额度 50%）和本机日志的汇总。
+// 本机 2026-12-11 11:5x 的真实读数：周额度 82.6%，对话 12%、Cowork 0%、Claude Duet 1%。
+// 用户一直说「Cowork 用量不显示」，其实用的是对话——3.0.7 以前只看 Cowork 那一行，这 10 点一点没记。
 const REAL_BREAKDOWN = {
   rows: [
-    { key: 'claude_code', sharePercent: 53 },
-    { key: 'chat', sharePercent: 0 },
-    { key: 'cowork', sharePercent: 46 },
-    { key: 'claude_duet', sharePercent: 1 },
-    { key: 'other', sharePercent: 0 }
+    { key: 'claude_code', sharePercent: 87, limitPercent: 72 },
+    { key: 'chat', sharePercent: 12, limitPercent: 10 },
+    { key: 'cowork', sharePercent: 0, limitPercent: 0 },
+    { key: 'claude_duet', sharePercent: 1, limitPercent: 1 },
+    { key: 'other', sharePercent: 0, limitPercent: 0 }
   ]
 };
-const REAL_WEEK = { usedPercent: 25, usedPrecise: 25, resetAt: 1_797_000_000_000 };
-const REAL_FABLE = { usedPercent: 29, usedPrecise: 28.6, allowancePercent: 50, resetAt: 1_797_000_000_000 };
+const REAL_WEEK = { usedPercent: 83, usedPrecise: 82.6 };
 const REAL_LOCAL = {
-  code: { fable: { usd: 18.86, tokens: 14.1e6 }, other: { usd: 149.14, tokens: 394.8e6 } },
-  coworkLocal: { fable: { usd: 0, tokens: 0 }, other: { usd: 0, tokens: 0 } },
+  code: { fable: { usd: 107.1, tokens: 89.3e6 }, other: { usd: 628.9, tokens: 2448.7e6 } },
+  coworkLocal: zero(),
   mix: { fable: { usd: 1273.48, tokens: 1079.2e6 }, other: { usd: 2746.1, tokens: 6146.2e6 } }
 };
 
@@ -40,6 +41,18 @@ test('points use share × precise weekly percent, falling back to the rounded fi
   assert.equal(CE.surfacePoints({ rows: [{ key: 'cowork', limitPercent: 6 }] }, WEEK, 'cowork'), 6);
   assert.equal(CE.surfacePoints(BREAKDOWN, WEEK, 'missing'), null);
   assert.equal(CE.surfacePoints(null, WEEK, 'cowork'), null);
+});
+
+test('every surface except Claude Code counts as cloud usage, including ones added later (3.0.8)', () => {
+  near(CE.cloudSurfacePoints(BREAKDOWN, WEEK), 5.324);
+  // 对话 12% + Cowork 0% + Claude Duet 1% + 其他 0% = 13% × 82.6。
+  near(CE.cloudSurfacePoints(REAL_BREAKDOWN, REAL_WEEK), 10.738);
+  // 没见过的入口也算（本机没有它的日志）；没有份额的行用接口给的整数。
+  near(CE.cloudSurfacePoints({ rows: [{ key: 'claude_code', sharePercent: 50 }, { key: 'new_surface', sharePercent: 10 }, { key: 'chat', limitPercent: 3 }] }, { usedPrecise: 20 }), 5);
+  // 只有 Claude Code：云端是 0；没有各入口的数据：不知道。
+  assert.equal(CE.cloudSurfacePoints({ rows: [{ key: 'claude_code', sharePercent: 100 }] }, WEEK), 0);
+  assert.equal(CE.cloudSurfacePoints({ rows: [] }, WEEK), null);
+  assert.equal(CE.cloudSurfacePoints(null, WEEK), null);
 });
 
 test('local summary splits Fable from other models, the week from the 30-day mix, and local Cowork from Claude Code', () => {
@@ -57,7 +70,7 @@ test('local summary splits Fable from other models, the week from the 30-day mix
     costOf: (entry) => entry.cost,
     isLocalCowork: (entry) => entry.cowork === true
   });
-  assert.deepEqual(summary.code, { fable: { usd: 0, tokens: 0 }, other: { usd: 2, tokens: 1000 } });
+  assert.deepEqual(summary.code, { fable: { usd: 0, tokens: 0 }, other: { usd: 2, tokens: 1999 }, unpriced: true });
   assert.deepEqual(summary.coworkLocal, { fable: { usd: 0.5, tokens: 10 }, other: { usd: 0, tokens: 0 } });
   // 近 30 天的组成：本周以前的 Fable 也算，太早的（ts 5）和没定价的不算。
   assert.deepEqual(summary.mix, { fable: { usd: 1.5, tokens: 110 }, other: { usd: 2, tokens: 1000 } });
@@ -65,71 +78,43 @@ test('local summary splits Fable from other models, the week from the 30-day mix
   assert.equal(CE.modelClass('claude-opus-5-5'), 'other');
 });
 
-test('real reading: cloud is all Fable, so both per-point rates and the Fable weight come out', () => {
-  const sample = CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK, fable: REAL_FABLE, local: REAL_LOCAL });
-  near(sample.points, 11.5);
-  near(sample.fablePoints, 11.5);
-  // Opus 每点 13.94 美元（12-02 晚另一次读数解出来的也是 13.95），Fable 约 1.88 倍。
-  near(sample.calibration.usdPerPoint, 13.94, 0.01);
-  near(sample.learnedWeight, 1.885, 0.002);
-  near(sample.calibration.fableWeight, sample.learnedWeight);
+test('real reading: the chat row the user meant is counted even though the Cowork row says 0% (3.0.8)', () => {
+  const sample = CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK, local: REAL_LOCAL, fableWeight: 2.011 });
+  near(sample.points, 10.738);
+  // Claude Code 71.862 点 = (107.1 × 2.011 + 628.9) 美元 ÷ 每点美元；每点 token = 本机 token ÷ Claude Code 的点数。
+  near(sample.calibration.usdPerPoint, (107.1 * 2.011 + 628.9) / 71.862, 1e-6);
+  near(sample.calibration.tokensPerPoint, 2538e6 / 71.862, 1);
+  assert.equal(sample.calibration.fableWeight, 2.011);
   near(sample.calibration.usdPerToken.fable, 1273.48 / 1079.2e6, 1e-12);
   near(sample.calibration.usdPerToken.other, 2746.1 / 6146.2e6, 1e-12);
+  // 没有型号这回事了。
+  assert.deepEqual(Object.keys(sample).sort(), ['calibration', 'minimumPoints', 'points']);
+  // 存档里没学到过 Fable 倍数：按 2。
+  assert.equal(CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK, local: REAL_LOCAL }).calibration.fableWeight, CE.DEFAULT_FABLE_WEIGHT);
 });
 
-test('an early reading without local Fable keeps the cloud all-Fable but cannot learn the weight', () => {
-  const sample = CE.estimateSample({
-    breakdown: BREAKDOWN,
-    weekly: { ...WEEK, resetAt: 1 },
-    fable: { usedPrecise: 10.7, allowancePercent: 50, resetAt: 1 },
-    local: { ...REAL_LOCAL, code: { fable: { usd: 0, tokens: 0 }, other: { usd: 94.15, tokens: 250e6 } } },
-    fableWeight: 1.9
-  });
-  near(sample.points, 5.324);
-  near(sample.fablePoints, 5.324);
-  assert.equal(sample.learnedWeight, null);
-  // 用以前学到的倍数；Claude Code 全是 Opus，每点的费用不受它影响。
-  near(sample.calibration.usdPerPoint, 94.15 / 6.776, 1e-9);
-  assert.equal(sample.calibration.fableWeight, 1.9);
-});
-
-test('when part of the cloud usage is Opus, the Fable share comes from the Fable limit and the known weight', () => {
-  // 周 20%：Claude Code 50%（10 点，全是本机 Opus，100 美元）、Cowork 50%（10 点）；Fable 限额 8% × 50% = 4 点。
-  // 3.0.5 起 Opus 只算超出误差的部分：误差 = 1% × 20 + 0.05（本机没有 Fable）= 0.25 点，Cowork 的 Fable 算 4.25 点。
-  const sample = CE.estimateSample({
-    breakdown: { rows: [{ key: 'claude_code', sharePercent: 50 }, { key: 'cowork', sharePercent: 50 }] },
-    weekly: { usedPrecise: 20 },
-    fable: { usedPrecise: 8, allowancePercent: 50 },
-    local: { code: { fable: { usd: 0, tokens: 0 }, other: { usd: 100, tokens: 1e6 } }, mix: REAL_LOCAL.mix },
-    fableWeight: 2
-  });
-  near(sample.points, 10);
-  near(sample.fablePoints, 4.25);
-  assert.equal(sample.learnedWeight, null);
-  near(sample.calibration.usdPerPoint, 10);
-});
-
-test('without a usable Fable limit the split stays unknown; local Cowork logs are taken off the cloud points', () => {
+test('only the Cowork row overlaps local logs, even before a calibration is available', () => {
   const local = {
     code: { fable: { usd: 0, tokens: 0 }, other: { usd: 100, tokens: 1e6 } },
     coworkLocal: { fable: { usd: 0, tokens: 0 }, other: { usd: 20, tokens: 2e5 } },
     mix: REAL_LOCAL.mix
   };
-  const weekly = { usedPrecise: 20, resetAt: 10 * 86_400_000 };
-  const breakdown = { rows: [{ key: 'claude_code', sharePercent: 50 }, { key: 'cowork', sharePercent: 50 }] };
-  // 没有占周额度的比例。
-  let sample = CE.estimateSample({ breakdown, weekly, fable: { usedPrecise: 8 }, local });
-  assert.equal(sample.fablePoints, null);
-  // 本机 Cowork 20 美元 = 2 点，云端剩 8 点。
+  const weekly = { usedPrecise: 20 };
+  const breakdown = { rows: [{ key: 'claude_code', sharePercent: 50 }, { key: 'cowork', sharePercent: 40 }, { key: 'chat', sharePercent: 10 }] };
+  // Claude Code 10 点 = 100 美元；本机 Cowork 20 美元 = 2 点，云端 10 点剩 8 点。
+  let sample = CE.estimateSample({ breakdown, weekly, local });
   near(sample.points, 8);
-  // Fable 限额是另一个周期的：不拿来分。
-  sample = CE.estimateSample({ breakdown, weekly, fable: { usedPrecise: 8, allowancePercent: 50, resetAt: 3 * 86_400_000 }, local });
-  assert.equal(sample.fablePoints, null);
-  // 没有 Cowork 那一行：读数不够。
+  near(sample.calibration.usdPerPoint, 10);
+  near(sample.calibration.tokensPerPoint, 1e5);
+  // 没有各入口的数据：读数不够。
   assert.equal(CE.estimateSample({ breakdown: { rows: [] }, weekly, local }), null);
-  // Claude Code 点数太少：比例不稳，本机 Cowork 也就折不成点数、扣不掉，这次不记（3.0.5）。
-  const early = { breakdown: { rows: [{ key: 'claude_code', sharePercent: 1 }, { key: 'cowork', sharePercent: 99 }] }, weekly: { usedPrecise: 20 } };
-  assert.equal(CE.estimateSample({ ...early, local }), null);
+  // Claude Code 点数太少时仍可记下独立的对话行。
+  const early = { breakdown: { rows: [{ key: 'claude_code', sharePercent: 1 }, { key: 'chat', sharePercent: 99 }] }, weekly: { usedPrecise: 20 } };
+  near(CE.estimateSample({ ...early, local }).points, 19.8);
+  const mixed = { rows: [{ key: 'claude_code', sharePercent: 50 }, { key: 'cowork', sharePercent: 5 }, { key: 'chat', sharePercent: 45 }] };
+  near(CE.estimateSample({ breakdown: mixed, weekly, local }).points, 9);
+  const unpriced = { ...local, coworkLocal: { ...zero(), unpriced: true } };
+  near(CE.estimateSample({ breakdown: mixed, weekly, local: unpriced }).points, 9);
   // 本机没有 Cowork 时没什么要扣的：照记点数，只是没有比例。
   sample = CE.estimateSample({ ...early, local: { ...local, coworkLocal: undefined } });
   near(sample.points, 19.8);
@@ -137,245 +122,179 @@ test('without a usable Fable limit the split stays unknown; local Cowork logs ar
 });
 
 test('nothing is recorded before the local logs are read (3.0.5)', () => {
-  // 启动后第一次读额度通常比扫日志早：这时本机 Cowork 扣不掉、本机 Fable 也扣不掉，记下来就偏大而且改不回来。
-  assert.equal(CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK, fable: REAL_FABLE, local: null }), null);
-  assert.equal(CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK, fable: REAL_FABLE }), null);
+  // 启动后第一次读额度通常比扫日志早：这时本机 Cowork 扣不掉，记下来就偏大而且改不回来。
+  assert.equal(CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK, local: null }), null);
+  assert.equal(CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK }), null);
 });
 
-test('rounded surface percentages do not turn an all-Fable cloud into a sliver of Opus (3.0.5)', () => {
-  // 本机 12-03 下午那次：云端其实全是 Fable，但 Claude Code 的份额是取整的，按旧的 0.05 点容差算成 98.1% Fable。
-  // 周 42%：Claude Code 份额 50%（21 点，取整误差最多 ±0.21）、Cowork 48%、对话 2%，云端合计 21 点；
-  // 本机 Claude Code 每点 12 美元、Fable 2 倍，本机 Fable 21 美元 = 3.5 点；Fable 限额 48.6% × 50% = 24.3 点，
-  // 云端 Fable 20.8 点，比云端合计少 0.2 点——在取整误差（0.005 × 42 + 0.05 = 0.26 点）以内，算全是 Fable。
-  const local = {
-    code: { fable: { usd: 21, tokens: 1e6 }, other: { usd: 210, tokens: 1e8 } },
-    coworkLocal: { fable: { usd: 0, tokens: 0 }, other: { usd: 0, tokens: 0 } },
-    mix: REAL_LOCAL.mix
-  };
-  const sample = CE.estimateSample({
-    breakdown: { rows: [{ key: 'claude_code', sharePercent: 50 }, { key: 'cowork', sharePercent: 48 }, { key: 'chat', sharePercent: 2 }] },
-    weekly: { usedPrecise: 42 },
-    fable: { usedPrecise: 48.6, allowancePercent: 50 },
-    local,
-    fableWeight: 2
-  });
-  near(sample.points, 20.16);
-  near(sample.fablePoints, sample.points);
-});
-
-test('cloud Fable goes to Cowork first, other cloud surfaces take what is left (3.0.5)', () => {
-  // 本机 12-03 14:4x 的真实读数：周 44.1%，Claude Code 73%、Cowork 26%、claude_duet 1%；Fable 限额 33.7% × 50% = 16.85 点。
-  // 本机 Claude Code：Fable 35.77 美元、其他 374.79 美元，Fable 倍数 2.105 → 每美元 0.0715 点，本机 Fable 5.39 点；
-  // 云端 Fable 11.46 点，Cowork 11.47 点：Cowork 全是 Fable，claude_duet 的 0.44 点不是。
-  // 以前按 Cowork 在云端里的占比（26 / 27）摊，算成 96% Fable，图例里多出一小段「Cowork · Opus」。
-  const local = {
-    code: { fable: { usd: 35.774, tokens: 27e6 }, other: { usd: 374.794, tokens: 1156.6e6 } },
-    coworkLocal: { fable: { usd: 0, tokens: 0 }, other: { usd: 0, tokens: 0 } },
-    mix: REAL_LOCAL.mix
-  };
-  let sample = CE.estimateSample({
-    breakdown: { rows: [{ key: 'claude_code', sharePercent: 73 }, { key: 'chat', sharePercent: 0 }, { key: 'cowork', sharePercent: 26 }, { key: 'claude_duet', sharePercent: 1 }] },
-    weekly: { usedPrecise: 44.1 },
-    fable: { usedPrecise: 33.7, allowancePercent: 50 },
-    local,
-    fableWeight: 2.105
-  });
-  near(sample.points, 11.466);
-  near(sample.fablePoints, sample.points);
-  // 云端 Fable 不够 Cowork 用：不够的部分才算 Opus。周 30%：Claude Code 10 点（本机 Opus 100 美元）、Cowork 10 点、对话 10 点；
-  // 云端 Fable 4 点全给 Cowork → Cowork 4 点 Fable（加上误差 1% × 30 + 0.05 = 0.35 点），其余算 Opus（以前按占比摊只给 Cowork 2 点）。
-  sample = CE.estimateSample({
-    breakdown: { rows: [{ key: 'claude_code', sharePercent: 33.333333 }, { key: 'cowork', sharePercent: 33.333333 }, { key: 'chat', sharePercent: 33.333334 }] },
-    weekly: { usedPrecise: 30 },
-    fable: { usedPrecise: 8, allowancePercent: 50 },
-    local: { code: { fable: { usd: 0, tokens: 0 }, other: { usd: 100, tokens: 1e6 } }, mix: REAL_LOCAL.mix },
-    fableWeight: 2
-  });
-  near(sample.points, 10, 1e-4);
-  near(sample.fablePoints, 4.35, 1e-4);
-});
-
-test('increases are booked on the day they are seen; the week is split by its latest Fable share and fixed when it ends (3.0.5)', () => {
-  const store = CE.normalizeStore(null);
-  const calibration = { usdPerPoint: 14, fableWeight: 2, usdPerToken: { fable: 1e-6, other: 4e-7 } };
-  let result = CE.recordSample(store, { windowStart: 1000, points: 4, fablePoints: 4, day: '2026-12-02', calibration });
-  assert.deepEqual(result, { changed: true, daysChanged: true });
-  // 读数抖动（取整）往下掉：不记。
-  result = CE.recordSample(store, { windowStart: 1000, points: 3.9, fablePoints: 3.9, day: '2026-12-02', calibration });
-  assert.equal(result.daysChanged, false);
-  // 第二天又涨 2 点；这次读数的 Fable 占比是 5 / 6：整周（两天）都按 5 / 6 分，不只是这 2 点。
-  CE.recordSample(store, { windowStart: 1000, points: 6, fablePoints: 5, day: '2026-12-03', calibration });
-  assert.deepEqual([store.days['2026-12-02'].points, store.days['2026-12-03'].points], [4, 2]);
-  const parts = (day) => CE.estimateForDay(store, day).parts.map((part) => [part.key, part.points]);
-  assert.deepEqual(parts('2026-12-03'), [[CE.COWORK_FABLE_KEY, 1.667], [CE.COWORK_OPUS_KEY, 0.333]]);
-  // Fable 每点 14 ÷ 2 = 7 美元、每个 token 1e-6 美元；Opus 每点 14 美元、每个 token 4e-7 美元。
-  near(CE.estimateForDay(store, '2026-12-03').costUsd, (2 * 5) / 6 * 7 + (2 / 6) * 14, 1e-9);
-  // 下一次读数回到全是 Fable（上一次是取整、倍数抖出来的）：整周跟着改回来，以前那 1 点 Opus 会一直留着。
-  result = CE.recordSample(store, { windowStart: 1000, points: 6.1, fablePoints: 6.1, day: '2026-12-03', calibration });
-  assert.equal(result.daysChanged, true);
-  assert.deepEqual(parts('2026-12-02'), [[CE.COWORK_FABLE_KEY, 4]]);
-  assert.deepEqual(parts('2026-12-03'), [[CE.COWORK_FABLE_KEY, 2.1]]);
-  const day2 = CE.estimateForDay(store, '2026-12-02');
-  near(day2.costUsd, 28);
-  assert.equal(day2.tokens, 28_000_000);
-  // 这一周最后一次读数：Fable 占一半。
-  CE.recordSample(store, { windowStart: 1000, points: 6.1, fablePoints: 3.05, day: '2026-12-08', calibration });
-  // 新的一周：上一周按它最后的占比（一半）定下来，之后的读数不再改它；新一周从 0 算起。
-  result = CE.recordSample(store, { windowStart: 1000 + 7 * 86_400_000, points: 0.5, fablePoints: 0.5, day: '2026-12-09', calibration });
-  assert.equal(result.daysChanged, true);
-  assert.deepEqual([store.days['2026-12-02'].fable, store.days['2026-12-02'].unsplit], [2, 0]);
-  assert.deepEqual(parts('2026-12-02'), [[CE.COWORK_FABLE_KEY, 2], [CE.COWORK_OPUS_KEY, 2]]);
-  assert.deepEqual(parts('2026-12-09'), [[CE.COWORK_FABLE_KEY, 0.5]]);
-  // 存档能原样读回。
-  const again = CE.normalizeStore(JSON.parse(JSON.stringify(store)));
-  assert.deepEqual(again.days, store.days);
-  assert.deepEqual(again.seen, store.seen);
-  assert.equal(again.weekSplit, true);
-  assert.equal(again.window, 1000 + 7 * 86_400_000);
-});
-
-test('a 3.0.3/3.0.4 store: this week\'s days booked by model go back to the weekly split (3.0.5)', () => {
-  // 本机 12-03 傍晚的真实存档：装 3.0.5 后第一次读数抖到 95.7% Fable，那次涨的 0.008 点按旧的按天记法记成了 Opus。
-  const window = 1796212800545; // 2026-12-02 21:00 JST
-  const raw = {
-    version: 2,
-    window,
-    seen: { total: 11.57, fable: 11.562 },
-    weight: 1.991,
-    latest: { usdPerPoint: 13.76, fableWeight: 1.991, tokensPerPoint: 36796820, usdPerToken: { fable: 1.18e-6, other: 4.29e-7 }, fableShare: 1 },
-    days: {
-      '2026-11-30': { points: 1, fable: 0.5, unsplit: 0, usdPerPoint: 13.76 },
-      '2026-12-02': { points: 5.694, fable: 0, unsplit: 5.694, usdPerPoint: 14.43 },
-      '2026-12-03': { points: 5.876, fable: 0, unsplit: 5.868, usdPerPoint: 13.76 }
-    }
-  };
-  const store = CE.normalizeStore(raw);
-  assert.equal(store.weekSplit, false);
-  assert.deepEqual(CE.estimateForDay(store, '2026-12-03').parts.map((part) => part.key), [CE.COWORK_FABLE_KEY, CE.COWORK_OPUS_KEY]);
-  const calibration = { usdPerPoint: 13.76, fableWeight: 1.991, usdPerToken: { fable: 1.18e-6, other: 4.29e-7 } };
-  const result = CE.recordSample(store, { windowStart: window + 300, points: 11.57, fablePoints: 11.57, day: '2026-12-03', calibration });
-  assert.deepEqual(result, { changed: true, daysChanged: true });
-  assert.equal(store.weekSplit, true);
-  assert.deepEqual(CE.estimateForDay(store, '2026-12-03').parts.map((part) => part.key), [CE.COWORK_FABLE_KEY]);
-  assert.deepEqual([store.days['2026-12-03'].fable, store.days['2026-12-03'].unsplit], [0, 5.876]);
-  // 上一周（周期开始那天以前）定下来的不动。
-  assert.deepEqual([store.days['2026-11-30'].fable, store.days['2026-11-30'].unsplit], [0.5, 0]);
-  // 只改一次。
-  assert.equal(CE.recordSample(store, { windowStart: window, points: 11.57, fablePoints: 11.57, day: '2026-12-03', calibration }).changed, false);
-});
-
-test('a 3.0.2 store is read as unsplit points and split by the next Fable reading', () => {
-  // 本机真实的 3.0.2 存档（12-02 那一项是手动从 12-03 挪回来的）。
-  const store = CE.normalizeStore({
-    version: 1,
-    window: 1796212799592,
-    points: 11.562,
-    ratio: { tokensPerPoint: 31385695.59, usdPerPoint: 12.77 },
-    days: {
-      '2026-12-02': { points: 5.694, tokensPerPoint: 38509220.97, usdPerPoint: 14.43 },
-      '2026-12-03': { points: 5.868, tokensPerPoint: 31385695.59, usdPerPoint: 12.77 }
-    }
-  });
-  assert.equal(store.version, 2);
-  assert.equal(store.seen.total, 11.562);
-  assert.equal(store.seen.fable, null);
-  // 还不知道型号：单列「型号未定」，token 按 3.0.2 的比例。
-  assert.deepEqual(CE.estimateForDay(store, '2026-12-02').parts.map((part) => [part.key, part.tokens]), [[CE.COWORK_MODEL_KEY, Math.round(5.694 * 38509220.97)]]);
-  const sample = CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK, fable: REAL_FABLE, local: REAL_LOCAL });
-  const result = CE.recordSample(store, {
-    windowStart: 1796212800549,
-    points: sample.points,
-    fablePoints: sample.fablePoints,
-    day: '2026-12-03',
-    calibration: sample.calibration,
-    learnedWeight: sample.learnedWeight
-  });
-  // 读数 11.5 没超过已记的 11.562：不加点，但型号和比例更新了，两天都要重画。
-  assert.deepEqual(result, { changed: true, daysChanged: true });
-  assert.equal(store.days['2026-12-02'].points, 5.694);
-  near(store.weight, 1.885, 0.002);
-  const day2 = CE.estimateForDay(store, '2026-12-02');
-  assert.deepEqual(day2.parts.map((part) => part.key), [CE.COWORK_FABLE_KEY]);
-  // 12-02 那天记下的 Opus 每点 14.43 美元，Fable 按学到的倍数折。
-  near(day2.costUsd, (5.694 * 14.43) / store.weight, 1e-6);
-  near(day2.tokens, (5.694 * 14.43) / store.weight / (1273.48 / 1079.2e6), 1);
-  // 今天这一项跟着用最新的比例。
-  near(CE.estimateForDay(store, '2026-12-03').costUsd, (5.868 * sample.calibration.usdPerPoint) / store.weight, 1e-6);
-  // 之后再涨：记作型号未定，整周按最新的 Fable 占比（12 / 12.562）分（3.0.5）。
-  CE.recordSample(store, { windowStart: 1796212800549, points: 12.562, fablePoints: 12.0, day: '2026-12-03', calibration: sample.calibration });
-  assert.deepEqual([store.days['2026-12-03'].fable, store.days['2026-12-03'].unsplit, store.days['2026-12-03'].points], [0, 6.868, 6.868]);
-  near(CE.estimateForDay(store, '2026-12-03').parts[0].points, round3(6.868 * 12 / 12.562), 1e-9);
-});
-
-test('without any calibration the points are kept and tokens show up once a ratio exists', () => {
-  const store = CE.normalizeStore(null);
-  CE.recordSample(store, { windowStart: 1, points: 2, fablePoints: 2, day: '2026-12-02', calibration: null });
-  assert.equal(CE.estimateForDay(store, '2026-12-02').tokens, 0);
-  assert.deepEqual(CE.mergeIntoDays([], store), []);
-  const result = CE.recordSample(store, { windowStart: 1, points: 2, fablePoints: 2, day: '2026-12-02', calibration: { usdPerPoint: 10, usdPerToken: { fable: 1e-6 } } });
-  assert.equal(result.daysChanged, true);
-  // 倍数还没学到：按 1 倍。
-  assert.equal(CE.estimateForDay(store, '2026-12-02').tokens, 20_000_000);
-  // 比例只差一点点：不必重画。
-  assert.equal(CE.recordSample(store, { windowStart: 1, points: 2, fablePoints: 2, day: '2026-12-02', calibration: { usdPerPoint: 10.2, usdPerToken: { fable: 1e-6 } } }).daysChanged, false);
-  // 昨天那一项不跟着今天的比例变。
-  CE.recordSample(store, { windowStart: 1, points: 3, fablePoints: 3, day: '2026-12-03', calibration: { usdPerPoint: 50, usdPerToken: { fable: 1e-6 } } });
-  assert.equal(CE.estimateForDay(store, '2026-12-02').tokens, 20_000_000);
-  assert.equal(CE.estimateForDay(store, '2026-12-03').tokens, 50_000_000);
-});
-
-test('merging adds one segment per model and the totals, creates Cowork-only days, and never doubles', () => {
-  const store = CE.normalizeStore({
-    version: 2,
-    window: 1,
-    seen: { total: 3, fable: 2 },
-    latest: { usdPerPoint: 2, fableWeight: 2, usdPerToken: { fable: 1e-3, other: 1e-3 }, fableShare: 1 },
-    days: {
-      '2026-12-01': { points: 1, fable: 1, unsplit: 0, usdPerPoint: 2, fableWeight: 2, usdPerToken: { fable: 1e-3, other: 1e-3 } },
-      '2026-12-02': { points: 2, fable: 1, unsplit: 0, usdPerPoint: 2, fableWeight: 2, usdPerToken: { fable: 1e-3, other: 1e-3 } }
-    }
-  });
-  const days = [{ day: '2026-12-02', value: 500, tokens: 1000, costUsd: 1, models: [{ model: 'claude-opus-5-5', value: 1000, costUsd: 1 }] }];
-  const merged = CE.mergeIntoDays(days, store, { fromDay: '2026-11-03' });
-  assert.deepEqual(merged.map((day) => day.day), ['2026-12-01', '2026-12-02']);
-  const today = merged[1];
-  // Fable 1 点 = 1 美元 = 1000 token；Opus 1 点 = 2 美元 = 2000 token。
-  assert.equal(today.tokens, 4000);
-  assert.equal(today.costUsd, 4);
-  assert.equal(today.value, 2000);
-  assert.deepEqual(today.models.map((model) => [model.model, model.value]), [
-    [CE.COWORK_OPUS_KEY, 2000],
-    ['claude-opus-5-5', 1000],
-    [CE.COWORK_FABLE_KEY, 1000]
-  ]);
-  assert.equal(merged[0].tokens, 1000);
-  assert.equal(merged[0].threads, 0);
-  // 再并一次（比如同一份数据重算）结果不变。
-  assert.deepEqual(CE.mergeIntoDays(merged, store, { fromDay: '2026-11-03' }), merged);
-  // 范围外的天不动。
-  assert.deepEqual(CE.mergeIntoDays(days, store, { fromDay: '2026-12-02', toDay: '2026-12-02' }), days);
-  assert.ok(CE.isCoworkKey(CE.COWORK_FABLE_KEY) && CE.isCoworkKey(CE.COWORK_MODEL_KEY) && !CE.isCoworkKey('claude-opus-5-5'));
-});
-
-test('a window start that jitters by fractions of a second is still the same week', () => {
-  const store = CE.normalizeStore(null);
-  const calibration = { usdPerPoint: 1, usdPerToken: { fable: 1e-6 } };
-  CE.recordSample(store, { windowStart: 1796212800998, points: 5.67, fablePoints: 5.67, day: '2026-12-02', calibration });
-  CE.recordSample(store, { windowStart: 1796212800763, points: 5.754, fablePoints: 5.754, day: '2026-12-02', calibration });
-  assert.equal(store.days['2026-12-02'].points, 5.754);
-  // 真的换了一周（差 7 天）才从 0 算起；学到的倍数跨周保留。
-  store.weight = 1.9;
-  CE.recordSample(store, { windowStart: 1796212800763 + 7 * 86_400_000, points: 1, fablePoints: 1, day: '2026-12-09', calibration });
-  assert.equal(store.days['2026-12-09'].points, 1);
-  assert.equal(store.weight, 1.9);
-});
-
-// ---- 3.0.6：周中用了重置卡（周额度同一个周期里归零）、补记摊回各天 ----
 // 时间都按本地时区造，和 localDay 一致。
 const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
 const WINDOW = at(2, 21);
 const RESET = WINDOW + 7 * 86_400_000;
 const quota = (t, week, weekReset = RESET) => ({ t, week, weekReset });
+
+test('increases are booked on the day they are seen, as one item; rounding jitter is not counted twice; a new week starts from 0', () => {
+  const store = CE.normalizeStore(null);
+  const calibration = { usdPerPoint: 10, fableWeight: 2, tokensPerPoint: 30e6 };
+  assert.deepEqual(CE.recordSample(store, { windowStart: WINDOW, points: 2, day: '2026-12-03', at: at(3, 10), calibration }), { changed: true, daysChanged: true });
+  assert.equal(store.days['2026-12-03'].points, 2);
+  // 份额取整往下抖：不记、也不用重画。
+  assert.deepEqual(CE.recordSample(store, { windowStart: WINDOW, points: 1.6, day: '2026-12-03', at: at(3, 10, 5), calibration }), { changed: false, daysChanged: false });
+  // 再涨：只记比见过的最高值多出来的。
+  CE.recordSample(store, { windowStart: WINDOW, points: 2.5, day: '2026-12-03', at: at(3, 11), calibration });
+  CE.recordSample(store, { windowStart: WINDOW, points: 4, day: '2026-12-04', at: at(4, 9), calibration });
+  assert.deepEqual([store.days['2026-12-03'].points, store.days['2026-12-04'].points, store.seen.total], [2.5, 1.5, 4]);
+  // 一天只有一项「对话 · Cowork」：token 按本机每点多少 token，费用按每点多少美元。
+  assert.deepEqual(CE.estimateForDay(store, '2026-12-03'), {
+    points: 2.5,
+    tokens: 75e6,
+    costUsd: 25,
+    parts: [{ key: CE.COWORK_MODEL_KEY, points: 2.5, tokens: 75e6, costUsd: 25 }]
+  });
+  assert.equal(CE.estimateForDay(store, '2026-12-05'), null);
+  // 换周：从 0 算起，上一周的天不动。
+  CE.recordSample(store, { windowStart: RESET, points: 0.3, day: '2026-12-09', at: at(9, 22), calibration });
+  assert.deepEqual([store.window, store.seen.total, store.days['2026-12-09'].points, store.days['2026-12-04'].points], [RESET, 0.3, 0.3, 1.5]);
+  // 读数不能用：不记。
+  assert.deepEqual(CE.recordSample(store, { windowStart: RESET, points: null, day: '2026-12-09' }), { changed: false, daysChanged: false });
+  assert.deepEqual(CE.recordSample(store, { windowStart: RESET, points: 1, day: 'today' }), { changed: false, daysChanged: false });
+});
+
+test('without any calibration the points are kept and tokens show up once a ratio exists', () => {
+  const store = CE.normalizeStore(null);
+  CE.recordSample(store, { windowStart: 1, points: 2, day: '2026-12-02', calibration: null });
+  assert.equal(CE.estimateForDay(store, '2026-12-02').tokens, 0);
+  const pending = CE.mergeIntoDays([], store);
+  assert.equal(pending[0].pendingCloudPoints, 2);
+  assert.equal(pending[0].tokens, 0);
+  const result = CE.recordSample(store, { windowStart: 1, points: 2, day: '2026-12-02', calibration: { usdPerPoint: 10, tokensPerPoint: 10e6 } });
+  assert.equal(result.daysChanged, true);
+  const resolved = CE.mergeIntoDays(pending, store);
+  assert.equal(resolved[0].tokens, 20_000_000);
+  assert.equal(resolved[0].pendingCloudPoints, undefined);
+  // 比例只差一点点：不必重画。
+  assert.equal(CE.recordSample(store, { windowStart: 1, points: 2, day: '2026-12-02', calibration: { usdPerPoint: 10.2, tokensPerPoint: 10.1e6 } }).daysChanged, false);
+  // 昨天那一项不跟着今天的比例变。
+  CE.recordSample(store, { windowStart: 1, points: 3, day: '2026-12-03', calibration: { usdPerPoint: 50, tokensPerPoint: 50e6 } });
+  assert.equal(CE.estimateForDay(store, '2026-12-02').tokens, 20_000_000);
+  assert.equal(CE.estimateForDay(store, '2026-12-03').tokens, 50_000_000);
+});
+
+test('a 3.0.7 store (Cowork only, split by model): old days keep their numbers, the surfaces it never counted go back to their days (3.0.8)', () => {
+  const rates = { usdPerPoint: 2, fableWeight: 2, usdPerToken: { fable: 1e-3, other: 1e-3 } };
+  const store = CE.normalizeStore({
+    version: 2,
+    window: WINDOW,
+    segment: null,
+    lastAt: at(8, 11, 49),
+    weekSplit: true,
+    seen: { total: 0.3, fable: 0 },
+    weight: 2.011,
+    latest: { ...rates, tokensPerPoint: 1000, fableShare: 0.5, fableShareRaw: 0.4 },
+    days: {
+      '2026-12-05': { points: 4, fable: 1, unsplit: 0, ...rates }, // 已经定下来的：Fable 1 点、Opus 3 点
+      '2026-12-06': { points: 4, fable: 1, unsplit: 2, share: 0.75, ...rates }, // 型号未定的 2 点按这天自己的比例
+      '2026-12-07': { points: 0.3, fable: 0, unsplit: 0.3, ...rates } // 没有自己的比例：按本周最新的占比 0.5
+    }
+  });
+  assert.deepEqual(Object.values(store.days).map((entry) => [entry.fable, entry.opus]), [[1, 3], [2.5, 1.5], [0.15, 0.15]]);
+  assert.deepEqual([store.version, store.window, store.seen, store.weight, store.lastAt], [3, WINDOW, { total: 0.3 }, 2.011, null]);
+  assert.equal(store.latest.fableShare, undefined);
+  // 数字和 3.0.7 一样（Fable 2.5 点 × 1 美元 ÷ 0.001 + Opus 1.5 点 × 2 美元 ÷ 0.001），只是并成一项。
+  assert.deepEqual(CE.estimateForDay(store, '2026-12-06').parts, [{ key: CE.COWORK_MODEL_KEY, points: 4, tokens: 5500, costUsd: 5.5 }]);
+
+  // 升级后第一次读数：对话那 10 点以前没算过。不知道是哪天用的，从本周期开始按各天的云端用量摊，不全记在今天。
+  const asked = [];
+  const shapeFor = (since) => {
+    asked.push(since);
+    return { '2026-12-01': 5, '2026-12-07': 1, '2026-12-08': 9 };
+  };
+  const calibration = { ...rates, tokensPerPoint: 1000 };
+  const result = CE.recordSample(store, { windowStart: WINDOW + 200, segmentStart: WINDOW + 200, points: 10.7, day: '2026-12-08', at: at(8, 12), calibration, shapeFor });
+  assert.deepEqual(result, { changed: true, daysChanged: true });
+  assert.deepEqual(asked, [WINDOW]);
+  assert.deepEqual([store.days['2026-12-07'].points, store.days['2026-12-08'].points, store.seen.total, store.lastAt], [1.34, 9.36, 10.7, at(8, 12)]);
+  // 新记的点数不分型号：每点 1000 token、2 美元；12-07 原来分好型号的 0.3 点照旧。
+  assert.deepEqual(CE.estimateForDay(store, '2026-12-08').parts, [{ key: CE.COWORK_MODEL_KEY, points: 9.36, tokens: 9360, costUsd: 18.72 }]);
+  const mixed = CE.estimateForDay(store, '2026-12-07');
+  assert.equal(mixed.tokens, 150 + 300 + 1040);
+  near(mixed.costUsd, 0.15 + 0.3 + 2.08, 1e-9);
+  // 之后照常：同一天的涨幅记在今天，不再从周期开始摊。
+  CE.recordSample(store, { windowStart: WINDOW, points: 11, day: '2026-12-08', at: at(8, 12, 5), calibration, shapeFor });
+  assert.equal(store.days['2026-12-08'].points, 9.66);
+  assert.equal(asked.length, 1);
+  // 写出去再读回来一样（已经是新格式）。
+  const again = CE.normalizeStore(JSON.parse(JSON.stringify(store)));
+  assert.deepEqual([again.days, again.seen, again.lastAt, again.latest], [store.days, store.seen, store.lastAt, store.latest]);
+});
+
+test('a 3.0.2 store (no model split) is read as plain points; broken input gives an empty store', () => {
+  const store = CE.normalizeStore({
+    window: 1,
+    points: 3,
+    ratio: { tokensPerPoint: 1e6 },
+    days: { '2026-12-02': { points: 3, tokensPerPoint: 1e6 }, 'bad-day': { points: 1 }, '2026-12-03': { points: -1 } }
+  });
+  assert.deepEqual(store.days, {
+    '2026-12-02': { points: 3, fable: 0, opus: 0, usdPerPoint: null, fableWeight: null, tokensPerPoint: 1e6, usdPerToken: null }
+  });
+  assert.equal(store.seen.total, 3);
+  assert.equal(CE.estimateForDay(store, '2026-12-02').tokens, 3e6);
+  assert.deepEqual(CE.normalizeStore('x'), CE.emptyStore());
+  assert.deepEqual(CE.normalizeStore(null), CE.emptyStore());
+});
+
+test('merging adds one segment and the totals, creates cloud-only days, and never doubles', () => {
+  const rates = { usdPerPoint: 2, fableWeight: 2, tokensPerPoint: 1000 };
+  const store = CE.normalizeStore({
+    version: 3,
+    window: 1,
+    seen: { total: 3 },
+    latest: rates,
+    days: { '2026-12-01': { points: 1, ...rates }, '2026-12-02': { points: 2, ...rates } }
+  });
+  const days = [{ day: '2026-12-02', value: 500, tokens: 1000, costUsd: 1, models: [{ model: 'claude-opus-5-5', value: 1000, costUsd: 1 }] }];
+  const merged = CE.mergeIntoDays(days, store, { fromDay: '2026-11-03' });
+  assert.deepEqual(merged.map((day) => day.day), ['2026-12-01', '2026-12-02']);
+  const today = merged[1];
+  // 2 点 = 2000 token = 4 美元。
+  assert.equal(today.tokens, 3000);
+  assert.equal(today.costUsd, 5);
+  assert.equal(today.value, 1500);
+  assert.deepEqual(today.models.map((model) => [model.model, model.value]), [
+    [CE.COWORK_MODEL_KEY, 2000],
+    ['claude-opus-5-5', 1000]
+  ]);
+  assert.deepEqual(today.coworkEstimate.parts, [{ key: CE.COWORK_MODEL_KEY, points: 2, tokens: 2000 }]);
+  assert.equal(merged[0].tokens, 1000);
+  assert.equal(merged[0].threads, 0);
+  // 再并一次（比如同一份数据重算）结果不变。
+  assert.deepEqual(CE.mergeIntoDays(merged, store, { fromDay: '2026-11-03' }), merged);
+  // 3.0.7 并过的一份（两段，名字带型号）再并：旧的两段换成一项，不翻倍。
+  const old = {
+    ...today,
+    models: [{ model: 'glaudex:cowork-estimate:opus', value: 1500 }, { model: 'claude-opus-5-5', value: 1000, costUsd: 1 }, { model: 'glaudex:cowork-estimate:fable', value: 500 }]
+  };
+  assert.deepEqual(CE.mergeIntoDays([old], store, { fromDay: '2026-12-02' })[0], today);
+  // 范围外的天不动。
+  assert.deepEqual(CE.mergeIntoDays(days, store, { fromDay: '2026-12-02', toDay: '2026-12-02' }), days);
+  assert.ok(CE.isCoworkKey('glaudex:cowork-estimate:fable') && CE.isCoworkKey(CE.COWORK_MODEL_KEY) && !CE.isCoworkKey('claude-opus-5-5'));
+});
+
+test('a window start that jitters by fractions of a second is still the same week', () => {
+  const store = CE.normalizeStore(null);
+  const calibration = { usdPerPoint: 1, tokensPerPoint: 1e6 };
+  CE.recordSample(store, { windowStart: 1796212800998, points: 5.67, day: '2026-12-02', calibration });
+  CE.recordSample(store, { windowStart: 1796212800763, points: 5.754, day: '2026-12-02', calibration });
+  assert.equal(store.days['2026-12-02'].points, 5.754);
+  // 真的换了一周（差 7 天）才从 0 算起；以前学到的倍数跨周保留。
+  store.weight = 1.9;
+  CE.recordSample(store, { windowStart: 1796212800763 + 7 * 86_400_000, points: 1, day: '2026-12-09', calibration });
+  assert.equal(store.days['2026-12-09'].points, 1);
+  assert.equal(store.weight, 1.9);
+});
+
+// ---- 3.0.6：周中用了重置卡（周额度同一个周期里归零）、补记摊回各天 ----
 
 test('a reset card mid-week is found in the quota samples; a one-off dip or a drop not yet confirmed is not (3.0.6)', () => {
   // 本机 12-04 的真实情形：23:45 用满 100%，23:58 读到 0，重置时间仍是 12-09 21:00。
@@ -409,15 +328,17 @@ test('a reset card mid-week is found in the quota samples; a one-off dip or a dr
 });
 
 test('the week used for the local rates starts at the latest mid-week reset, remembered by the store (3.0.6)', () => {
-  const store = CE.normalizeStore({ version: 2, window: WINDOW + 300, segment: at(4, 23, 45), days: {} });
-  // 采样历史丢了：存档还记着这一周期的归零。
-  assert.equal(CE.segmentStartOf(store, { windowStart: WINDOW, restartAt: null }), at(4, 23, 45));
-  // 又用了一张：取晚的。
-  assert.equal(CE.segmentStartOf(store, { windowStart: WINDOW, restartAt: at(6, 10) }), at(6, 10));
+  for (const version of [2, 3]) {
+    const store = CE.normalizeStore({ version, window: WINDOW + 300, segment: at(4, 23, 45), days: {} });
+    // 采样历史丢了：存档还记着这一周期的归零。
+    assert.equal(CE.segmentStartOf(store, { windowStart: WINDOW, restartAt: null }), at(4, 23, 45));
+    // 又用了一张：取晚的。
+    assert.equal(CE.segmentStartOf(store, { windowStart: WINDOW, restartAt: at(6, 10) }), at(6, 10));
+    // 下一周期：上一周期的归零不算。
+    assert.equal(CE.segmentStartOf(store, { windowStart: RESET }), RESET);
+    assert.equal(CE.segmentStartOf(store, { windowStart: null }), null);
+  }
   assert.equal(CE.segmentStartOf(CE.normalizeStore(null), { windowStart: WINDOW }), WINDOW);
-  // 下一周期：上一周期的归零不算。
-  assert.equal(CE.segmentStartOf(store, { windowStart: RESET }), RESET);
-  assert.equal(CE.segmentStartOf(store, { windowStart: null }), null);
 });
 
 test('cloud usage by day: weekly growth after the reset, minus what the local logs explain (3.0.6)', () => {
@@ -434,11 +355,13 @@ test('cloud usage by day: weekly growth after the reset, minus what the local lo
     quota(at(8, 10, 31), 99, WINDOW) // 别的周期的读数不看
   ];
   const from = at(4, 23, 45);
+  // 按重建的曲线算（3.0.7）：读数隔了几个小时（应用关着）时，中间的涨幅按时间摊到两边（12-05 18 点到 12-06 12 点涨了 7 点，
+  // 午夜以前摊 2.33 点）；整数只说明真实值在 (n − 1, n]，隔得久的跳变取 n − 0.5，所以一共 75.5（最后读到 76）。
   assert.deepEqual(CE.cloudUsageByDay({ samples, from, resetAt: RESET }), {
-    '2026-12-05': 33,
-    '2026-12-06': 8,
-    '2026-12-07': 20,
-    '2026-12-08': 15
+    '2026-12-05': 34.833,
+    '2026-12-06': 9,
+    '2026-12-07': 20.805,
+    '2026-12-08': 10.862
   });
   // 本机：Opus 每点 14 美元，Fable 2 倍。12-06 本机用的比周额度涨的还多：那天不算云端用量。
   const entries = [
@@ -449,31 +372,31 @@ test('cloud usage by day: weekly growth after the reset, minus what the local lo
     { ts: at(7, 10), model: 'mystery', cost: null },
     { ts: at(8, 9), model: 'claude-fable-5-2', cost: 35 }
   ];
-  assert.deepEqual(CE.cloudUsageByDay({ samples, from, resetAt: RESET, entries, costOf: (entry) => entry.cost, usdPerPoint: 14, weight: 2 }), {
-    '2026-12-05': 23,
-    '2026-12-07': 10,
-    '2026-12-08': 10
-  });
+  const expected = { '2026-12-05': 24.833, '2026-12-07': 10.805, '2026-12-08': 5.862 };
+  assert.deepEqual(CE.cloudUsageByDay({ samples, from, resetAt: RESET, entries, costOf: (entry) => entry.cost, usdPerPoint: 14, weight: 2 }), expected);
+  // 没给 Fable 倍数：按 2。
+  assert.deepEqual(CE.cloudUsageByDay({ samples, from, resetAt: RESET, entries, costOf: (entry) => entry.cost, usdPerPoint: 14 }), expected);
   // 一次抽风掉到 0 又弹回去：不当成从 0 涨了 51 点。
   assert.deepEqual(CE.cloudUsageByDay({ samples: [quota(at(4, 12), 50), quota(at(4, 13), 0), quota(at(4, 14), 51)], from: at(4, 11), resetAt: RESET }), {
     '2026-12-04': 1
   });
+  assert.deepEqual(CE.cloudUsageByDay({ samples, from: null }), {});
 });
 
-test('a mid-week reset: earlier points are fixed, counting restarts from 0 and the missed points go back to their days (3.0.6)', () => {
-  // 本机 12-08 上午的存档：12-04 23:5x 用了重置卡之前记到 13.83 点，之后的 Cowork（约 12.1 点）因为没超过 13.83 一点没记。
-  const calibration = { usdPerPoint: 14, fableWeight: 2, usdPerToken: { fable: 1.18e-6, other: 4e-7 } };
+test('a mid-week reset: counting restarts from 0 and the missed points go back to their days (3.0.6)', () => {
+  // 12-04 23:5x 用了重置卡之前记到 13.83 点，之后的云端用量（约 12.1 点）没超过 13.83，认不出归零就一点不记。
+  const calibration = { usdPerPoint: 14, fableWeight: 2, tokensPerPoint: 35e6 };
   const store = CE.normalizeStore({
-    version: 2,
+    version: 3,
     window: WINDOW,
-    weekSplit: true,
-    seen: { total: 13.83, fable: 13.83 },
+    lastAt: at(4, 23, 40),
+    seen: { total: 13.83 },
     weight: 2.011,
-    latest: { ...calibration, usdPerPoint: 13.81, fableWeight: 2.011, fableShare: 1 },
+    latest: { ...calibration, usdPerPoint: 13.81 },
     days: {
-      '2026-12-02': { points: 5.694, fable: 0, unsplit: 5.694, usdPerPoint: 14.43 },
-      '2026-12-03': { points: 5.944, fable: 0, unsplit: 5.944, usdPerPoint: 13.72, fableWeight: 1.863 },
-      '2026-12-04': { points: 2.192, fable: 0, unsplit: 2.192, usdPerPoint: 13.81, fableWeight: 2.011 }
+      '2026-12-02': { points: 5.694, usdPerPoint: 14.43 },
+      '2026-12-03': { points: 5.944, usdPerPoint: 13.72, fableWeight: 1.863 },
+      '2026-12-04': { points: 2.192, usdPerPoint: 13.81, fableWeight: 2.011 }
     }
   });
   const asked = [];
@@ -481,25 +404,16 @@ test('a mid-week reset: earlier points are fixed, counting restarts from 0 and t
     asked.push(since);
     return { '2026-12-01': 5, '2026-12-05': 23, '2026-12-06': 0, '2026-12-07': 10, '2026-12-08': 10 };
   };
-  // 没认出归零（3.0.5 的情形）：12.11 没超过 13.83，不记。
+  // 没认出归零：12.11 没超过 13.83，不记。
   const before = CE.normalizeStore(JSON.parse(JSON.stringify(store)));
-  CE.recordSample(before, { windowStart: WINDOW, points: 12.11, fablePoints: 12.11, day: '2026-12-08', at: at(8, 10, 30), calibration, shapeFor });
+  CE.recordSample(before, { windowStart: WINDOW, points: 12.11, day: '2026-12-08', at: at(8, 10, 30), calibration, shapeFor });
   assert.equal(before.days['2026-12-08'], undefined);
 
-  let result = CE.recordSample(store, {
-    windowStart: WINDOW + 400,
-    segmentStart: at(4, 23, 45),
-    points: 12.11,
-    fablePoints: 12.11,
-    day: '2026-12-08',
-    at: at(8, 10, 30),
-    calibration,
-    shapeFor
-  });
+  let result = CE.recordSample(store, { windowStart: WINDOW + 400, segmentStart: at(4, 23, 45), points: 12.11, day: '2026-12-08', at: at(8, 10, 30), calibration, shapeFor });
   assert.deepEqual(result, { changed: true, daysChanged: true });
   assert.deepEqual(asked, [at(4, 23, 45)]);
-  // 归零前的三天按那时的占比（全是 Fable）定下来，以后不再跟着改。
-  assert.deepEqual(['2026-12-02', '2026-12-03', '2026-12-04'].map((day) => [store.days[day].fable, store.days[day].unsplit]), [[5.694, 0], [5.944, 0], [2.192, 0]]);
+  // 归零前的三天不动。
+  assert.deepEqual(['2026-12-02', '2026-12-03', '2026-12-04'].map((day) => store.days[day].points), [5.694, 5.944, 2.192]);
   // 12.11 点按 23 : 10 : 10 分到 12-05、12-07、12-08；范围外（12-01）和 0 的那天不分。
   assert.equal(store.days['2026-12-05'].points, round3((12.11 * 23) / 43));
   assert.equal(store.days['2026-12-07'].points, round3((12.11 * 10) / 43));
@@ -510,11 +424,9 @@ test('a mid-week reset: earlier points are fixed, counting restarts from 0 and t
   // 补的天用这次的比例，12-04 自己记下的比例不动。
   assert.equal(store.days['2026-12-05'].usdPerPoint, 14);
   assert.equal(store.days['2026-12-04'].usdPerPoint, 13.81);
-  assert.deepEqual(CE.estimateForDay(store, '2026-12-05').parts.map((part) => part.key), [CE.COWORK_FABLE_KEY]);
-  assert.deepEqual(CE.estimateForDay(store, '2026-12-03').parts.map((part) => part.key), [CE.COWORK_FABLE_KEY]);
 
   // 同一次归零再认一次（时间差几分钟）：不再从 0 记起；同一天里的涨幅记在今天，不用再摊。
-  result = CE.recordSample(store, { windowStart: WINDOW, segmentStart: at(4, 23, 50), points: 12.5, fablePoints: 12.5, day: '2026-12-08', at: at(8, 10, 35), calibration, shapeFor });
+  result = CE.recordSample(store, { windowStart: WINDOW, segmentStart: at(4, 23, 50), points: 12.5, day: '2026-12-08', at: at(8, 10, 35), calibration, shapeFor });
   assert.equal(result.daysChanged, true);
   assert.equal(store.days['2026-12-08'].points, round3(round3((12.11 * 10) / 43) + 0.39));
   assert.equal(asked.length, 1);
@@ -522,28 +434,27 @@ test('a mid-week reset: earlier points are fixed, counting restarts from 0 and t
   const again = CE.normalizeStore(JSON.parse(JSON.stringify(store)));
   assert.deepEqual([again.segment, again.lastAt, again.days], [store.segment, store.lastAt, store.days]);
   // 下一周期：本周期的归零清掉。
-  CE.recordSample(store, { windowStart: RESET, segmentStart: RESET, points: 0.2, fablePoints: 0.2, day: '2026-12-09', at: at(9, 21, 5), calibration, shapeFor });
+  CE.recordSample(store, { windowStart: RESET, segmentStart: RESET, points: 0.2, day: '2026-12-09', at: at(9, 21, 5), calibration, shapeFor });
   assert.equal(store.segment, null);
   assert.equal(store.days['2026-12-09'].points, 0.2);
   assert.equal(asked.length, 1);
 });
 
 test('points that piled up while the app was closed are spread from the last reading; lastAt is saved every 15 minutes (3.0.6)', () => {
-  const calibration = { usdPerPoint: 14, fableWeight: 2, usdPerToken: { fable: 1e-6, other: 4e-7 } };
+  const calibration = { usdPerPoint: 14, fableWeight: 2, tokensPerPoint: 35e6 };
   const store = CE.normalizeStore(null);
-  CE.recordSample(store, { windowStart: WINDOW, segmentStart: WINDOW, points: 2, fablePoints: 2, day: '2026-12-06', at: at(6, 22), calibration });
+  CE.recordSample(store, { windowStart: WINDOW, segmentStart: WINDOW, points: 2, day: '2026-12-06', at: at(6, 22), calibration });
   assert.equal(store.lastAt, at(6, 22));
   // 5 分钟后、没涨：不必写存档；20 分钟后：写一次 lastAt。
-  assert.equal(CE.recordSample(store, { windowStart: WINDOW, points: 2, fablePoints: 2, day: '2026-12-06', at: at(6, 22, 5), calibration }).changed, false);
+  assert.equal(CE.recordSample(store, { windowStart: WINDOW, points: 2, day: '2026-12-06', at: at(6, 22, 5), calibration }).changed, false);
   assert.equal(store.lastAt, at(6, 22));
-  assert.equal(CE.recordSample(store, { windowStart: WINDOW, points: 2, fablePoints: 2, day: '2026-12-06', at: at(6, 22, 20), calibration }).changed, true);
+  assert.equal(CE.recordSample(store, { windowStart: WINDOW, points: 2, day: '2026-12-06', at: at(6, 22, 20), calibration }).changed, true);
   assert.equal(store.lastAt, at(6, 22, 20));
   // 关了两天，再读多了 3 点：按这两天的云端用量分。
   const asked = [];
   CE.recordSample(store, {
     windowStart: WINDOW,
     points: 5,
-    fablePoints: 5,
     day: '2026-12-08',
     at: at(8, 9),
     calibration,
@@ -555,149 +466,81 @@ test('points that piled up while the app was closed are spread from the last rea
   assert.deepEqual(asked, [at(6, 22, 20)]);
   assert.deepEqual([store.days['2026-12-06'].points, store.days['2026-12-07'].points, store.days['2026-12-08'].points], [2, 2, 1]);
   // 形状里这几天都是 0（或者算不出来）：全记在今天。
-  CE.recordSample(store, { windowStart: WINDOW, points: 6, fablePoints: 6, day: '2026-12-10', at: at(10, 9), calibration, shapeFor: () => ({ '2026-12-09': 0 }) });
+  CE.recordSample(store, { windowStart: WINDOW, points: 6, day: '2026-12-10', at: at(10, 9), calibration, shapeFor: () => ({ '2026-12-09': 0 }) });
   assert.equal(store.days['2026-12-10'].points, 1);
-  CE.recordSample(store, { windowStart: WINDOW, points: 7, fablePoints: 7, day: '2026-12-11', at: at(11, 9), calibration, shapeFor: () => { throw new Error('boom'); } });
+  CE.recordSample(store, { windowStart: WINDOW, points: 7, day: '2026-12-11', at: at(11, 9), calibration, shapeFor: () => { throw new Error('boom'); } });
   assert.equal(store.days['2026-12-11'].points, 1);
 });
 
-test('cloud by day also tells how much of it went through the Fable limit (3.0.6)', () => {
-  const fableAt = (t, week, fable) => ({ ...quota(t, week), ex: { Fable: fable } });
+// ---- 3.0.7：采样另存官方的小数（wp）；只有整数时按跳变重建曲线 ----
+const exact = (t, week, wp) => ({ ...quota(t, week), wp });
+const growth = (samples, from) => CE.cloudUsageByDay({ samples, from, resetAt: RESET });
+
+test('with the official decimals the growth between sparse readings is spread by time (3.0.7)', () => {
+  // 12-05：周额度从 9.6 涨到 15.6；12-05 12 点到 12-06 12 点之间涨的 1 点按时间摊到两天（各一半）。
+  const samples = [exact(at(5, 0), 10, 9.6), exact(at(5, 12), 16, 15.6), exact(at(6, 12), 17, 16.6)];
+  assert.deepEqual(growth(samples, at(5, 0)), { '2026-12-05': 6.5, '2026-12-06': 0.5 });
+});
+
+test('rounded readings every 5 minutes: the jumps pin the curve (3.0.7)', () => {
+  // 官方整数是向上取整的。周额度 12-05 23:40 起从 20.0 每 5 分钟涨 0.25、到 00:40 是 23.0。
+  const samples = [];
+  for (let minute = 0; minute <= 60; minute += 5) {
+    samples.push(quota(at(5, 23, 40) + minute * 60_000, Math.ceil(20 + 0.05 * minute - 1e-9)));
+  }
+  samples.push(quota(at(6, 1, 0), 23));
+  const cloud = growth(samples, at(5, 23, 30));
+  // 跳到 n 的那次读数取 n − 1（00:05 跳到 22，真实 21.25，取 21）；午夜在 23:45 和 00:05 两次跳变之间插，约 20.75（真实 21.0）。
+  // 最后一次跳变（00:25）以后又读到 23、没再跳：只知道在 (22, 23] 里，取 22.5（真实 23.0）。
+  // 第一次读数 20 前面没有读数，也取中间 19.5（真实 20.0），所以两天合起来 3，和真实的一样。
+  near(cloud['2026-12-05'] + cloud['2026-12-06'], 3, 1e-9);
+  assert.ok(Math.abs(cloud['2026-12-06'] - 2) <= 0.3, `12-06 ${cloud['2026-12-06']}`);
+});
+
+test('switching from rounded to exact readings counts neither a rise nor a drop; a lone reading without decimals is skipped (3.0.7)', () => {
   const samples = [
-    fableAt(at(4, 23, 45), 100, 46),
-    fableAt(at(4, 23, 58), 0, 0),
-    fableAt(at(5, 1), 1, 0),
-    fableAt(at(7, 2), 1, 0),
-    fableAt(at(7, 11), 6, 1), // 一次大任务：周额度涨 5 点，Fable 限额只涨 1%（0.5 点）
-    quota(at(7, 12), 6), // 有的读数没有 Fable 那一项
-    fableAt(at(8, 9), 6, 1),
-    fableAt(at(8, 10, 30), 17, 22) // 零碎的：周额度涨 11 点，Fable 限额涨 21%（10.5 点）
+    quota(at(5, 0), 10),
+    quota(at(5, 12), 16),
+    // 升级到 3.0.7 以后第一次读数：整数 16 是 15.3 向上取整来的；前一次整数推出的 15.5 压到 15.3，不当成掉了 0.2。
+    exact(at(5, 12, 5), 16, 15.3),
+    // 夹在小数中间、这次接口没给小数：跳过。
+    quota(at(6, 6), 17),
+    exact(at(6, 12), 18, 17.3)
   ];
-  const entries = [{ ts: at(7, 10), model: 'claude-opus-5-5', cost: 14 }, { ts: at(8, 10), model: 'claude-fable-5-2', cost: 7 }];
-  const cloud = CE.cloudByDay({
-    samples, from: at(4, 23, 45), resetAt: RESET, fableKey: 'Fable', allowance: 50,
-    entries, costOf: (entry) => entry.cost, usdPerPoint: 14, weight: 2
-  });
-  assert.deepEqual(cloud, {
-    '2026-12-05': { all: 1, fable: 0, noise: 1.5 },
-    '2026-12-07': { all: 4, fable: 0.5, noise: 1.55 },
-    '2026-12-08': { all: 10, fable: 9.5, noise: 1.55 }
-  });
-  // 没有 Fable 限额的曲线：fable 不知道。
-  assert.equal(CE.cloudByDay({ samples, from: at(4, 23, 45), resetAt: RESET })['2026-12-07'].fable, null);
-  assert.deepEqual(CE.cloudUsageByDay({ samples, from: at(4, 23, 45), resetAt: RESET }), { '2026-12-05': 1, '2026-12-07': 5, '2026-12-08': 11 });
+  const cloud = growth(samples, at(5, 0));
+  assert.deepEqual(cloud, { '2026-12-05': 6.797, '2026-12-06': 1.003 });
+  // 两天加起来正好是第一次读数（10，取 9.5）到最后一次小数 17.3。
+  near(cloud['2026-12-05'] + cloud['2026-12-06'], 17.3 - 9.5, 1e-9);
 });
 
-test('models are split by day: the week\'s Opus goes to the days whose usage skipped the Fable limit (3.0.6)', () => {
-  // 本机 12-08 11 点的真实情形：归零以来 Cowork 14.97 点，这一周 Fable 占 84.9%（Opus 约 2.26 点）；
-  // 按天看 12-07 云端 5.13 点里只有 0.29 点扣了 Fable 限额，12-08 的 11.22 点里 10.44 点扣了，12-05、12-06 都在误差以内。
-  const calibration = { usdPerPoint: 13.33, fableWeight: 2.011, usdPerToken: { fable: 1.18e-6, other: 3.93e-7 } };
-  const store = CE.normalizeStore({
-    version: 2,
-    window: WINDOW,
-    segment: at(4, 23, 45),
-    weekSplit: true,
-    seen: { total: 14.97, fable: 12.71 },
-    latest: { ...calibration, fableShare: 0.849 },
-    days: {
-      '2026-12-04': { points: 2.192, fable: 2.192, unsplit: 0, ...calibration },
-      '2026-12-05': { points: 0.632, fable: 0, unsplit: 0.632, ...calibration },
-      '2026-12-06': { points: 0.132, fable: 0, unsplit: 0.132, ...calibration },
-      '2026-12-07': { points: 4.435, fable: 0, unsplit: 4.435, ...calibration },
-      '2026-12-08': { points: 9.773, fable: 0, unsplit: 9.773, ...calibration }
-    }
-  });
-  const cloud = {
-    '2026-12-05': { all: 0.74, fable: 0.39, noise: 3.15 },
-    '2026-12-06': { all: 0.15, fable: 0.31, noise: 1.53 },
-    '2026-12-07': { all: 5.13, fable: 0.29, noise: 2.16 },
-    // 11 点以后又读到的：周额度多涨了一点，Fable 限额没跟上，差 1.55 点，仍在误差（1.58）以内。
-    '2026-12-08': { all: 12, fable: 10.44, noise: 1.58 }
+test('weekly Code growth within an unchanged rounded cloud share does not book phantom tokens', () => {
+  const store = CE.emptyStore();
+  const breakdown = { rows: [{ key: 'chat', sharePercent: 10 }, { key: 'claude_code', sharePercent: 90 }] };
+  function read(usedPrecise, day) {
+    const sample = CE.estimateSample({ breakdown, weekly: { usedPrecise }, local: REAL_LOCAL });
+    CE.recordSample(store, { ...sample, windowStart: WINDOW, day, at: Date.parse(day) });
+  }
+  read(80, '2026-12-10');
+  read(81, '2026-12-11');
+  assert.equal(store.days['2026-12-11'], undefined);
+  breakdown.rows[0].sharePercent = 12;
+  breakdown.rows[1].sharePercent = 88;
+  read(82, '2026-12-11');
+  near(store.days['2026-12-11'].points, 1.84);
+});
+
+test('late surface breakdowns use their own date and absolute points', () => {
+  const asOf = at(3, 23, 59);
+  const usage = {
+    surfaceBreakdown: { ...BREAKDOWN, windowStart: WINDOW, asOf },
+    secondaryWindow: { usedPercent: 40, resetAt: RESET }
   };
-  const keys = (day) => CE.estimateForDay(store, day).parts.map((part) => part.key);
-  // 按周分（3.0.5 的做法）：每天都切 15% 的 Opus。
-  assert.deepEqual(keys('2026-12-08'), [CE.COWORK_FABLE_KEY, CE.COWORK_OPUS_KEY]);
-  assert.equal(CE.splitDays(store, cloud), true);
-  // 按天分：Opus 全在 12-07，其余几天只有 Fable；Opus 总数不变。
-  assert.deepEqual(keys('2026-12-05'), [CE.COWORK_FABLE_KEY]);
-  assert.deepEqual(keys('2026-12-06'), [CE.COWORK_FABLE_KEY]);
-  assert.deepEqual(keys('2026-12-08'), [CE.COWORK_FABLE_KEY]);
-  assert.deepEqual(keys('2026-12-07'), [CE.COWORK_FABLE_KEY, CE.COWORK_OPUS_KEY]);
-  const opusOf = (day) => CE.estimateForDay(store, day).parts.find((part) => part.key === CE.COWORK_OPUS_KEY)?.points || 0;
-  const unsplitTotal = 0.632 + 0.132 + 4.435 + 9.773;
-  near(['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08'].reduce((sum, day) => sum + opusOf(day), 0), (1 - 0.849) * unsplitTotal, 0.002);
-  // 已经定下来的天（12-04 归零以前）不动。
-  assert.equal(store.days['2026-12-04'].share, undefined);
-  // 同样的输入再算一次：没变。
-  assert.equal(CE.splitDays(store, cloud), false);
-  // 存档能原样读回。
-  assert.deepEqual(CE.normalizeStore(JSON.parse(JSON.stringify(store))).days, store.days);
-
-  // Opus 比有迹象的那天放得下的还多：放满那天，剩下的按其余各天平摊。
-  store.latest.fableShare = 0.5;
-  CE.splitDays(store, cloud);
-  assert.equal(store.days['2026-12-07'].share, 0);
-  near(['2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08'].reduce((sum, day) => sum + opusOf(day), 0), 0.5 * unsplitTotal, 0.002);
-  near(store.days['2026-12-05'].share, store.days['2026-12-08'].share, 1e-3);
-  // 看不出哪天用了 Opus（没有 Fable 限额的曲线）：每天都按这一周的占比，和按周分一样。
-  store.latest.fableShare = 0.849;
-  CE.splitDays(store, { '2026-12-07': { all: 5.13, fable: null, noise: 2.16 } });
-  for (const day of ['2026-12-05', '2026-12-07', '2026-12-08']) near(store.days[day].share, 0.849, 1e-4);
-  // 全是 Fable：每天都是 1。
-  store.latest.fableShare = 1;
-  CE.splitDays(store, cloud);
-  assert.deepEqual(['2026-12-05', '2026-12-07', '2026-12-08'].map((day) => store.days[day].share), [1, 1, 1]);
-  // 型号还不知道：不分。
-  assert.equal(CE.splitDays(CE.normalizeStore({ version: 2, window: WINDOW, days: { '2026-12-05': { points: 1, unsplit: 1 } } }), cloud), false);
-});
-
-test('a week split by day is fixed with each day\'s own share when the week ends (3.0.6)', () => {
-  const calibration = { usdPerPoint: 14, fableWeight: 2, usdPerToken: { fable: 1e-6, other: 4e-7 } };
-  const store = CE.normalizeStore({
-    version: 2,
-    window: WINDOW,
-    weekSplit: true,
-    seen: { total: 6, fable: 5 },
-    latest: { ...calibration, fableShare: 5 / 6 },
-    days: {
-      '2026-12-07': { points: 2, fable: 0, unsplit: 2, share: 0.5, ...calibration },
-      '2026-12-08': { points: 4, fable: 0, unsplit: 4, share: 1, ...calibration }
-    }
-  });
-  CE.recordSample(store, { windowStart: RESET, points: 0.2, fablePoints: 0.2, day: '2026-12-09', at: at(9, 21, 5), calibration });
-  assert.deepEqual([store.days['2026-12-07'].fable, store.days['2026-12-07'].unsplit, store.days['2026-12-07'].share], [1, 0, undefined]);
-  assert.deepEqual([store.days['2026-12-08'].fable, store.days['2026-12-08'].unsplit], [4, 0]);
-});
-
-test('upgrading from 3.0.5 after a mid-week reset: what the old code booked after the reset is not counted twice (3.0.6)', () => {
-  // 本机 12-08 上午 3.0.5 的存档：归零后 Cowork 涨过了归零前的最高值 13.83，旧版把多出来的 0.192 点记在 12-08。
-  const calibration = { usdPerPoint: 13.8, fableWeight: 2, usdPerToken: { fable: 1.18e-6, other: 4e-7 } };
-  const store = CE.normalizeStore({
-    version: 2,
-    window: WINDOW,
-    weekSplit: true,
-    seen: { total: 14.022, fable: 13.81 },
-    latest: { ...calibration, fableShare: 1 },
-    days: {
-      '2026-12-02': { points: 5.694, fable: 0, unsplit: 5.694, ...calibration },
-      '2026-12-04': { points: 2.192, fable: 0, unsplit: 2.192, ...calibration },
-      '2026-12-08': { points: 0.192, fable: 0, unsplit: 0.192, usdPerPoint: 33.7 }
-    }
-  });
-  CE.recordSample(store, {
-    windowStart: WINDOW,
-    segmentStart: at(4, 23, 45),
-    points: 14.04,
-    fablePoints: 14.04,
-    day: '2026-12-08',
-    at: at(8, 10, 45),
-    calibration,
-    shapeFor: () => ({ '2026-12-07': 1, '2026-12-08': 1 })
-  });
-  // 归零前的定下来（12-04 那天在归零那天，不动）；12-08 旧记的 0.192 去掉，归零后的 14.04 点重记。
-  assert.deepEqual([store.days['2026-12-02'].fable, store.days['2026-12-04'].fable], [5.694, 2.192]);
-  assert.equal(store.days['2026-12-07'].points + store.days['2026-12-08'].points, 14.04);
-  assert.equal(store.days['2026-12-08'].points, 7.02);
-  // 旧的歪比例也跟着去掉了。
-  assert.equal(store.days['2026-12-08'].usdPerPoint, 13.8);
+  const history = [{ t: asOf - 1000, week: 12 }, { t: at(4, 1), week: 40 }];
+  const delayed = CE.cloudObservation(usage, at(4, 1), history);
+  assert.equal(delayed.at, asOf);
+  assert.equal(CE.cloudSurfacePoints(delayed.breakdown, delayed.weekly), 6);
+  assert.deepEqual(delayed.samples, history.slice(0, 1));
+  const onTime = CE.cloudObservation(usage, asOf + 2500, history);
+  assert.equal(onTime.samples.at(-1).t, asOf);
+  assert.equal(onTime.weekly, usage.secondaryWindow);
 });

@@ -2248,6 +2248,7 @@ function renderTokenActivity(tokenState) {
   const markup = `
     <section class="token-card">
       <div class="token-stats">${statsHtml}</div>
+      ${CARDS.pendingCloudHtml(totals, lang)}
       <div class="token-range-stage${chartView ? ' is-week' : ''}${tokenRangeEnter ? ' range-enter' : ''}">
         ${heatmapHtml}
         ${chartHtml}

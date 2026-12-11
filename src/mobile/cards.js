@@ -82,15 +82,20 @@
     fiveUnlimited: ['5 小时额度不限', 'No 5-hour limit', '5 時間枠は無制限'],
     modelUnknown: ['未知型号', 'unknown model', '不明なモデル'],
     modelsFolded: ['其他型号（已折叠）', 'Other models (folded)', 'その他のモデル（折りたたみ）'],
-    // 3.0.5（用户：「把云端估算字样去掉……再别的地方展开的地方注释一下」）：型号名只写 Cowork 和型号，
-    // 「是估算」放进展开的统计详情里那句 coworkNote（按模型拆分里有 Cowork 时才出现）。
-    modelCoworkEstimate: ['Cowork', 'Cowork', 'Cowork'],
-    modelCoworkFable: ['Cowork · Fable', 'Cowork · Fable', 'Cowork · Fable'],
-    modelCoworkOpus: ['Cowork · Opus', 'Cowork · Opus', 'Cowork · Opus'],
+    // 3.0.5（用户：「把云端估算字样去掉……再别的地方展开的地方注释一下」）：名字里不写「云端·估算」，
+    // 「是估算」放进展开的统计详情里那句 coworkNote（按模型拆分里有这一项时才出现）。
+    // 3.0.8（用户：「只显示综合的用量，不分模型了」「我一直在说的都是 chat」）：对话、Cowork 等云端入口合成一项。
+    modelCoworkEstimate: ['对话 · Cowork', 'Chats · Cowork', 'チャット · Cowork'],
+    pendingCloudShort: ['云端待换算 · 约 {n} 点', 'Cloud usage · ~{n} quota points', 'クラウド換算待ち · 約 {n} ポイント'],
+    pendingCloud: [
+      '对话 · Cowork 已记录约 {n} 个周额度百分点，等待本机 Claude Code 用量换算 token。',
+      'Chats · Cowork used about {n} weekly quota points. The token estimate needs local Claude Code usage.',
+      'チャット・Cowork は週間枠の約 {n} ポイントを使用しました。トークン換算にはこの Mac での Claude Code 利用実績が必要です。'
+    ],
     coworkNote: [
-      'Cowork 在云端运行，本机没有记录：这里的 token 和费用是按 Claude 官方各入口用量估算的',
-      'Cowork runs in the cloud and leaves no logs on your Mac, so its tokens and cost here are estimated from Claude’s usage by surface',
-      'Cowork はクラウドで動き Mac に記録が残らないため、ここのトークンと費用は Claude 公式の利用元別の集計から推定しています'
+      '对话、Cowork 等入口在云端运行，本机没有记录：这一项是按 Claude 官方各入口用量估算的，合在一起、不分型号',
+      'Chats, Cowork and other cloud surfaces leave no logs on your Mac, so this item is estimated from Claude’s usage by surface, all models together',
+      'チャットや Cowork などクラウド側の利用は Mac に記録が残らないため、Claude 公式の利用元別の集計から推定し、モデルを分けずにまとめています'
     ],
     usedAmount: ['已使用 {v}', 'Used {v}', '使用済み {v}'],
     ioAmount: ['读写 {v}', 'I/O {v}', '読み書き {v}'],
@@ -129,9 +134,9 @@
     surfHead: ['占周额度', 'of weekly limit', '週間枠に占める割合'],
     surfShare: ['占本周 {v}', '{v} of week', '今週の {v}'],
     surfNote: [
-      'Claude 官方按入口统计的本周用量（全部型号），包括在云端运行的 Cowork；本机日志里没有的用量只能在这里看到',
-      'Claude’s own count for this week across all models, including Cowork running in the cloud, which leaves no logs on your Mac',
-      'Claude 公式の今週の利用元別の集計（全モデル）。クラウドで動く Cowork など Mac にログが残らない分もここに出ます'
+      'Claude 官方按入口统计的本周用量（全部型号），包括在云端运行的对话和 Cowork；本机日志里没有的用量只能在这里看到',
+      'Claude’s own count for this week across all models, including Chats and Cowork running in the cloud, which leave no logs on your Mac',
+      'Claude 公式の今週の利用元別の集計（全モデル）。クラウドで動くチャットや Cowork など Mac にログが残らない分もここに出ます'
     ],
     surfAria: ['本周各入口占周额度的比例', 'Share of the weekly limit by surface', '利用元別の週間枠に占める割合'],
     surfClaudeCode: ['Claude Code', 'Claude Code', 'Claude Code'],
@@ -349,6 +354,7 @@
       costEstimated: Boolean(source.costEstimated),
       // 3.0.2：来自旧版汇总、现有日志补不全的天，token 数可能偏少。
       estimated: Boolean(source.estimated),
+      pendingCloudPoints: num(source.pendingCloudPoints),
       unpricedTokens: num(source.unpricedTokens),
       unpricedModels: Array.isArray(source.unpricedModels) ? source.unpricedModels.map(String) : [],
       threads: num(source.threads),
@@ -392,6 +398,7 @@
       costUsdHigh: 0,
       costEstimated: false,
       tokensEstimated: false,
+      pendingCloudPoints: 0,
       unpricedTokens: 0,
       threads: 0,
       activeDays: 0,
@@ -416,7 +423,8 @@
       if (day.estimated) totals.tokensEstimated = true;
       totals.unpricedTokens += day.unpricedTokens;
       totals.threads += day.threads;
-      if (day.tokens > 0) totals.activeDays += 1;
+      totals.pendingCloudPoints += day.pendingCloudPoints || 0;
+      if (day.tokens > 0 || day.pendingCloudPoints > 0) totals.activeDays += 1;
       for (const model of day.unpricedModels) unpricedModels.add(model);
       for (const model of day.models) {
         const item = models.get(model.model) || { model: model.model, value: 0, costUsd: 0, priced: true };
@@ -654,23 +662,17 @@
     return `${bucketTitle(bucket, lang)} · ${formatTokens(lang, bucket?.totals?.tokens || 0)}`;
   }
 
-  const COWORK_LABEL_KEYS = {
-    'glaudex:cowork-estimate': 'modelCoworkEstimate',
-    'glaudex:cowork-estimate:fable': 'modelCoworkFable',
-    'glaudex:cowork-estimate:opus': 'modelCoworkOpus'
-  };
-
+  // 云端估算（对话 · Cowork）。3.0.3–3.0.7 分过 Fable / Opus 两段，旧快照里的那两个名字也按同一项写。
   function isCoworkModel(name) {
-    return Object.prototype.hasOwnProperty.call(COWORK_LABEL_KEYS, name);
+    return typeof name === 'string' && (name === 'glaudex:cowork-estimate' || name.startsWith('glaudex:cowork-estimate:'));
   }
 
   function modelLabel(name, lang) {
     if (!name || name === '?') return text(lang, 'modelUnknown');
     // 快照太大时折叠的型号（mobile-server.js 的 FOLDED_MODELS_KEY），和真正没记型号的「未知型号」分开写。
     if (name === 'glaudex:folded-models') return text(lang, 'modelsFolded');
-    // 在云端跑的 Cowork 按官方百分比折算的 token（3.0.2 起，src/cowork-estimate.js；3.0.3 起按 Fable / Opus 分两段）。
-    const cowork = COWORK_LABEL_KEYS[name];
-    if (cowork) return text(lang, cowork);
+    // 对话、Cowork 等云端入口按官方百分比折算的 token（3.0.2 起，src/cowork-estimate.js；3.0.8 起合成一项）。
+    if (isCoworkModel(name)) return text(lang, 'modelCoworkEstimate');
     return TOKEN_WEEK.formatModelName(name) || text(lang, 'modelUnknown');
   }
 
@@ -1112,6 +1114,13 @@
     });
   }
 
+  function pendingCloudHtml(totals, lang) {
+    const points = totals?.pendingCloudPoints;
+    if (!(points > 0)) return '';
+    const n = Number(points.toFixed(3)).toLocaleString(locale(lang));
+    return `<p class="detail-note">${escapeHtml(text(lang, 'pendingCloud', { n }))}</p>`;
+  }
+
   function metricHtml(label, value, tone = '') {
     return `<div><dt>${escapeHtml(label)}</dt><dd>${tone ? `<span class="cache-hit-rate ${tone}">${escapeHtml(value)}</span>` : escapeHtml(value)}</dd></div>`;
   }
@@ -1335,6 +1344,7 @@
     bucketDetailHtml,
     attributionModel,
     formatPoints,
+    pendingCloudHtml,
     attributionHtml
   };
 });
