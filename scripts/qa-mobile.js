@@ -377,6 +377,8 @@ async function navigationCheck(state) {
         const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
         if (!hit || !target.contains(hit)) return false;
         hit.click();
+        // 布局测量中可能延迟送达 resize 事件，视口没变时点选应保留。
+        window.dispatchEvent(new Event('resize'));
         return true;
       })()`);
       if (!opened) throw new QaStepError(current.step, selector, 'chart mark is not tappable');

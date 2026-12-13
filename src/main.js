@@ -3280,7 +3280,7 @@ async function runHistoryBackfills() {
         }
       }
       historyBackfill.running = null;
-      // 补进了更早的记录就重建一次活动数据，界面马上看到。
+      // 新增用量或补扫状态变化都要通知界面，包括空日志完成首次扫描。
       if (!changed) continue;
       if (provider === 'claude') refreshClaudeActivity().catch(() => {});
       else if (provider === 'antigravity') refreshAntigravityActivity().catch(() => {});
@@ -3316,7 +3316,7 @@ function codexRolloutStartTs(file) {
 
 // 按来源文件补扫历史（3.0.2，修复手册第 04 项）：逐文件的规则在 src/history-backfill.js（有单测）。
 // 只补读新增、变动或上次没读成的文件；读失败的不记进度，这一轮标成「待补全」，下一轮再试。
-// 返回这一轮有没有补进新的用量。
+// 返回这一轮是否需要重新生成活动数据。
 async function backfillProviderHistory(provider) {
   const store = await ensureDailyStore();
   const providerStore = store.providers[provider];
@@ -3391,11 +3391,12 @@ async function backfillProviderHistory(provider) {
       progressed = true;
     }
   }
-  if (providerStore.backfilled !== complete || changed || progressed) {
+  const refresh = changed || providerStore.backfilled !== complete;
+  if (refresh || progressed) {
     providerStore.backfilled = complete;
     queueDailyStoreSave(0);
   }
-  return changed;
+  return refresh;
 }
 
 // ---- 价格表自动更新（2.0.0，第 33 条） ----

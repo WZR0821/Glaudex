@@ -1968,8 +1968,17 @@ function renderActivity(activitySlice) {
       </div>
     </details>
   `);
-  if (tipTarget && !tipTarget.isConnected) dismissTokenTip();
   CARDS.fitLegends(els.tokenCard);
+  // 刷新或修改选中日期会重建图表。同一个目标仍可见时，将弹窗重新关联到新节点。
+  if (tipTarget && !tipTarget.isConnected) {
+    const previous = tipTarget.dataset;
+    const target = els.tokenCard.querySelector('.token-stage :is(.week-col, .heat-cell).active:not([inert] *)');
+    if (target && dayView && previous.day === selectedDay?.day) {
+      showTokenTip(target, selectedDay, CARDS.dayTooltipModels(selectedDay, currentWeekSeries), false, false);
+    } else if (target && selectedBucket && previous.bucket === selectedBucket.key) {
+      showTokenTip(target, selectedBucket.totals, CARDS.tooltipModels(selectedBucket, currentWeekSeries), true, false);
+    } else dismissTokenTip();
+  }
 }
 
 function readTokenRange() {
@@ -2916,15 +2925,28 @@ els.tokenRange.addEventListener('click', (event) => {
 // 不占图表的布局高度，也不会被卡片的 overflow 或切换动效裁掉。
 const tokenTip = document.getElementById('tokenTip');
 let tipTarget = null;
+let tipViewport = null;
 const cellSelector = '.heat-cell, .week-col';
 
 function dismissTokenTip() {
   tipTarget?.removeAttribute('aria-describedby');
   tipTarget = null;
+  tipViewport = null;
   tokenTip.hidden = true;
 }
 
-function showTokenTip(cell, totals, models, monthly = false) {
+function currentTipViewport() {
+  const viewport = window.visualViewport;
+  return [window.scrollX, window.scrollY, window.innerWidth, window.innerHeight,
+    viewport?.width, viewport?.height, viewport?.scale].join(',');
+}
+
+// 量曲线卡时滚动条可能短暂出现，浏览器随后才派发 resize。只在视口实际变化时收起。
+function checkTipViewport() {
+  if (tipTarget && tipViewport !== currentTipViewport()) dismissTokenTip();
+}
+
+function showTokenTip(cell, totals, models, monthly = false, animate = true) {
   if (!cell || !totals) return;
   const meta = monthly
     ? CARDS.text(lang, 'activeDays', { n: totals.activeDays, total: totals.dayCount })
@@ -2966,7 +2988,8 @@ function showTokenTip(cell, totals, models, monthly = false) {
   tokenTip.style.left = Math.round(x) + 'px';
   tokenTip.style.top = Math.round(y) + 'px';
   tokenTip.style.transformOrigin = clamp(anchor.left + anchor.width / 2 - x, 0, w) + 'px ' + (up ? 'bottom' : 'top');
-  enterContent(tokenTip, up ? 3 : -3);
+  tipViewport = currentTipViewport();
+  if (animate) enterContent(tokenTip, up ? 3 : -3);
 }
 
 document.addEventListener('click', (event) => {
@@ -2976,10 +2999,10 @@ document.addEventListener('click', (event) => {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') dismissTokenTip();
 });
-window.addEventListener('scroll', dismissTokenTip, { passive: true });
-window.addEventListener('resize', dismissTokenTip);
-window.visualViewport?.addEventListener('resize', dismissTokenTip);
-document.addEventListener('visibilitychange', dismissTokenTip);
+window.addEventListener('scroll', checkTipViewport, { passive: true });
+window.addEventListener('resize', checkTipViewport);
+window.visualViewport?.addEventListener('resize', checkTipViewport);
+document.addEventListener('visibilitychange', () => { if (document.hidden) dismissTokenTip(); });
 
 els.tokenCard.addEventListener('click', (event) => {
   const cell = event.target.closest(cellSelector);
