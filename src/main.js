@@ -8,6 +8,7 @@ const { readModelCatalog, mergeCatalogItems, latestFamilyItem, compareModelVersi
 const { createCodexFourReader } = require('./codex-four-results');
 const qrcode = require('qrcode-generator');
 const i18n = require('./i18n');
+const { normalizeManualCredits, changeManualCredits } = require('./manual-credits');
 const { parseCodexRolloutLines } = require('./codex-token-activity');
 const { parseClaudeTranscriptLines } = require('./claude-token-activity');
 const { readAntigravityUsage, createAntigravityActivityReader } = require('./antigravity');
@@ -284,7 +285,7 @@ const PANEL_CONTENT_MAX_HEIGHT = 840;
 // 变矮则要先稳住一段时间再收，避免一次切换里连着两次 setBounds 压在动画上造成卡顿；
 // 不超过这么多的变矮直接不收（变高不受它限制）。
 const PANEL_HEIGHT_EPSILON = 6;
-const PANEL_HEIGHT_SHRINK_DELAY_MS = 80;
+const PANEL_HEIGHT_SHRINK_DELAY_MS = 50;
 const PANEL_HEIGHT_ANIMATION_MS = 180;
 const PANEL_HEIGHT_ANIMATION_FRAME_MS = 16;
 const SEND_STATE_COALESCE_MS = 24;
@@ -292,7 +293,7 @@ const TRANSCRIPT_PREWARM_DELAY_MS = 5_000;
 const PANEL_MIN_WIDTH = 330;
 const PANEL_MIN_HEIGHT = 260;
 const PANEL_VISIBLE_INSET = 6;
-const PANEL_CLOSE_MS = 160;
+const PANEL_CLOSE_MS = 130;
 // macOS 自动隐藏菜单栏在全屏 Space 中会延迟派发同一次点击的 mouse-up/click；
 // 合并整次手势，避免一次点击先打开面板、随后又被第二个事件关掉。
 const TRAY_EVENT_COALESCE_MS = 1200;
@@ -746,7 +747,7 @@ function hidePanelAnimated() {
     preparePanelForFullScreen();
     panelClosing = false;
     handFrontmostBack();
-  }, PANEL_CLOSE_MS);
+  }, systemPreferences.getAnimationSettings().prefersReducedMotion ? 0 : PANEL_CLOSE_MS);
 }
 
 // 面板收起、设置窗口关闭后，把前台交还给原来的应用（1.0.0，2026-11-17）。
@@ -1027,6 +1028,7 @@ function tr(key, params) {
 function syncStateWithSettings() {
   state.provider = settings.provider;
   state.language = settings.language;
+  state.manualCredits = settings.manualCredits;
   state.enabledProviders = enabledProviderIds(settings.providerSettings);
 }
 
@@ -1144,6 +1146,7 @@ function normalizeSettings(value) {
     paceAlertsEnabled: value?.paceAlertsEnabled === undefined
       ? defaultSettings.paceAlertsEnabled
       : Boolean(value.paceAlertsEnabled),
+    manualCredits: normalizeManualCredits(value?.manualCredits),
     creditExpiryAlerts: value?.creditExpiryAlerts === undefined
       ? defaultSettings.creditExpiryAlerts
       : Boolean(value.creditExpiryAlerts),
@@ -2319,11 +2322,9 @@ async function noteCoworkUsage() {
   const result = recordCoworkSample(store, {
     windowStart,
     segmentStart,
-    points: sample.points,
-    minimumPoints: sample.minimumPoints,
+    ...sample,
     day: formatLocalIsoDate(new Date(now)),
     at: now,
-    calibration: sample.calibration,
     // 一次涨幅跨了几天（刚认出归零、应用关过、刚从旧存档升级）：按这几天周额度的涨幅减本机日志折出的点数分到各天。
     shapeFor: (since) => coworkCloudUsageByDay({
       samples,
@@ -4050,8 +4051,17 @@ const CREDIT_EXPIRY_LEADS_MS = [72 * 3600_000, 24 * 3600_000];
 const WEEKLY_RESET_LEAD_MS = 12 * 3600_000;
 const WEEKLY_RESET_MIN_REMAINING = 20;
 
-function checkScheduleReminders(provider, usage, now = Date.now()) {
-  if (provider !== 'codex' && provider !== 'claude') return;
+function checkManualReminders() {
+  if (!settings.creditExpiryAlerts || !alertsActive()) return;
+  for (const [provider, credits] of Object.entries(settings.manualCredits)) {
+    if (credits.length && state.enabledProviders.includes(provider)) {
+      checkScheduleReminders(provider, { resetCredits: { credits } }, Date.now(), true);
+    }
+  }
+}
+
+function checkScheduleReminders(provider, usage, now = Date.now(), manual = false) {
+  if (!manual && provider !== 'codex' && provider !== 'claude') return;
   if (!usage || !alertsActive()) return;
   const name = PROVIDER_BY_ID[provider]?.label || provider;
   let changed = false;
@@ -4063,7 +4073,7 @@ function checkScheduleReminders(provider, usage, now = Date.now()) {
       if (!Number.isFinite(expiresAt) || expiresAt <= now) continue;
       // available 是现在就能用的；Claude 的 pending 是留着、到上限才能用的，过期了一样作废，也提醒。
       if (credit.status && credit.status !== 'available' && credit.status !== 'pending') continue;
-      const key = `${provider}:${credit.expiresAt}:${credit.title || ''}`;
+      const key = manual ? `manual:${provider}:${expiresAt}` : `${provider}:${credit.expiresAt}:${credit.title || ''}`;
       const record = alertState.credits[key] || (alertState.credits[key] = { expiresAt, fired: [] });
       const due = CREDIT_EXPIRY_LEADS_MS.filter((lead) => expiresAt - now <= lead);
       if (!due.length || due.every((lead) => record.fired.includes(lead))) continue;
@@ -4072,7 +4082,7 @@ function checkScheduleReminders(provider, usage, now = Date.now()) {
       notify(
         tr('notifyCreditExpiryTitle', { name }),
         tr('notifyCreditExpiryBody', {
-          title: credit.title || tr('resetCreditFallback'),
+          title: manual ? tr('manualCreditCount', { n: credit.count }) : credit.title || tr('resetCreditFallback'),
           time: formatAlertTime(expiresAt),
           left: formatAlertDuration(expiresAt - now)
         })
@@ -4086,7 +4096,7 @@ function checkScheduleReminders(provider, usage, now = Date.now()) {
     }
   }
 
-  if (settings.weeklyResetReminder) {
+  if (!manual && settings.weeklyResetReminder) {
     const week = usage.secondaryWindow;
     const resetAt = Number(week?.resetAt);
     const used = Number(week?.usedPercent);
@@ -5226,6 +5236,8 @@ app.whenReady().then(async () => {
   await loadExtraApiKeys();
   applyAppearance();
   await loadAlertState();
+  checkManualReminders();
+  setInterval(checkManualReminders, 60_000).unref?.();
   if (settings.priceAutoUpdate) await loadCachedPriceTable();
   await loadUsageHistory();
   await refreshModelCatalog();
@@ -5391,6 +5403,12 @@ ipcMain.handle('claude:reconnect', async () => {
   }
 });
 ipcMain.handle('provider:set', (_event, provider) => selectProvider(provider, { source: 'manual' }));
+ipcMain.handle('credits:change', (_event, request) => enqueueSettingsWrite(async () => {
+  const manualCredits = changeManualCredits(settings.manualCredits, request);
+  await commitSettings({ manualCredits });
+  checkManualReminders();
+  return state.manualCredits;
+}));
 ipcMain.handle('settings:get', () => getSettingsSnapshot());
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('app:name', () => app.getName());

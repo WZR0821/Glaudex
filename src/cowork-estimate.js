@@ -64,10 +64,11 @@ function modelClass(model) {
 }
 
 function rowPoints(row, weeklyWindow) {
+  const ofLimit = finite(row?.limitPercent);
+  if (ofLimit !== null && (row.preciseLimit || !Number.isInteger(ofLimit))) return Math.max(0, ofLimit);
   const share = finite(row?.sharePercent);
   const used = finite(weeklyWindow?.usedPrecise ?? weeklyWindow?.usedPercent);
   if (share !== null && used !== null) return Math.max(0, (share / 100) * used);
-  const ofLimit = finite(row?.limitPercent);
   return ofLimit === null ? null : Math.max(0, ofLimit);
 }
 
@@ -85,9 +86,10 @@ function cloudObservation(usage, fetchedAt, history) {
   let weekly = week;
   if (delayed) {
     weekly = {};
-    if (breakdown.rows.some((row) => finite(row.limitPercent) === null)) {
-      const nearby = samples.findLast((sample) => sample.t >= windowStart && at - sample.t <= 5 * 60_000
-        && finite(sample.week) !== null && sameCycleSample(sample, week.resetAt));
+    const nearby = samples.findLast((sample) => sample.t >= windowStart && at - sample.t <= 5 * 60_000
+      && finite(sample.week) !== null && sameCycleSample(sample, week.resetAt));
+    // 同刻小数优于隔了一段时间的整数，也优于逐行取整后相加。
+    if (finite(nearby?.wp) !== null || breakdown.rows.some((row) => finite(row.limitPercent) === null)) {
       if (!nearby) return null;
       weekly = { usedPrecise: nearby.wp, usedPercent: nearby.week };
     }
@@ -98,34 +100,67 @@ function cloudObservation(usage, fetchedAt, history) {
   return { breakdown, weekly, windowStart, at, samples, resetAt: week.resetAt };
 }
 
-// 某个入口占周额度的点数：优先用份额 × 周已用的精确百分比，没有再用接口给的整数。
+// 入口点数优先取精确绝对值，再取份额 × 周已用，最后才用绝对整数。
 function surfacePoints(breakdown, weeklyWindow, key) {
   const row = (Array.isArray(breakdown?.rows) ? breakdown.rows : []).find((item) => item?.key === key);
   return row ? rowPoints(row, weeklyWindow) : null;
 }
 
-// 云端各入口（Claude Code 以外的每一行：对话、Cowork、Claude Duet、其他，以后多出来的也算）加起来占周额度的点数。
-// 没有各入口的数据返回 null；只有 Claude Code 一行就是 0。
-function cloudSurfacePoints(breakdown, weeklyWindow, lowerBound = false) {
-  const rows = Array.isArray(breakdown?.rows) ? breakdown.rows : [];
+// 以周额度百分点计。份额取整约 ±0.5 个百分点，拆成多行相加时误差也会相加。
+// 入口齐全时，非 Code 的总量又等于周总量减 Code。两个区间取交集，
+// 可以把 Chat、Cowork、Duet 等多行累积的舍入误差压到一行以内。
+function rowRange(row, weekly) {
+  const points = rowPoints(row, weekly);
+  if (points === null) return null;
+  const share = finite(row.sharePercent);
+  const used = finite(weekly?.usedPrecise ?? weekly?.usedPercent);
+  const absolute = finite(row.limitPercent);
+  if (row.preciseLimit || (absolute !== null && !Number.isInteger(absolute))) {
+    return { low: points, high: points, points };
+  }
+  if (share === null || used === null) {
+    // 只有绝对整数时兼容向上取整与四舍五入。
+    return { low: Math.max(0, points - 1), high: points + 0.5, points };
+  }
+  const margin = Number.isInteger(share) && !row.preciseShare ? 0.5 : 0;
+  const minUsed = finite(weekly.usedPrecise) === null ? Math.max(0, used - 1) : used;
+  return {
+    low: minUsed * Math.max(0, share - margin) / 100,
+    high: used * Math.min(100, share + margin) / 100,
+    points
+  };
+}
+
+function cloudRange(breakdown, weekly) {
+  const rows = Array.isArray(breakdown?.rows) ? breakdown.rows.filter(Boolean) : [];
   if (!rows.length) return null;
-  let sum = 0;
-  for (const row of rows) {
-    if (!row || row.key === LOCAL_SURFACE_KEY) continue;
-    const points = rowPoints(row, weeklyWindow);
-    if (points !== null) {
-      // 整数份额有半个百分比的舍入空间。只增加周总量也可能推高乘积。
-      const used = finite(weeklyWindow?.usedPrecise ?? weeklyWindow?.usedPercent);
-      const roundedShare = Number.isInteger(row.sharePercent);
-      let margin = 0;
-      if (lowerBound) {
-        if (used !== null && roundedShare) margin = used / 200;
-        else if ((row.sharePercent == null || used === null) && Number.isInteger(row.limitPercent)) margin = 1;
-      }
-      sum += Math.max(0, points - margin);
+  const parts = rows.filter((r) => r.key !== LOCAL_SURFACE_KEY);
+  const result = { low: 0, high: 0, points: 0 };
+  for (const row of parts) {
+    const range = rowRange(row, weekly);
+    if (!range) return null;
+    for (const key of ['low', 'high', 'points']) result[key] += range[key];
+  }
+  const used = finite(weekly?.usedPrecise);
+  const code = rows.find((r) => r.key === LOCAL_SURFACE_KEY);
+  const complete = result.points > 0 && code && used !== null && rows.every((r) => finite(r.sharePercent) !== null)
+    && Math.abs(rows.reduce((sum, r) => sum + Number(r.sharePercent), 0) - 100) <= 1;
+  if (complete) {
+    const local = rowRange(code, weekly);
+    const low = Math.max(result.low, used - local.high);
+    const high = Math.min(result.high, used - local.low);
+    if (low <= high + 1e-9) {
+      // 总和恰好 100 时保留中心值。舍入后为 99 / 101 时取可行区间中点。
+      const center = Math.abs(used - local.points - result.points) < 1e-9 ? result.points : (low + high) / 2;
+      return { low, high: Math.max(low, high), points: Math.max(low, Math.min(high, center)) };
     }
   }
-  return sum;
+  return result;
+}
+
+function cloudSurfacePoints(breakdown, weekly, lowerBound = false) {
+  const range = cloudRange(breakdown, weekly);
+  return range ? (lowerBound ? range.low : range.points) : null;
 }
 
 function emptyBucket() {
@@ -395,14 +430,15 @@ function fableWeightOf(value) {
  * @param weekly      周额度窗口（usedPrecise / usedPercent）
  * @param local       summarizeLocal 的结果，没有就 null
  * @param fableWeight 存档里的 Fable 倍数，没有就按 DEFAULT_FABLE_WEIGHT
- * @returns { points, minimumPoints, calibration } 或 null（读数不够，这次不记）
+ * @returns { points, minimumPoints, maximumPoints, calibration, evidence } 或 null（读数不够，这次不记）
  *
  * 本机日志还没扫过（local 为 null，启动后第一次读额度通常比扫日志早）时不记（3.0.5）：本机虚拟机里的 Cowork 扣不掉，
  * 点数偏大，而存档只记「比见过的最高值多出来的部分」，之后正确的读数改不回来。
  */
 function estimateSample({ breakdown, weekly, local = null, fableWeight = null }) {
-  const cloudPoints = cloudSurfacePoints(breakdown, weekly);
-  if (cloudPoints === null || !local) return null;
+  const range = cloudRange(breakdown, weekly);
+  if (!range || !local) return null;
+  const cloudPoints = range.points;
   const codePoints = surfacePoints(breakdown, weekly, LOCAL_SURFACE_KEY);
   const code = local.code || emptyPair();
   const coworkLocal = local.coworkLocal || emptyPair();
@@ -435,8 +471,14 @@ function estimateSample({ breakdown, weekly, local = null, fableWeight = null })
           : null
       }
     : null;
-  const minimumPoints = Math.max(0, cloudSurfacePoints(breakdown, weekly, true) - deduction);
-  return { points, minimumPoints, calibration };
+  const minimumPoints = Math.max(0, range.low - deduction);
+  const maximumPoints = Math.max(points, range.high - deduction);
+  // 只保留同一周期内推算增量所需的汇总，不能从存档还原会话。
+  const used = finite(weekly?.usedPrecise);
+  const evidence = used !== null && usdPerPoint && !coworkLocal.unpriced
+    ? { used, cost: base + coworkLocal.fable.usd * weight + coworkLocal.other.usd }
+    : null;
+  return { points, minimumPoints, maximumPoints, calibration, evidence };
 }
 
 function emptyStore() {
@@ -488,6 +530,10 @@ function normalizeStore(raw) {
     store.segment = store.window === null ? null : finite(raw.segment);
     store.lastAt = version === 3 ? finite(raw.lastAt) : null;
     store.seen.total = Math.max(0, finite(raw.seen?.total) || 0);
+    const anchor = raw.seen?.anchor;
+    if (positive(anchor?.at) && finite(anchor.used) !== null && positive(anchor.cost)) {
+      store.seen.anchor = { at: Number(anchor.at), used: Number(anchor.used), cost: Number(anchor.cost) };
+    }
     const weight = positive(raw.weight);
     store.weight = weight ? clampWeight(weight) : null;
     store.latest = normalizeCalibration(raw.latest);
@@ -550,8 +596,8 @@ function stampCalibration(entry, calibration) {
  * @param sample.calibration estimateSample 的 calibration（可为 null）
  * @param sample.shapeFor (since) => { 'YYYY-MM-DD': 点数 }：涨幅跨了几天时按它分到各天（cloudUsageByDay），没有就全记在 day（3.0.6）
  */
-function recordSample(store, { windowStart, segmentStart = null, points, minimumPoints = points, day, at = Date.now(), calibration = null, shapeFor = null }) {
-  const value = finite(points);
+function recordSample(store, { windowStart, segmentStart = null, points, minimumPoints = points, maximumPoints = points, evidence = null, day, at = Date.now(), calibration = null, shapeFor = null }) {
+  let value = finite(points);
   if (value === null || !ISO_DAY.test(String(day || ''))) return { changed: false, daysChanged: false };
   let changed = false;
   let daysChanged = false;
@@ -594,13 +640,24 @@ function recordSample(store, { windowStart, segmentStart = null, points, minimum
       daysChanged = true;
     }
   }
-  // 份额和百分比都是取整后的数，读数会上下抖；只记比见过的最高值多出来的部分。
+  // 以最后一次实际入账为基准。只让官方区间下界确认增长，防止只用 Code 时误记。
+  // 在区间内用同期周增量减本机增量选点，避免份额刚跳一格就一次记满一格。
+  // 间隔太长、费用回退（删日志、价格表变化）、换周或用卡后放弃差额法。
+  const anchor = store.seen.anchor;
+  const comparable = evidence && anchor && next?.usdPerPoint > 0 && at > anchor.at
+    && at - anchor.at <= 6 * 3600_000 && evidence.used >= anchor.used && evidence.cost >= anchor.cost;
+  if (comparable && minimumPoints > store.seen.total && store.seen.total > 0) {
+    const growth = evidence.used - anchor.used;
+    const localGrowth = (evidence.cost - anchor.cost) / next.usdPerPoint;
+    const predicted = store.seen.total + Math.max(0, growth - localGrowth);
+    value = Math.max(minimumPoints, Math.min(maximumPoints, predicted));
+  }
   const delta = value - store.seen.total;
   if (delta > 0.005 && (store.seen.total === 0 || minimumPoints > store.seen.total + 1e-9)) {
     // 从上一次读数（或这次从 0 记起的时间）到现在跨了几天：按这几天的云端用量分（3.0.6）。
     // 不知道上一次读数是什么时候（刚从旧存档升级）：从本周期（或最近一次归零）起分。
     const floor = Math.max(finite(store.window) ?? -Infinity, finite(store.segment) ?? -Infinity);
-    const lastAt = finite(store.lastAt);
+    const lastAt = finite(anchor?.at) ?? finite(store.lastAt);
     const since = freshSince ?? (lastAt === null ? (Number.isFinite(floor) ? floor : null) : Math.max(lastAt, floor));
     const calibrated = store.latest && (store.latest.usdPerPoint || store.latest.tokensPerPoint);
     for (const [target, share] of spreadOver(since, day, shapeFor)) {
@@ -611,8 +668,15 @@ function recordSample(store, { windowStart, segmentStart = null, points, minimum
       store.days[target] = entry;
     }
     store.seen.total = value;
+    delete store.seen.anchor;
     changed = true;
     daysChanged = true;
+  }
+  // 无变化的读数也可以前移基准。未确认的小额增长则保留原基准，避免跨午夜记错日期。
+  if (evidence && (!store.seen.anchor || (anchor.used === evidence.used && anchor.cost === evidence.cost
+    && at - anchor.at >= LAST_AT_SAVE_MS))) {
+    store.seen.anchor = { at, ...evidence };
+    changed = true;
   }
   // 上一次读数的时间：挪了 15 分钟以上、或者这次本来就要写存档时才更新（每 5 分钟写一次没必要）。
   const time = finite(at);

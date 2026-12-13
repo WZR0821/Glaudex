@@ -547,7 +547,7 @@ function main() {
     enabledProviders: ['codex', 'claude', 'antigravity', 'kimi', 'glm', 'qwen'],
     usageHistory,
     usage: usage({
-      planType: 'plus',
+      planType: 'Pro 100',
       limitReached: false,
       primaryWindow: null,
       secondaryWindow: { usedPercent: 37, remainingPercent: 63, resetAt: codexWeekResetAt },
@@ -596,7 +596,7 @@ function main() {
     }),
     // Antigravity 免费档（Starter）的样子：Gemini 只有一周额度，Claude/GPT 有 5 小时和一周，后者并进「一周」卡。
     antigravityUsage: usage({
-      planType: 'Starter',
+      planType: 'Google AI Pro',
       // 重置卡（3.0.1）：Google 的接口还没开放，和 src/antigravity.js 的 resetCreditsOf 一样。
       resetCredits: { availableCount: 0, credits: [], unavailableReason: 'not_released' },
       limitReached: false,

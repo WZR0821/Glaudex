@@ -402,3 +402,8 @@ html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme :is(.
 @media (prefers-reduced-motion: reduce) {
   body.settings-surface.light-theme.apple-theme .group-chevron { transition: none; }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  details[open] > :is(.group-body, .sub-body) { animation: settings-detail-enter 175ms cubic-bezier(.22, 1, .36, 1); }
+}
+@keyframes settings-detail-enter { from { opacity: 0; transform: translateY(-4px); } }

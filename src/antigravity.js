@@ -272,17 +272,28 @@ function bucketWindow(bucket) {
   return windowValue;
 }
 
+const TIER_LABELS = new Map([
+  ['g1-pro-tier', 'Google AI Pro'], ['g1-ultra-tier', 'Google AI Ultra'], ['free-tier', 'Starter']
+]);
+
 function planLabelOf(status) {
-  const rawName = status?.userStatus?.userTier?.name
-    || status?.paidTier?.name
-    || status?.currentTier?.name
-    || '';
-  const name = String(rawName).trim()
-    .replace(/^google\s+antigravity\s+/i, '')
-    .replace(/^antigravity(?:\s+|$)/i, '')
-    .replace(/\s+quota$/i, '')
-    .trim();
-  return name ? name.slice(0, 32) : null;
+  // 付费账号也可能同时返回 currentTier = Antigravity (free-tier)。
+  // 只看套餐字段。userStatus.name 是用户姓名，allowedTiers 是可升级项。
+  const roots = [status, status?.response, status?.userStatus, status?.response?.userStatus];
+  for (const key of ['paidTier', 'userTier', 'currentTier']) {
+    for (const root of roots) {
+      const tier = root?.[key];
+      if (!tier) continue;
+      for (const raw of typeof tier === 'string' ? [tier] : [tier.name, tier.displayName]) {
+        if (typeof raw !== 'string') continue;
+        const name = raw.trim().replace(/^(?:google\s+)?antigravity(?:\s+|$)/i, '')
+          .replace(/\s+quota$/i, '').trim();
+        if (name && !/^(quota|unknown|default)$/i.test(name)) return TIER_LABELS.get(name) || name.slice(0, 40);
+      }
+      if (TIER_LABELS.has(tier.id)) return TIER_LABELS.get(tier.id);
+    }
+  }
+  return null;
 }
 
 // 重置卡（3.0.1）：重置页最上面和 GPT、Claude 一样放「重置卡」一块。Google 说有这个接口，但现在还没开放：
@@ -349,7 +360,7 @@ function normalizeAntigravityUsage(summary, status = null) {
     if (secondaryWindow) delete secondaryWindow.group;
   }
   return {
-    planType: planLabelOf(status),
+    planType: planLabelOf(status) || planLabelOf(summary),
     resetCredits: resetCreditsOf(),
     limitReached: [primaryWindow, secondaryWindow, ...extraWindows].some((item) => item && item.usedPercent >= 100),
     primaryWindow,
@@ -611,6 +622,19 @@ async function resolveCloudAccessToken(creds, { forceRefresh = false, refreshOAu
   return { accessToken: refreshed.accessToken, refreshed: true };
 }
 
+// 只缓存成功的套餐查询，限同一登录，防止偶发超时让标题闪烁。缓存不落盘。
+let lastCloudPlan = null;
+async function readCloudPlan(creds, accessToken, callCloud, now) {
+  const account = creds.refreshToken || creds.accessToken;
+  const status = await callCloud(accessToken, CLOUD_CODE_ASSIST_PATH, CLOUD_ASSIST_BODY, { timeoutMs: 6_000 }).catch(() => null);
+  const label = planLabelOf(status);
+  if (label) lastCloudPlan = { account, label, at: now };
+  if (!status && account && lastCloudPlan?.account === account && now - lastCloudPlan.at < 30 * 60_000) {
+    return lastCloudPlan.label;
+  }
+  return label;
+}
+
 async function readAntigravityUsageFromCloud({
   readCredentials = readAntigravityCredentials,
   refreshOAuth = refreshAntigravityOAuth,
@@ -632,13 +656,14 @@ async function readAntigravityUsageFromCloud({
       throw error;
     }
   }
-  const status = await callCloud(accessToken, CLOUD_CODE_ASSIST_PATH, CLOUD_ASSIST_BODY, { timeoutMs: 6_000 }).catch(() => null);
-  const usage = normalizeAntigravityUsage(summary, status);
+  const usage = normalizeAntigravityUsage(summary);
+  if (usage) usage.planType = await readCloudPlan(creds, accessToken, callCloud, now) || usage.planType;
   if (!usage) throw codedError('antigravity-bad-data');
   return usage;
 }
 
 function clearAntigravityCloudTokenCache() {
+  lastCloudPlan = null;
   cloudTokenCache = null;
 }
 
@@ -651,6 +676,10 @@ async function readAntigravityUsage({
   callCloud = callCloudCodeApi,
   allowCloudFallback = null
 } = {}) {
+  // 显式传了自定义 root（如隔离单测）且未指定云端依赖时，不触碰宿主机钥匙串。
+  const canUseCloud = allowCloudFallback !== null
+    ? Boolean(allowCloudFallback)
+    : Boolean(readCredentials) || root === antigravityRoot();
   const hubs = await findLanguageServers({ root, isAlive });
   let localError = null;
   for (const hub of hubs) {
@@ -667,14 +696,22 @@ async function readAntigravityUsage({
       continue;
     }
     const usage = normalizeAntigravityUsage(summary, status);
-    if (usage) return usage;
+    if (usage) {
+      // 本机额度正常但套餐名缺失时只补查套餐，失败不丢掉已读到的窗口。
+      if ((!usage.planType || usage.planType === 'Starter') && canUseCloud) {
+        try {
+          const creds = await (readCredentials || readAntigravityCredentials)();
+          if (creds) {
+            const { accessToken } = await resolveCloudAccessToken(creds, { refreshOAuth });
+            usage.planType = await readCloudPlan(creds, accessToken, callCloud, Date.now()) || usage.planType;
+          }
+        } catch { /* 套餐可选 */ }
+      }
+      return usage;
+    }
     localError = codedError('antigravity-bad-data');
   }
 
-  // 显式传了自定义 root（如隔离单测）且未指定云端依赖时，不触碰宿主机钥匙串。
-  const canUseCloud = allowCloudFallback !== null
-    ? Boolean(allowCloudFallback)
-    : Boolean(readCredentials) || root === antigravityRoot();
   if (canUseCloud) {
     const cloudUsage = await readAntigravityUsageFromCloud({
       readCredentials: readCredentials || readAntigravityCredentials,

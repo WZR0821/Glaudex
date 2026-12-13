@@ -515,3 +515,18 @@ test('cloud-only Claude usage reaches the phone before a token conversion is ava
   assert.equal(totals.pendingCloudPoints, 2.5);
   assert.match(cards.pendingCloudHtml(totals, 'zh-CN'), /2\.5/);
 });
+
+test('phone exposes only enabled manual batches, separate from provider cards and private estimator data', () => {
+  const state = sampleState();
+  const batch = { count: 3, expiresAt: 180_000 };
+  state.manualCredits = { claude: [{ ...batch, note: 'secret-note' }], antigravity: [batch] };
+  state.claudeActivity = { status: 'ok', data: {
+    days: [{ day: '2026-12-12', coworkEstimate: { points: 0.345, calibration: 'secret-rate' } }]
+  } };
+  const payload = createMobilePayload(state);
+  assert.deepEqual(payload.providers.claude.manualCredits, [batch]);
+  assert.equal(payload.providers.antigravity, undefined);
+  assert.equal(payload.providers.codex.usage.data.resetCredits.availableCount, 1);
+  assert.equal(payload.providers.claude.activity.data.days[0].cloudPoints, 0.345);
+  assert.doesNotMatch(JSON.stringify(payload), /secret-note|secret-rate/);
+});

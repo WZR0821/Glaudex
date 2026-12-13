@@ -5,6 +5,29 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+// 接口给出套餐标识（例如 prolite），两端共用同一个显示名。
+// 与 OpenAI Codex 的状态页一致 https://github.com/openai/codex/blob/main/codex-rs/tui/src/subscription.rs
+const PLAN_NAMES = new Map([
+  ['prolite', 'Pro 100'], ['pro', 'Pro 200'], ['promax', 'Pro 500'],
+  ['pro100', 'Pro 100'], ['pro200', 'Pro 200'], ['pro500', 'Pro 500'],
+  ['team', 'Business'], ['selfservebusinessusagebased', 'Business'],
+  ['selfservebusinessprolite', 'Business Premium'], ['business', 'Enterprise'],
+  ['ent26', 'Enterprise'], ['enterprisecbpusagebased', 'Enterprise'],
+  ['enterprisecbpautomation', 'Enterprise (Automation)'], ['eduplus', 'Edu Plus'], ['edupro', 'Edu Pro']
+]);
+
+function planLabel(raw) {
+  for (const value of [raw?.plan_type, raw?.planType, raw?.subscription?.plan_type]) {
+    if (typeof value !== 'string') continue;
+    const name = value.trim().replace(/^chatgpt[_ -]+/i, '').replace(/[_-]+/g, ' ');
+    if (!name || /^(unknown|null|undefined)$/i.test(name)) continue;
+    const label = PLAN_NAMES.get(name.replace(/\s/g, '').toLowerCase());
+    if (label) return label;
+    return name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()).slice(0, 40);
+  }
+  return null;
+}
+
 function normalizeUsage(raw, resetCredits, previous = null, { invalidMessage = 'Invalid usage response', now = Date.now } = {}) {
   if (!raw?.rate_limit || typeof raw.rate_limit !== 'object') throw new Error(invalidMessage);
   const rateLimit = raw?.rate_limit || {};
@@ -43,7 +66,7 @@ function normalizeUsage(raw, resetCredits, previous = null, { invalidMessage = '
   // 5 小时「无限制」只由能确认的结构判定：只回了一个窗口，而且它的长度明确是一天以上（周窗口）。
   const weeklySpan = Number(weekly?.limit_window_seconds);
   return {
-    planType: raw?.plan_type || null,
+    planType: planLabel(raw),
     limitReached: Boolean(rateLimit.limit_reached),
     primaryWindow: normalizeWindow(fiveHour, previous?.primaryWindow, now),
     secondaryWindow: normalizeWindow(weekly, previous?.secondaryWindow, now),

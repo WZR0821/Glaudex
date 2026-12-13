@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { normalizeBatches } = require('./manual-credits');
 const http = require('http');
 const fs = require('fs/promises');
 const path = require('path');
@@ -182,6 +183,8 @@ function sanitizeEstimates(day) {
     out.costUsdHigh = safeNumber(day.costUsdHigh) || 0;
   }
   if (day?.estimated) out.estimated = true;
+  const cloudPoints = safeNumber(day?.coworkEstimate?.points);
+  if (cloudPoints > 0) out.cloudPoints = cloudPoints;
   const points = safeNumber(day?.pendingCloudPoints);
   if (points > 0) out.pendingCloudPoints = points;
   return out;
@@ -549,6 +552,7 @@ function createMobilePayload(state) {
 
   if (enabled.includes('codex')) {
     providers.codex = {
+      manualCredits: normalizeBatches(state.manualCredits?.codex),
       label: 'GPT',
       usage: sanitizeUsageSlice(state.usage),
       activity: sanitizeActivitySlice(state.tokenActivity),
@@ -559,6 +563,7 @@ function createMobilePayload(state) {
   }
   if (enabled.includes('claude')) {
     providers.claude = {
+      manualCredits: normalizeBatches(state.manualCredits?.claude),
       label: 'Claude',
       usage: sanitizeUsageSlice(state.claudeUsage),
       activity: sanitizeActivitySlice(state.claudeActivity),
@@ -569,6 +574,7 @@ function createMobilePayload(state) {
   }
   if (enabled.includes('antigravity')) {
     providers.antigravity = {
+      manualCredits: normalizeBatches(state.manualCredits?.antigravity),
       label: 'Google',
       usage: sanitizeUsageSlice(state.antigravityUsage),
       activity: sanitizeActivitySlice(state.antigravityActivity),

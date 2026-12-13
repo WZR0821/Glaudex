@@ -29,6 +29,7 @@
   const ATTRIBUTION_ROWS = 3;
 
   const TEXT = {
+    byModel: ['按模型', 'By model', 'モデル別'],
     rangeWeek: ['7 天', '7d', '7日'],
     rangeMonth: ['30 天', '30d', '30日'],
     rangeYear: ['1 年', '1y', '1年'],
@@ -92,6 +93,11 @@
       'Chats · Cowork used about {n} weekly quota points. The token estimate needs local Claude Code usage.',
       'チャット・Cowork は週間枠の約 {n} ポイントを使用しました。トークン換算にはこの Mac での Claude Code 利用実績が必要です。'
     ],
+    cloudEquivalent: [
+      '对话 · Cowork 约用掉周额度的 {n}%。按同期本机 Claude Code 用量折算等效 token，含缓存读取。',
+      'Chats and Cowork used about {n}% of the weekly quota. Equivalent tokens use local Claude Code rates, including cache reads.',
+      'チャット・Cowork は週間枠の約 {n}% を使用。この Mac の Claude Code 利用量で、キャッシュ読み込みを含むトークン数に換算しています。'
+    ],
     coworkNote: [
       '对话、Cowork 等入口在云端运行，本机没有记录：这一项是按 Claude 官方各入口用量估算的，合在一起、不分型号',
       'Chats, Cowork and other cloud surfaces leave no logs on your Mac, so this item is estimated from Claude’s usage by surface, all models together',
@@ -126,6 +132,12 @@
       'Scaled from local logs on your Mac at API prices; web and other devices aren’t included',
       'Mac のローカルログを API 料金で換算。Web や他の端末の分は含みません'
     ],
+    // 3.1.1：有对话 · Cowork 一行时的说明（项目只分 Claude Code 那一部分）。
+    attrNoteCloud: [
+      '项目按本机日志的 API 等价费用折算；对话 · Cowork 取官方数字',
+      'Projects are scaled from local logs at API prices; Chats · Cowork is Claude’s own figure',
+      'プロジェクトはローカルログを API 料金で換算。チャット · Cowork は公式の数値です'
+    ],
     attrTooLittle: ['本周用量还太少，暂不估算', 'Too little usage this week to estimate', '今週はまだ推定できるほど使っていません'],
     attrUnpriced: ['本周用到的型号暂无公开价格，没法按费用折算', 'No public price for the models used this week, so no estimate', '今週使ったモデルは公開価格がないため推定できません'],
     attrAria: ['本周各项目约占的周额度', 'Estimated share of the weekly quota by project', '今週の週間枠に占めるプロジェクト別の推定割合'],
@@ -134,9 +146,9 @@
     surfHead: ['占周额度', 'of weekly limit', '週間枠に占める割合'],
     surfShare: ['占本周 {v}', '{v} of week', '今週の {v}'],
     surfNote: [
-      'Claude 官方按入口统计的本周用量（全部型号），包括在云端运行的对话和 Cowork；本机日志里没有的用量只能在这里看到',
-      'Claude’s own count for this week across all models, including Chats and Cowork running in the cloud, which leave no logs on your Mac',
-      'Claude 公式の今週の利用元別の集計（全モデル）。クラウドで動くチャットや Cowork など Mac にログが残らない分もここに出ます'
+      'Claude 官方按入口统计的本周用量（全部型号）。对话、Cowork 等 Claude Code 以外的入口合成一项，本机没有它们的日志',
+      'Claude’s own count for this week across all models. Chats, Cowork and the other surfaces besides Claude Code are shown as one item; they leave no logs on your Mac',
+      'Claude 公式の今週の利用元別の集計（全モデル）。チャットや Cowork など Claude Code 以外はまとめて 1 項目にしています（Mac にログが残りません）'
     ],
     surfAria: ['本周各入口占周额度的比例', 'Share of the weekly limit by surface', '利用元別の週間枠に占める割合'],
     surfClaudeCode: ['Claude Code', 'Claude Code', 'Claude Code'],
@@ -354,6 +366,7 @@
       costEstimated: Boolean(source.costEstimated),
       // 3.0.2：来自旧版汇总、现有日志补不全的天，token 数可能偏少。
       estimated: Boolean(source.estimated),
+      cloudPoints: num(source.coworkEstimate?.points ?? source.cloudPoints),
       pendingCloudPoints: num(source.pendingCloudPoints),
       unpricedTokens: num(source.unpricedTokens),
       unpricedModels: Array.isArray(source.unpricedModels) ? source.unpricedModels.map(String) : [],
@@ -398,6 +411,7 @@
       costUsdHigh: 0,
       costEstimated: false,
       tokensEstimated: false,
+      cloudPoints: 0,
       pendingCloudPoints: 0,
       unpricedTokens: 0,
       threads: 0,
@@ -423,6 +437,7 @@
       if (day.estimated) totals.tokensEstimated = true;
       totals.unpricedTokens += day.unpricedTokens;
       totals.threads += day.threads;
+      totals.cloudPoints += day.cloudPoints || 0;
       totals.pendingCloudPoints += day.pendingCloudPoints || 0;
       if (day.tokens > 0 || day.pendingCloudPoints > 0) totals.activeDays += 1;
       for (const model of day.unpricedModels) unpricedModels.add(model);
@@ -1075,6 +1090,29 @@
       .map((model) => ({ model: model.model, value: model.value, slot: series.slots.get(model.model) || 'other' }));
   }
 
+  // 桌面悬停、手机和云同步页点按共用相同的明细和配色。
+  function tokenTooltipHtml({ lang, title, used, io, cache, tone, models, meta }) {
+    const rows = (Array.isArray(models) ? models : []).filter((row) => num(row?.value) > 0)
+      .sort((a, b) => b.value - a.value);
+    const total = rows.reduce((sum, row) => sum + num(row.value), 0);
+    const byModel = rows.map((row) => {
+      const fraction = row.value / total;
+      const share = (fraction * 100).toFixed(fraction >= 0.1 ? 0 : 1);
+      return `<span class="chart-tooltip-model-row">
+        <i class="chart-tooltip-model-dot series-${escapeHtml(row.slot ?? 'other')}" aria-hidden="true"></i>
+        <em>${escapeHtml(modelLabel(row.model, lang))}</em>
+        <small>${share}%</small>
+        <b>${isCoworkModel(row.model) ? '≈' : ''}${escapeHtml(formatTokens(lang, row.value))}</b>
+      </span>`;
+    }).join('');
+    return `<strong>${escapeHtml(title || '-')}</strong>
+      <span>${escapeHtml(used || '-')}</span>
+      ${io ? `<span>${escapeHtml(io)}</span>` : ''}
+      ${cache ? `<span class="cache-hit-rate ${escapeHtml(tone || 'cache-hit-neutral')}">${escapeHtml(cache)}</span>` : ''}
+      ${byModel ? `<div class="chart-tooltip-models"><strong>${escapeHtml(text(lang, 'byModel'))}</strong>${byModel}</div>` : ''}
+      <span>${escapeHtml(meta || '')}</span>`;
+  }
+
   // ---- 明细 ----
 
   // 所选一段的按模型拆分：圆点颜色和柱子一致，数字用正文色。
@@ -1087,16 +1125,17 @@
     const segments = TOKEN_WEEK.weekSegments(day, colors);
     if (!segments.length) return '';
     const bySlot = new Map(colors.named.map((name) => [colors.slots.get(name), name]));
+    const cloudPoints = num(totals.cloudPoints ?? totals.coworkEstimate?.points);
     const hasCowork = segments.some((segment) => isCoworkModel(bySlot.get(segment.slot)));
     return `
     <ul class="range-models">
       ${segments.map((segment) => {
         const share = Math.round((segment.value / day.tokens) * 1000) / 10;
         const name = bySlot.get(segment.slot);
-        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
+        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${isCoworkModel(name) ? '≈' : ''}${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
       }).join('')}
     </ul>
-    ${hasCowork ? `<p class="detail-note cowork-note">${escapeHtml(text(lang, 'coworkNote'))}</p>` : ''}
+    ${hasCowork ? `<p class="detail-note cowork-note">${escapeHtml(cloudPoints > 0 ? text(lang, 'cloudEquivalent', { n: Number(cloudPoints.toFixed(2)) }) : text(lang, 'coworkNote'))}</p>` : ''}
   `;
   }
 
@@ -1159,7 +1198,30 @@
 
   // 用周额度已用的百分比和同一窗口里本机记录的等价费用对上：1% ≈ 费用 / 已用%，
   // 某个项目约占 已用% × 它的费用 / 总费用。只有本机日志，所以界面上标「估算」。
-  function attributionModel(windowValue, activityWindow) {
+  // ---- 云端入口（对话 · Cowork）：官方各入口里 Claude Code 以外的几行合成一项（3.1.1）----
+  // Token 活动里 3.0.8 起就是一项，额度明细这两块也跟着合。
+  const LOCAL_SURFACE = 'claude_code';
+
+  function finiteOrNull(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  // { key: 'cloud', limitPercent, sharePercent, parts }：云端各行加起来占周额度、占本周用量多少；官方没给云端的行返回 null。
+  function cloudSurface(breakdown) {
+    const parts = (Array.isArray(breakdown?.rows) ? breakdown.rows : []).filter((row) => row && row.key !== LOCAL_SURFACE);
+    if (!parts.length) return null;
+    const sum = (field) => {
+      const values = parts.map((row) => finiteOrNull(row[field])).filter((value) => value !== null);
+      return values.length ? values.reduce((total, value) => total + value, 0) : null;
+    };
+    return { key: 'cloud', limitPercent: sum('limitPercent'), sharePercent: sum('sharePercent'), parts };
+  }
+
+  // surfaces：Claude 官方的各入口用量（usage.surfaceBreakdown），只在看整个周额度时传（切到 Fable 等专项限额时不传）。
+  // 云端入口单列一行，项目只分剩下的。
+  function attributionModel(windowValue, activityWindow, { surfaces = null } = {}) {
     const attribution = activityWindow?.attribution;
     if (!windowValue || windowValue.inactive || !attribution || typeof attribution !== 'object') return null;
     const used = Number.isFinite(Number(windowValue.usedPercent)) && windowValue.usedPercent !== null
@@ -1168,30 +1230,51 @@
     if (!Number.isFinite(used)) return null;
     const usedPercent = clamp(used, 0, 100);
     const costUsd = num(attribution.costUsd);
-    const ready = usedPercent >= ATTRIBUTION_MIN_USED && costUsd > 0;
+    // 云端入口占周额度几点：用官方给的整数（和下面「各入口用量」同一个数），没有就用份额 × 周已用。
+    const cloud = cloudSurface(surfaces);
+    let cloudPoints = 0;
+    if (cloud) {
+      cloudPoints = cloud.limitPercent !== null
+        ? cloud.limitPercent
+        : cloud.sharePercent !== null ? (cloud.sharePercent * usedPercent) / 100 : 0;
+      cloudPoints = clamp(cloudPoints, 0, usedPercent);
+    }
+    const hasCloud = cloudPoints >= 0.05;
+    const localPoints = usedPercent - (hasCloud ? cloudPoints : 0);
+    const ready = usedPercent >= ATTRIBUTION_MIN_USED && (costUsd > 0 || hasCloud);
     // 窗口里有本机用量、但用到的型号都没有公开价格（Antigravity 的 Gemini）：说明原因，别说「用得太少」。
     const unpricedOnly = !ready && costUsd <= 0 && num(attribution.unpricedTokens) > 0;
     const projects = Array.isArray(attribution.projects) ? attribution.projects.filter((row) => row && typeof row === 'object') : [];
     const named = projects.filter((row) => !(Number(row.other) > 0)).slice(0, ATTRIBUTION_ROWS - 1);
     const rest = projects.filter((row) => !named.includes(row));
-    const rows = named.map((row) => ({ name: row.name ? String(row.name) : null, other: 0, costUsd: num(row.costUsd), tokens: num(row.tokens) }));
+    const head = named.map((row) => ({ name: row.name ? String(row.name) : null, other: 0, costUsd: num(row.costUsd), tokens: num(row.tokens) }));
+    const tail = [];
     if (rest.length) {
-      rows.push({
+      tail.push({
         name: null,
         other: rest.reduce((count, row) => count + (Number(row.other) > 0 ? Number(row.other) : 1), 0),
         costUsd: rest.reduce((sum, row) => sum + num(row.costUsd), 0),
         tokens: rest.reduce((sum, row) => sum + num(row.tokens), 0)
       });
     }
-    for (const row of rows) row.points = ready ? (usedPercent * row.costUsd) / costUsd : 0;
+    for (const row of [...head, ...tail]) row.points = ready && costUsd > 0 ? (localPoints * row.costUsd) / costUsd : 0;
+    // 对话 · Cowork 和有名字的项目按大小排，「其他」留在最后；有这一行时这一块是四行。
+    if (hasCloud) {
+      head.push({ cloud: true, name: null, other: 0, costUsd: null, tokens: null, points: cloudPoints });
+      head.sort((left, right) => right.points - left.points);
+    }
+    // 本机那一部分不到 1 点时每点合多少不稳，不写。
+    const perPoint = ready && costUsd > 0 && localPoints >= ATTRIBUTION_MIN_USED;
     return {
       usedPercent,
       ready,
       unpricedOnly,
       costUsd,
-      perPointUsd: ready ? costUsd / usedPercent : null,
-      tokensPerPoint: ready ? num(attribution.pricedTokens) / usedPercent : null,
-      rows
+      cloudPoints: hasCloud ? cloudPoints : 0,
+      localPoints,
+      perPointUsd: perPoint ? costUsd / localPoints : null,
+      tokensPerPoint: perPoint ? num(attribution.pricedTokens) / localPoints : null,
+      rows: [...head, ...tail]
     };
   }
 
@@ -1206,7 +1289,8 @@
   function attributionHtml(model, { lang } = {}) {
     if (!model) return '';
     const rows = [];
-    for (let index = 0; index < ATTRIBUTION_ROWS; index += 1) {
+    const count = model.ready ? Math.max(ATTRIBUTION_ROWS, model.rows.length) : ATTRIBUTION_ROWS;
+    for (let index = 0; index < count; index += 1) {
       const row = model.ready ? model.rows[index] : null;
       if (!model.ready && index === 0) {
         rows.push(`<li class="attribution-row is-message"><span>${escapeHtml(text(lang, model.unpricedOnly ? 'attrUnpriced' : 'attrTooLittle'))}</span></li>`);
@@ -1214,6 +1298,18 @@
       }
       if (!row) {
         rows.push('<li class="attribution-row is-empty" aria-hidden="true"><span class="attribution-name">&nbsp;</span></li>');
+        continue;
+      }
+      if (row.cloud) {
+        // 对话 · Cowork：官方按入口统计的数，不是按费用折的，所以不写「≈」和美元。
+        const cloudName = text(lang, 'modelCoworkEstimate');
+        const shown = formatPercent(row.points);
+        rows.push(`<li class="attribution-row is-cloud" title="${escapeHtml(`${cloudName} · ${text(lang, 'surfHead')} ${shown}`)}">
+          <span class="attribution-name">${escapeHtml(cloudName)}</span>
+          <span class="attribution-bar" aria-hidden="true"><i style="width:${Math.max(1.5, clamp(row.points, 0, 100)).toFixed(1)}%"></i></span>
+          <b>${escapeHtml(shown)}</b>
+          <small>${escapeHtml(text(lang, 'surfOfficial'))}</small>
+        </li>`);
         continue;
       }
       const name = row.other > 0 ? text(lang, 'attrOther', { n: row.other }) : (row.name || text(lang, 'attrUnknown'));
@@ -1225,7 +1321,7 @@
           <small>${escapeHtml(formatUsd(row.costUsd))}</small>
         </li>`);
     }
-    const perPoint = model.ready
+    const perPoint = model.ready && model.perPointUsd
       ? text(lang, 'attrPerPoint', { usd: formatUsd(model.perPointUsd), tokens: formatTokens(lang, model.tokensPerPoint) })
       : '';
     return `
@@ -1239,15 +1335,16 @@
         <ul class="attribution-rows" aria-label="${escapeHtml(text(lang, 'attrAria'))}">
           ${rows.join('')}
         </ul>
-        <p class="attribution-note">${escapeHtml(text(lang, 'attrNote'))}</p>
+        <p class="attribution-note">${escapeHtml(text(lang, model.cloudPoints > 0 ? 'attrNoteCloud' : 'attrNote'))}</p>
       </div>
     </details>
   `;
   }
 
   // Claude 本周按入口拆分（3.0.2）：官方用量接口的 seven_day_breakdown。和「额度去向」一样跟着「明细」一起展开。
-  // Cowork 一行总是列出来（用户最关心它，即使是 0）；其余入口有用量才列。
-  const SURFACE_LABEL_KEYS = { claude_code: 'surfClaudeCode', chat: 'surfChat', cowork: 'surfCowork', other: 'surfOther' };
+  // 3.1.1：对话、Cowork 等 Claude Code 以外的入口合成一行「对话 · Cowork」，
+  // 这一行总是列出来（即使是 0）；Claude Code 有用量才列。各入口原来的数在悬停提示里。
+  const SURFACE_LABEL_KEYS = { claude_code: 'surfClaudeCode', chat: 'surfChat', cowork: 'surfCowork', other: 'surfOther', cloud: 'modelCoworkEstimate' };
 
   function surfaceLabel(lang, row) {
     const key = SURFACE_LABEL_KEYS[row?.key];
@@ -1262,15 +1359,22 @@
 
   function surfaceBreakdownHtml(breakdown, { lang } = {}) {
     const all = Array.isArray(breakdown?.rows) ? breakdown.rows : [];
-    const rows = all.filter((row) => row.key === 'cowork' || Number(row.sharePercent) > 0 || Number(row.limitPercent) > 0);
+    const rows = all.filter((row) => row && row.key === LOCAL_SURFACE && (Number(row.sharePercent) > 0 || Number(row.limitPercent) > 0));
+    const cloud = cloudSurface(breakdown);
+    if (cloud) rows.push(cloud);
     if (!rows.length) return '';
     rows.sort((a, b) => (Number(b.limitPercent) || 0) - (Number(a.limitPercent) || 0) || (Number(b.sharePercent) || 0) - (Number(a.sharePercent) || 0));
     const items = rows.map((row) => {
       const name = surfaceLabel(lang, row);
-      const share = Number(row.sharePercent);
+      const share = finiteOrNull(row.sharePercent) ?? NaN;
       const width = Number.isFinite(share) ? clamp(share, 0, 100) : 0;
       const shareText = Number.isFinite(share) ? text(lang, 'surfShare', { v: formatPercent(share) }) : '';
-      return `<li class="attribution-row surface-row" data-surface="${escapeHtml(row.key)}" title="${escapeHtml(`${name} · ${text(lang, 'surfHead')} ${formatPercent(row.limitPercent)}${shareText ? ` · ${shareText}` : ''}`)}">
+      // 合起来的那一行：悬停时列出里面有用量的各入口（对话 15%、Claude Duet 1%…）。
+      const inside = (row.parts || [])
+        .filter((part) => Number(part.limitPercent) > 0 || Number(part.sharePercent) > 0)
+        .map((part) => `${surfaceLabel(lang, part)} ${formatPercent(finiteOrNull(part.limitPercent) ?? NaN)}`)
+        .join(' / ');
+      return `<li class="attribution-row surface-row" data-surface="${escapeHtml(row.key)}" title="${escapeHtml(`${name} · ${text(lang, 'surfHead')} ${formatPercent(row.limitPercent)}${shareText ? ` · ${shareText}` : ''}${inside ? ` · ${inside}` : ''}`)}">
           <span class="attribution-name">${escapeHtml(name)}</span>
           <span class="attribution-bar" aria-hidden="true"><i style="width:${Math.max(width > 0 ? 1.5 : 0, width).toFixed(1)}%"></i></span>
           <b>${escapeHtml(formatPercent(row.limitPercent))}</b>
@@ -1335,6 +1439,7 @@
     projectListHtml,
     hoursHtml,
     hourRange,
+    tokenTooltipHtml,
     tooltipModels,
     dayTooltipModels,
     modelsHtml,

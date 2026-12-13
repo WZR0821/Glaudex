@@ -53,6 +53,10 @@ app.whenReady().then(async () => {
   const targetProvider = knownProviders.includes(provider) ? provider : 'codex';
   state.provider = motion === 'switch' && targetProvider !== 'codex' ? 'codex' : targetProvider;
 
+  ipcMain.handle('credits:change', (_event, request) => {
+    state.manualCredits = require('../src/manual-credits').changeManualCredits(state.manualCredits, request);
+    return state.manualCredits;
+  });
   ipcMain.handle('state:get', () => state);
   ipcMain.handle('state:refresh', () => state);
   ipcMain.handle('provider:set', () => state);
@@ -177,6 +181,53 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 235));
   } else {
     await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  if (tab === 'reset' && process.env.CMM_QA_CREDITS === '1') {
+    const run = (script) => window.webContents.executeJavaScript(`(async () => {
+      const form = document.getElementById('creditForm');
+      const click = (id) => {
+        const button = document.querySelector('[data-credit="' + id + '"]');
+        if (!button) throw new Error('missing ' + id + ': ' + document.getElementById('manualCredits').innerText);
+        button.click();
+      };
+      const settled = async () => {
+        const end = Date.now() + 4000;
+        while (!form.hidden && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 30));
+        if (!form.hidden) throw new Error('card did not save: ' + form.elements.count.value + ' / '
+          + form.elements.expiry.value + ' / ' + document.getElementById('creditError').textContent);
+      };
+      ${script}
+    })()`);
+    await run(`
+      click('add');
+      click('save');
+      if (document.getElementById('creditError').hidden) throw new Error('empty expiry accepted');
+      form.elements.count.value = '3';
+      form.elements.expiry.value = '2099-01-15T16:20';
+    `);
+    window.webContents.send('state:update', state);
+    await run(`
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (form.elements.count.value !== '3' || form.elements.expiry.value !== '2099-01-15T16:20') throw new Error('refresh lost edit');
+      click('save');
+      await settled();
+      click('edit');
+      if (form.elements.expiry.value !== '2099-01-15T16:20') throw new Error('expiry changed');
+      form.elements.count.value = '5';
+      click('save');
+      await settled();
+      if (!document.getElementById('manualTotal').textContent.includes('5')) throw new Error('edit failed');
+      click('edit');
+      click('remove');
+      await settled();
+      if (document.querySelector('#creditList .credit-row')) throw new Error('remove failed');
+      click('add');
+      form.elements.count.value = '2';
+      form.elements.expiry.value = '2099-01-15T16:20';
+    `);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    if (reportedHeight) window.setSize(406, reportedHeight);
+    await new Promise((resolve) => setTimeout(resolve, 180));
   }
   const hiddenHeadings = await window.webContents.executeJavaScript(`
     [...document.querySelectorAll('.tab-panel.active .section-head h2')]

@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('codexMeter', {
   refresh: () => ipcRenderer.invoke('state:refresh'),
   setProvider: (provider) => ipcRenderer.invoke('provider:set', provider),
   reconnectClaude: () => ipcRenderer.invoke('claude:reconnect'),
+  changeCredits: (request) => ipcRenderer.invoke('credits:change', request),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   getVersion: () => ipcRenderer.invoke('app:version'),
   getAppName: () => ipcRenderer.invoke('app:name'),

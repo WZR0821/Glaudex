@@ -165,7 +165,29 @@
             <h2 id="resetTitle">重置</h2>
             <button class="link-button" id="openRadar" type="button">打开来源</button>
           </div>
-          <div id="resetCards" class="reset-list"></div>
+          <div id="resetCards" class="reset-list">
+            <div id="officialCredits" hidden></div>
+            <section class="reset-timeline manual-credits" id="manualCredits">
+              <div class="reset-timeline-summary">
+                <span id="manualTitle"></span>
+                <strong id="manualTotal"></strong>
+                <button type="button" data-credit="add" aria-controls="creditForm" aria-expanded="false"></button>
+              </div>
+              <form id="creditForm" hidden novalidate>
+                <label><span id="creditQuantity"></span><input name="count" type="number" min="1" step="1" required /></label>
+                <label><span id="creditExpiry"></span><input name="expiry" type="datetime-local" required /></label>
+                <p id="creditNote"></p>
+                <p id="creditError" role="alert" hidden></p>
+                <div class="credit-actions">
+                  <button type="button" data-credit="remove" hidden></button>
+                  <button type="button" data-credit="cancel"></button>
+                  <button type="submit" data-credit="save"></button>
+                </div>
+              </form>
+              <div id="creditList"></div>
+            </section>
+            <div id="resetSchedule"></div>
+          </div>
         </section>
       </section>
 

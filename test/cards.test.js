@@ -394,30 +394,124 @@ test('formatting matches the panel: tokens, dollars, cache hit and points', () =
   assert.equal(CARDS.formatPoints(23.6), '≈24%');
 });
 
-// 3.0.2：Claude 本周按入口拆分。Cowork 一行总是列出，其余入口有用量才列，按占周额度从多到少排。
-test('surface breakdown lists Cowork and active surfaces by share of the weekly limit', () => {
+// 3.1.1：对话占了 15 点的那一周，额度去向把周已用全摊给本机项目（三行合起来 94%），而官方算给 Claude Code 的只有 78%。
+// 现在对话 · Cowork 用官方的数单列一行，项目只分剩下的。用合成数据检查本机项目与云端的总和。
+test('attribution lists Chats · Cowork from the official surfaces and splits only the rest across local projects', () => {
+  const surfaces = { rows: [
+    { key: 'claude_code', sharePercent: 83, limitPercent: 78 },
+    { key: 'chat', sharePercent: 16, limitPercent: 15 },
+    { key: 'cowork', sharePercent: 0, limitPercent: 0 },
+    { key: 'claude_duet', label: 'Claude Duet', sharePercent: 1, limitPercent: 1 },
+    { key: 'other', sharePercent: 0, limitPercent: 0 }
+  ] };
+  const activity = { attribution: { costUsd: 795.6, pricedTokens: 2730000000, projects: [
+    { name: '~', costUsd: 530.4, tokens: 1820000000 },
+    { name: 'demo-project', costUsd: 183.6, tokens: 630000000 },
+    { name: null, other: 11, costUsd: 81.6, tokens: 280000000 }
+  ] } };
+  const before = CARDS.attributionModel({ usedPercent: 94 }, activity);
+  assert.equal(Math.round(before.rows.reduce((sum, row) => sum + row.points, 0)), 94, 'without the surfaces the old behaviour stays');
+  assert.equal(before.cloudPoints, 0);
+
+  const model = CARDS.attributionModel({ usedPercent: 94 }, activity, { surfaces });
+  assert.equal(model.cloudPoints, 16);
+  assert.equal(model.localPoints, 78);
+  assert.deepEqual(model.rows.map((row) => (row.cloud ? 'cloud' : row.other ? 'other' : row.name)), ['~', 'demo-project', 'cloud', 'other']);
+  assert.deepEqual(model.rows.map((row) => Math.round(row.points)), [52, 18, 16, 8]);
+  assert.equal(Math.round(model.rows.reduce((sum, row) => sum + row.points, 0)), 94);
+  // 每点合多少只按 Claude Code 那 78 点算：和云端折算用的每点 token 数是同一个口径。
+  assert.equal(Math.round(model.perPointUsd * 100), 1020);
+  assert.equal(Math.round(model.tokensPerPoint / 1e5), 350);
+
+  const html = CARDS.attributionHtml(model, { lang: 'zh-CN' });
+  assert.equal((html.match(/<li class="attribution-row/g) || []).length, 4);
+  assert.match(html, /<li class="attribution-row is-cloud"[^>]*>\s*<span class="attribution-name">对话 · Cowork<\/span>/);
+  assert.match(html, /<b>16%<\/b>\s*<small>官方<\/small>/);
+  assert.match(html, /≈52%/);
+  assert.match(html, /1% ≈ \$10\.2 · 3500\.00 万 token/);
+  assert.match(html, /对话 · Cowork 取官方数字/);
+  assert.doesNotMatch(html, /网页和其他设备的用量不在其中/);
+
+  // 云端比哪个项目都多：排在最前。
+  const heavy = CARDS.attributionModel({ usedPercent: 50 }, activity, { surfaces: { rows: [{ key: 'chat', sharePercent: 80, limitPercent: 40 }] } });
+  assert.equal(heavy.rows[0].cloud, true);
+  assert.equal(heavy.localPoints, 10);
+  // 官方没给占周额度的数：用份额 × 周已用。
+  const shareOnly = CARDS.attributionModel({ usedPercent: 50 }, activity, { surfaces: { rows: [{ key: 'chat', sharePercent: 20 }] } });
+  assert.equal(shareOnly.cloudPoints, 10);
+  // 官方的数比周已用还大（周中用了重置卡、两边不同步）：不超过周已用，项目不出负数。
+  const capped = CARDS.attributionModel({ usedPercent: 5 }, activity, { surfaces: { rows: [{ key: 'chat', sharePercent: 50, limitPercent: 30 }] } });
+  assert.equal(capped.cloudPoints, 5);
+  assert.ok(capped.rows.every((row) => row.points >= 0));
+  assert.equal(capped.perPointUsd, null, 'no per-point figure when the local part is under one point');
+  assert.doesNotMatch(CARDS.attributionHtml(capped, { lang: 'zh-CN' }), /1% ≈/);
+});
+
+test('attribution with only cloud usage or no cloud usage keeps its shape', () => {
+  // 本周只用了对话，本机没有日志：一行对话 · Cowork，补两行空的。
+  const cloudOnly = CARDS.attributionModel({ usedPercent: 12 }, { attribution: { costUsd: 0, pricedTokens: 0, projects: [] } }, {
+    surfaces: { rows: [{ key: 'chat', sharePercent: 100, limitPercent: 12 }] }
+  });
+  assert.equal(cloudOnly.ready, true);
+  assert.equal(cloudOnly.rows.length, 1);
+  const html = CARDS.attributionHtml(cloudOnly, { lang: 'en-US' });
+  assert.equal((html.match(/<li class="attribution-row/g) || []).length, 3);
+  assert.match(html, /Chats · Cowork/);
+  assert.match(html, /<b>12%<\/b>\s*<small>official<\/small>/);
+  // 本周没用云端入口：和以前一样三行，不多出一行 0%。
+  const none = CARDS.attributionModel({ usedPercent: 40 }, { attribution: { costUsd: 100, pricedTokens: 8e8, projects: [{ name: 'alpha', costUsd: 100, tokens: 8e8 }] } }, {
+    surfaces: { rows: [{ key: 'claude_code', sharePercent: 100, limitPercent: 40 }, { key: 'chat', sharePercent: 0, limitPercent: 0 }, { key: 'cowork', sharePercent: 0, limitPercent: 0 }] }
+  });
+  assert.equal(none.cloudPoints, 0);
+  assert.equal(none.perPointUsd, 2.5);
+  assert.equal(none.rows.some((row) => row.cloud), false);
+  assert.match(CARDS.attributionHtml(none, { lang: 'zh-CN' }), /网页和其他设备的用量不在其中/);
+});
+
+// 3.0.2：Claude 本周按入口拆分。3.1.1：对话、Cowork 等 Claude Code 以外的入口合成一行「对话 · Cowork」
+// 这一行总是列出；各入口原来的数在悬停提示里。
+test('surface breakdown shows Claude Code and one combined Chats · Cowork row', () => {
   const html = CARDS.surfaceBreakdownHtml({
     rows: [
-      { key: 'chat', label: 'Chats', sharePercent: 0, limitPercent: 0 },
-      { key: 'cowork', label: 'Cowork', sharePercent: 44, limitPercent: 6 },
-      { key: 'claude_code', label: 'Claude Code', sharePercent: 56, limitPercent: 7 },
-      { key: 'new_surface', label: 'Design <b>', sharePercent: 0.4, limitPercent: 0.2 }
+      { key: 'claude_code', label: 'Claude Code', sharePercent: 83, limitPercent: 78 },
+      { key: 'chat', label: 'Chats', sharePercent: 16, limitPercent: 15 },
+      { key: 'cowork', label: 'Cowork', sharePercent: 0, limitPercent: 0 },
+      { key: 'claude_duet', label: 'Claude Duet <b>', sharePercent: 1, limitPercent: 1 },
+      { key: 'other', label: 'Other', sharePercent: 0, limitPercent: 0 }
     ]
   }, { lang: 'zh-CN' });
   const keys = [...html.matchAll(/data-surface="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(keys, ['claude_code', 'cowork', 'new_surface']);
+  assert.deepEqual(keys, ['claude_code', 'cloud']);
   assert.match(html, /各入口用量 · 本周/);
-  assert.match(html, /<b>6%<\/b>/);
-  assert.match(html, /占本周 44%/);
-  assert.match(html, /<b>&lt;1%<\/b>/);
-  assert.match(html, /Design &lt;b&gt;/);
+  assert.match(html, /<span class="attribution-name">对话 · Cowork<\/span>/);
+  assert.match(html, /<b>16%<\/b>\s*<small>占本周 17%<\/small>/);
+  assert.match(html, /<b>78%<\/b>\s*<small>占本周 83%<\/small>/);
+  // 悬停提示里留着各入口原来的数，没用量的不列。
+  assert.match(html, /title="对话 · Cowork · 占周额度 16% · 占本周 17% · 对话 15% \/ Claude Duet &lt;b&gt; 1%"/);
+  assert.doesNotMatch(html, /Cowork 0%/);
   assert.match(html, /data-detail="quota-activity"/);
-  // 本周还没用 Cowork：照样列出 0%。
+  assert.equal((html.match(/<li class="attribution-row/g) || []).length, 2);
+
+  // 云端比 Claude Code 多：排前面。不到 1% 写 <1%。
+  const cloudFirst = CARDS.surfaceBreakdownHtml({
+    rows: [
+      { key: 'cowork', label: 'Cowork', sharePercent: 44, limitPercent: 6 },
+      { key: 'claude_code', label: 'Claude Code', sharePercent: 56, limitPercent: 5 },
+      { key: 'new_surface', label: 'Design', sharePercent: 0.4, limitPercent: 0.2 }
+    ]
+  }, { lang: 'zh-CN' });
+  assert.deepEqual([...cloudFirst.matchAll(/data-surface="([^"]+)"/g)].map((match) => match[1]), ['cloud', 'claude_code']);
+  assert.match(cloudFirst, /Cowork 6% \/ Design &lt;1%/);
+  // 本周还没用云端入口：照样列出 0%。
   const idle = CARDS.surfaceBreakdownHtml({ rows: [{ key: 'cowork', sharePercent: 0, limitPercent: 0 }] }, { lang: 'en-US' });
-  assert.match(idle, /Cowork/);
+  assert.match(idle, /Chats · Cowork/);
+  assert.match(idle, /<b>0%<\/b>/);
   assert.match(idle, /By surface this week/);
+  const idleChat = CARDS.surfaceBreakdownHtml({ rows: [{ key: 'chat', sharePercent: 0, limitPercent: 0 }] }, { lang: 'zh-CN' });
+  assert.match(idleChat, /对话 · Cowork/);
   assert.equal(CARDS.surfaceBreakdownHtml(null, { lang: 'zh-CN' }), '');
-  assert.equal(CARDS.surfaceBreakdownHtml({ rows: [{ key: 'chat', sharePercent: 0, limitPercent: 0 }] }, { lang: 'zh-CN' }), '');
+  // 官方只给了 Claude Code 一行、而且是 0：没有可列的。
+  assert.equal(CARDS.surfaceBreakdownHtml({ rows: [{ key: 'claude_code', sharePercent: 0, limitPercent: 0 }] }, { lang: 'zh-CN' }), '');
 });
 
 test('the 30-day view colours each model exactly like the 7-day bars (3.0.3)', () => {
@@ -491,4 +585,26 @@ test('cloud usage is one legend item without the estimate wording; expanded deta
   const oldLegend = oldHtml.slice(oldHtml.indexOf('class="token-week-legend"'), oldHtml.indexOf('class="token-week-plot"'));
   assert.equal(oldLegend.match(/对话 · Cowork<\/span>/g).length, 1);
   assert.match(oldLegend, /series-misc-0/);
+});
+
+test('expanded cloud details give quota points and identify equivalent token counts on both surfaces', () => {
+  for (const source of [{ coworkEstimate: { points: 15.43 } }, { cloudPoints: 15.43 }]) {
+    const view = CARDS.buildView('week', {
+      days: [{ ...source, day: '2026-12-11', tokens: 300, models: [{ model: 'glaudex:cowork-estimate', value: 300 }] }]
+    }, { now: new Date('2026-12-11T12:00:00') });
+    const html = CARDS.modelsHtml(view.totals, { lang: 'zh-CN' });
+    assert.match(html, /15.43%/);
+    assert.match(html, /等效 token/);
+    assert.match(html, /≈300/);
+  }
+});
+
+test('desktop and mobile tooltip escapes labels and orders model shares', () => {
+  const html = CARDS.tokenTooltipHtml({
+    lang: 'en', title: '<date>', used: '500 tokens', io: 'I/O', cache: '80%', meta: '2 sessions',
+    models: [{ model: '<img onerror=x>', value: 100, slot: 0 }, { model: 'gpt-5.5', value: 400, slot: 1 }]
+  });
+  assert.doesNotMatch(html, /<date>|<img/);
+  assert.match(html, /&lt;date&gt;/);
+  assert.match(html, /series-1[\s\S]+80%[\s\S]+series-0[\s\S]+20%/);
 });

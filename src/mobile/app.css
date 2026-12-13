@@ -1576,6 +1576,13 @@ body.service-alert[data-view="usage"] footer { display: none; }
   transition: opacity 140ms ease;
   pointer-events: none;
 }
+.line-col:not(.active) .line-dot {
+  opacity: 1;
+  width: 5px;
+  height: 5px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
 .line-col.active .line-dot { opacity: 1; }
 .line-col.is-uncovered .line-dot { display: none; }
 
@@ -1637,14 +1644,14 @@ body.service-alert[data-view="usage"] footer { display: none; }
 @keyframes week-bar-grow { from { transform: scaleY(0); } }
 @keyframes token-range-fade { from { opacity: 0; } }
 .token-stage.range-enter .week-bar {
-  animation: week-bar-grow 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: calc(var(--i, 0) * 30ms);
+  animation: week-bar-grow 310ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--i, 0) * 16ms);
 }
 .token-stage.range-enter .week-legend { animation: token-range-fade 240ms ease both; }
 .token-stage.range-enter:not(.is-week) > .heatmap { animation: token-range-fade 260ms ease both; }
 @keyframes token-line-reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
-.token-stage.range-enter .line-svg { animation: token-line-reveal 620ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.token-stage.range-enter .line-col.active .line-dot { animation: token-range-fade 220ms ease 460ms both; }
+.token-stage.range-enter .line-svg { animation: token-line-reveal 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.token-stage.range-enter .line-dot { animation: token-range-fade 160ms ease 235ms both; }
 .token-stage.range-enter .token-recap { animation: token-range-fade 260ms ease both; }
 
 /* 某一天、某个月或上周的模型拆分，颜色和柱子一致（2.0.0 起和桌面同一份标记） */
@@ -1756,3 +1763,34 @@ body.service-alert[data-view="usage"] footer { display: none; }
 .pace-disclosure::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0 auto; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; opacity: 0.55; transform: rotate(45deg); transition: transform 180ms ease, margin 180ms ease; }
 .pace-disclosure[aria-expanded="true"]::after { margin-top: 3px; transform: rotate(-135deg); }
 .pace-disclosure:focus-visible { outline: 2px solid var(--accent, #0a84ff); outline-offset: 2px; }
+
+/* 单击图表后的读数，布局不随弹窗改变。长列表在浮层内滚动。 */
+#tokenTip {
+  position: fixed;
+  z-index: 90;
+  width: 276px;
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 14px;
+  background: var(--card);
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+  box-shadow: 0 0 0 .5px var(--separator), 0 6px 26px rgba(0,0,0,.2);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+#tokenTip > strong { font-size: 14px; color: var(--label); }
+#tokenTip > .cache-hit-rate { justify-self: start; margin: 2px 0; }
+#tokenTip .chart-tooltip-models { display: grid; gap: 5px; padding: 7px 0; margin: 3px 0; border-block: .5px solid var(--separator); }
+#tokenTip .chart-tooltip-models > strong { font-size: 11px; font-weight: 500; }
+#tokenTip .chart-tooltip-model-row { display: grid; grid-template-columns: 8px minmax(0,1fr) auto auto; align-items: center; gap: 6px; }
+#tokenTip .chart-tooltip-model-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--series-color); }
+#tokenTip em { overflow-wrap: anywhere; font-style: normal; color: var(--label); }
+#tokenTip small { font-size: 11px; }
+#tokenTip b { font-size: 11px; font-weight: 600; color: var(--label); }

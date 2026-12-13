@@ -36,7 +36,8 @@ function normalizeClaudeWindow(windowValue) {
   const resetAt = parseClaudeTimestamp(windowValue.resets_at);
   // 两位小数的已用百分比（utilization_precise / percent_precise）：Cowork 估算按份额折点数时用（3.0.2）。
   const preciseRaw = windowValue.utilization_precise ?? windowValue.percent_precise;
-  const precise = preciseRaw === null || preciseRaw === undefined || preciseRaw === '' ? NaN : Number(preciseRaw);
+  // 旧接口也可能直接在 utilization 里返回小数，保留给估算使用。
+  const precise = finitePercent(preciseRaw) ?? (Number.isInteger(Number(used)) ? null : Number(used));
   return {
     usedPercent,
     ...(Number.isFinite(precise) ? { usedPrecise: clamp(precise, 0, 100) } : {}),
@@ -66,6 +67,7 @@ const SURFACE_KEY = /^[a-z0-9_-]{1,40}$/;
 
 function finitePercent(value) {
   if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) return null;
+  if (!['string', 'number'].includes(typeof value)) return null;
   const number = Number(value);
   return Number.isFinite(number) ? clamp(number, 0, 100) : null;
 }
@@ -77,15 +79,19 @@ function normalizeClaudeSurfaceBreakdown(raw) {
   for (const row of rows) {
     const key = String(row?.key || '').trim().toLowerCase();
     if (!SURFACE_KEY.test(key) || seen.has(key)) continue;
-    const share = finitePercent(row.percent);
-    const ofLimit = finitePercent(row.percent_of_limit);
+    const preciseShare = finitePercent(row.percent_precise);
+    const preciseLimit = finitePercent(row.percent_of_limit_precise);
+    const share = preciseShare ?? finitePercent(row.percent);
+    const ofLimit = preciseLimit ?? finitePercent(row.percent_of_limit);
     if (share === null && ofLimit === null) continue;
     seen.add(key);
     out.push({
       key,
       label: String(row.display_name || '').trim().slice(0, 40) || key,
       sharePercent: share,
-      limitPercent: ofLimit
+      limitPercent: ofLimit,
+      ...(preciseLimit !== null ? { preciseLimit: true } : {}),
+      ...(preciseShare !== null ? { preciseShare: true } : {})
     });
   }
   if (!out.length) return null;

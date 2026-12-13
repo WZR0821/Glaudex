@@ -46,12 +46,13 @@ jobs:
       - run: npm ci
       # 用合成演示状态（三个主平台都有）跑设置页截图和手机页的平台 × 视图导航检查（--quick：GPT 用量/重置/雷达，
       # Claude、Google 用量/重置且雷达按钮必须看不见，外加 320×568 小屏一屏检查）。截图都写进 RUNNER_TEMP，失败时上传。
-      - name: QA settings and mobile navigation (demo state)
+      - name: QA settings, manual cards and mobile navigation (demo state)
         timeout-minutes: 5
         run: |
           mkdir -p "$RUNNER_TEMP/qa"
           node scripts/make-demo-state.js > "$RUNNER_TEMP/qa/state.json"
           npm run qa:settings -- --output "$RUNNER_TEMP/qa/settings/settings.png"
+          CMM_QA_CREDITS=1 npm run qa:render -- "$RUNNER_TEMP/qa/state.json" codex reset "$RUNNER_TEMP/qa/reset.png"
           npm run qa:mobile -- --quick "$RUNNER_TEMP/qa/state.json" "$RUNNER_TEMP/qa/mobile"
       - name: Upload QA screenshots
         if: failure()

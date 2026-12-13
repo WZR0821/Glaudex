@@ -139,6 +139,17 @@ app.whenReady().then(async () => {
     if (!reloadPass.paired || !reloadPass.hasState) {
       throw new Error(`stored cloud pairing failed: ${JSON.stringify(reloadPass)}`);
     }
+    for (const [range, cell] of [['week', '.week-col.active'], ['month', '.heat-cell.active'], ['year', '.line-col.active']]) {
+      const opened = await window.webContents.executeJavaScript(`(() => {
+        document.querySelector('[data-token-range="${range}"]').click();
+        document.querySelector('${cell}').click();
+        const tip = document.getElementById('tokenTip');
+        const ok = !tip.hidden && tip.querySelector('.cache-hit-rate') && tip.offsetWidth > 0;
+        document.body.click();
+        return ok && tip.hidden;
+      })()`);
+      if (!opened) throw new Error(`cloud chart tooltip failed: ${range}`);
+    }
   } finally {
     window.destroy();
     await fetch(endpoint, { method: 'DELETE', headers: { Authorization: authorization } }).catch(() => {});

@@ -1,7 +1,7 @@
 # Glaudex
 
 > [!IMPORTANT]
-> **最新版 3.1.0 由 GPT-Astra 完成；3.0.8 由 Claude Fable 5.2 完成；3.0.6 由 Claude Fable 5.2 + Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+> **[最新版 3.2.0](https://github.com/WZR0821/Glaudex/releases/tag/v3.2.0) 由 Codex 完成。3.1.0 由 GPT-Astra 完成；3.0.8 由 Claude Fable 5.2 完成；3.0.6 由 Claude Fable 5.2 + Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
 >
 > **3.0.0 起改名 Glaudex（原名 Codex Menu Meter）**：G 取自 GPT 和 Google，laude 取自 Claude，ex 取自 Codex。仓库地址也从 `WZR0821/Codex-Menu-Meter` 改成了 `WZR0821/Glaudex`，旧链接会自动跳转。
 
@@ -10,6 +10,13 @@
 Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code 与 Google（Antigravity）的剩余额度、重置时间和本地 Token 活动，以及 GPT 的模型雷达，支持 Touch Bar、手机查看和加密云同步。还可按需启用 Kimi / GLM Coding Plan 额度查询；Qwen 在当前版本中仅提供说明入口。
 
 > [!TIP]
+> **[3.2.0 更新](docs/RELEASE-3.2.0.md)**
+> - GPT 支持显示 Pro 100、Pro 200、Pro 500。Google 优先显示 Antigravity 付费套餐。
+> - 「重置」页可按张数与到期时间添加、修改和删除手动记录，支持到期提醒，和官方卡分开统计。
+> - Claude 对话与 Cowork 的估算结合入口份额的取整区间、周额度增长和本机日志，展开明细可以同时看到额度点数与折算 token。
+> - 手机上可点 7 天柱子、30 天格子、1 年节点查看桌面同款明细。局域网随应用更新，自建云同步需重新部署 Worker。
+> - 优化面板、进度条、图表和设置页动效，支持减少动态效果。
+>
 > **3.1.0 更新**
 > - 本机 Cowork 只从官方 Cowork 一行扣重。Chat 的额度独立保留，入口明细延迟返回时按观测日期记账。
 > - 份额取整造成的小幅波动会等下一次可确认的涨幅一起入账。没有本机换算依据时，桌面和手机版先显示已记录的周额度点数。
@@ -57,7 +64,7 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 
 | 平台 | 当前版本 | 开发者 | 许可 |
 |---|---|---|---|
-| macOS（Intel / Apple Silicon） | 3.1.0 | Jerry Wong | [MIT](LICENSE) |
+| macOS（Intel / Apple Silicon） | 3.2.0 | Jerry Wong | [MIT](LICENSE) |
 
 ## 主要功能
 
@@ -112,13 +119,13 @@ Glaudex 是一款 macOS 菜单栏小工具：查看 GPT（Codex）、Claude Code
 - **云端入口（对话、Cowork 等，估算）**：对话、Cowork 这些在云端跑的入口本机没有记录。官方用量接口给出本周各入口（Claude Code、对话、Cowork…）各占周额度多少（`seven_day_breakdown`）。Glaudex 每次读到时记下 Claude Code 以外各入口合起来的点数涨了多少，按本机 Claude Code 这一周「每点多少 token、多少美元」折算，记在当天，合成一项「对话 · Cowork」、不分型号，存在本机 `cowork-estimate.json`。本机 Cowork 只从官方 Cowork 一行扣重。尚无换算依据时，活动页先显示记下的周额度点数。各入口份额取整，小幅用量可能要等下次读数超出舍入误差才反映在图上。3.0.2–3.0.7 只算了 Cowork 一行，对话从 3.0.8 装上的那一周起才有记录。
 - **Google（Antigravity）额度**：
   - Antigravity 运行时会在本机起一个语言服务，并把端口和本机鉴权令牌写在 `~/.gemini/antigravity/daemon/` 里。应用读这个文件，向 `127.0.0.1` 上的这个服务请求额度汇总（`RetrieveUserQuotaSummary`）和套餐名（`GetUserStatus`）。
-  - Antigravity 没开、或本机服务读不到时（2.2.0 起）：读取 Antigravity 存在 macOS 钥匙串里的登录信息（服务名 `gemini`、账户 `antigravity`），向 `oauth2.googleapis.com` 换一个短期访问令牌，再只读请求 `daily-cloudcode-pa.googleapis.com` 的 `v1internal:retrieveUserQuotaSummary`（额度）和 `v1internal:loadCodeAssist`（套餐名）。换令牌用的客户端标识是运行时从本机安装的 Antigravity 程序里读出来的，源码里不含任何密钥。
+  - Antigravity 没开、本机服务读不到或需要补查付费套餐时：读取 Antigravity 存在 macOS 钥匙串里的登录信息（服务名 `gemini`、账户 `antigravity`），向 `oauth2.googleapis.com` 换一个短期访问令牌，再只读请求 `daily-cloudcode-pa.googleapis.com` 的 `v1internal:retrieveUserQuotaSummary`（额度）和 `v1internal:loadCodeAssist`（套餐名）。换令牌用的客户端标识是运行时从本机安装的 Antigravity 程序里读出来的，源码里不含任何密钥。
   - 所有令牌只在内存里使用，不写进任何文件，也不改动 Antigravity 的钥匙串条目；返回内容里的账号邮箱和姓名既不使用也不保存。两条路都读不到时提示「Antigravity 没在运行」，面板保留上一次读到的额度。
 - **Google（Antigravity）Token 活动**：离线读取 `~/.gemini/antigravity/conversations` 里的会话库（SQLite，先复制到临时目录再读，不改动原文件），按每次回复去重，统计输入、缓存读写和输出。在 Antigravity 里用的 Claude / GPT 型号一起统计，有公开价格的照常折算；Gemini 型号目前不在价格表里，费用显示「未定价」，缓存命中率也不分色。
 - **按天存档**：近 30 天每次刷新都从日志重新统计；更早的日子从本机 `token-daily.json` 读取（最多保留 800 天），等价费用按当前价格表重新计算。3.0.2 起存档按会话来源分别记账：某个日志被删掉，当天已经统计的用量照样保留，别的会话照常累加；读过哪些日志也记在存档里，迟到的旧日志下次补进来。
 - **型号配色**：每个型号分到的颜色记在本机 `model-colors.json`，只有型号名和颜色编号，不含用量。
 - **雷达**（只有 GPT）：智力页读 `codexradar.com/data/codex-four-task-results.json`（四题众测正式分榜，满分 150），额度页读 `codexradar.com/current.json`。界面保留来源标注。Claude 的雷达站已停更，3.0.0 起不再请求。
-- **重置页**：GPT 的重置卡来自 `wham/rate-limit-reset-credits`，Claude 的来自官方用量接口；Google 的重置卡接口还没开放，先显示「暂未开放」。各额度窗口的重置时刻和用量页是同一份数据。
+- **重置页**：GPT 的重置卡来自 `wham/rate-limit-reset-credits`，Claude 的来自官方用量接口；Google 的重置卡接口还没开放，先显示「暂未开放」。各额度窗口的重置时刻和用量页是同一份数据。手动卡另存于本机设置，启用手机或加密同步后会同步张数和到期时间。
 - **Kimi Code**：`api.kimi.com/coding/v1/usages`（Coding Plan 专用 Key）。
 - **GLM Coding Plan**：`open.bigmodel.cn/api/monitor/usage/quota/limit`（国际站 `api.z.ai` 同路径，自动探测）。
 - **Qwen Coding Plan**：官方暂无额度查询接口，开启后只显示说明。
@@ -202,6 +209,8 @@ npm run qa:cloud
 
 ## 版本记录
 
+- **3.2.0**　显示 Codex 和 Google 的套餐，改进对话 · Cowork 估算，支持手动重置卡、手机图表点选，调整桌面与手机动效。[发布记录](docs/RELEASE-3.2.0.md)
+- **3.1.1**（本地版本，并入 3.2.0）：额度明细里「额度去向」把官方的对话 · Cowork 单列一行，本机项目只分 Claude Code 那一部分（以前三行合起来等于整个周已用，把对话的份额也摊给了项目）；「各入口用量」把对话、Cowork 等 Claude Code 以外的入口合成一行。[记录](docs/RELEASE-3.1.1.md)
 - **3.1.0**：修复 Claude Chat 与本机 Cowork 的扣重、延迟采样和无本机日志时的显示，桌面与手机版同步。[发布记录](docs/RELEASE-3.1.0.md)
 - **3.0.8**（本地版本，并入 3.1.0）：云端用量改成对话、Cowork 等 Claude Code 以外的入口全算（以前只算 Cowork 一行，对话里的用量不显示）；合成一项「对话 · Cowork」，不再分 Fable / Opus；本机日志的快照过旧时先重扫再记。[发布记录](docs/RELEASE-3.0.8.md)
 - **3.0.7**（没有单独发布，并入 3.0.8）：额度采样另记官方的一位小数；只有整数时按整数跳变重建每天的涨幅。按天分 Fable / Opus 的部分已被 3.0.8 取代。[当时的记录](docs/RELEASE-3.0.7.md)

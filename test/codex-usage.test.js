@@ -69,3 +69,15 @@ test('a missing percentage keeps the previous value only within the same cycle (
   // 重置时间还没到、但换了一个：也是新周期。
   assert.equal(normalizeWindow({ reset_at: Date.parse('2026-12-03T14:00:00+09:00') / 1000 }, previous, at('2026-12-03T09:30:00+09:00')), null);
 });
+
+test('Codex plan identifiers are readable in the desktop and mobile payload', () => {
+  const plan = (fields) => normalizeUsage({ rate_limit: {}, ...fields }, null).planType;
+  assert.equal(plan({ plan_type: 'prolite' }), 'Pro 100');
+  assert.equal(plan({ plan_type: 'chatgpt_pro_lite' }), 'Pro 100');
+  assert.equal(plan({ planType: 'plus' }), 'Plus');
+  assert.equal(plan({ plan_type: 'pro', planType: 'free' }), 'Pro 200');
+  assert.equal(plan({ plan_type: {}, subscription: { plan_type: 'team' } }), 'Business');
+  assert.equal(plan({ plan_type: 'promax' }), 'Pro 500');
+  assert.equal(plan({ plan_type: 'PRO_MAX' }), 'Pro 500');
+  assert.equal(plan({ plan_type: 'unknown' }), null);
+});

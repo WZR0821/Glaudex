@@ -2,7 +2,7 @@
 
 ## 1. 文档信息
 
-- 当前基线版本：`3.1.0`
+- 当前基线版本：`3.2.0`
 - 应用名称：Glaudex（3.0.0 起；之前叫 Codex Menu Meter，GitHub 仓库从 `WZR0821/Codex-Menu-Meter` 改名为 `WZR0821/Glaudex`）
 - Bundle ID：`local.glaudex`（3.0.0 之前是 `local.codex-menu-meter`）
 - 技术栈：Electron 43、Node.js、原生 Swift Touch Bar helper、Objective-C++ 面板窗口模块（Node-API）
@@ -666,6 +666,23 @@ Touch Bar（2.2.0）：Antigravity 固定三栏 `5h | 7d | GPT/Claude`（`buildA
   只记比见过的最高值多出来的部分，所以小额用量要等份额跨过一个整数才跳出来。
 - **真实数据**（12-11 12:04 的采样和本机日志，仓库函数干跑）：云端 10.89 点；本周以前只记了 Cowork 0.32 点，多出来的 10.57 点
   摊成 12-10 +0.21、12-11 +10.36（约 3.6 亿 token、121 美元）；12-02 到 12-09 各天点数、token、费用和 3.0.7 一样。
+
+### 6.16 3.1.1：额度明细里对话 · Cowork 单列，各入口用量合成一项
+
+此版本并入 3.2.0。排查时请核对正在运行的应用版本，发布到 GitHub 后旧应用仍会继续运行。
+
+- `attributionModel` 的 `surfaces` 只在查看完整周额度时传入。官方非 Code 入口单列，剩余部分才按项目成本分配。本机少于 1 点时不显示每点折算。专项限额沿用原来的分配方法。
+- `surfaceBreakdownHtml` 合并 Claude Code 之外的行。悬停可查看合并前各行，合计为零也保留一行。
+- 此版本只改额度明细。3.1.0 已用取整区间下界拦截仅由本机活动引起的虚涨。
+
+### 6.17 3.2.0 套餐识别、云端估算、手动卡与图表交互
+
+- `src/codex-usage.js` 按 [Codex 的套餐映射](https://github.com/openai/codex/blob/main/codex-rs/tui/src/subscription.rs) 处理 `prolite`、`pro`、`promax`。Google 的 `paidTier` 优先于 `currentTier`。本机缺少套餐或仅有 Starter 时再补查，失败可复用同一登录下 30 分钟内的查询结果。
+- `cloudRange` 在明细完整时把非 Code 入口的份额区间和周已用减 Code 的区间取交集。整数份额的单行误差按半个份额百分点处理。遇到 99% 或 101% 的合计取交集中点。精确值优先，本机 Cowork 只从 Cowork 扣除。
+- `recordSample` 在 v3 存档的 `seen.anchor` 保存时间、周用量和加权本机成本。区间下界确认增长以后，若 6 小时内有同周期的可比基准，用周涨幅减本机费用折算的点数推算增量，并限制在当前区间内。日志回退、换周和用卡后不沿用旧增量。历史数据没有逐请求云端 token，不能按今天的比例重算过去的用量。
+- `src/manual-credits.js` 统一验证平台、正整数张数、将来时间及同分钟合并。`credits:change` 通过设置队列更新。手机只读，每批仅传张数和到期时间。提醒键与官方卡隔离。
+- `CARDS.tokenTooltipHtml` 由桌面和手机共用，点选年月视图后重新取得当前节点。`qa:mobile` 检查小屏命中位置、弹窗边界和再次点选。`qa:cloud` 检查配对后重新载入和三个范围的弹窗。部署前先核实 Wrangler 账号与已有 Worker 对应，保留配对和密文。
+- 桌面添加、修改、删除和编辑期间刷新可用 `CMM_QA_CREDITS=1 npm run qa:render -- /tmp/demo.json codex reset` 验证。用 `node scripts/make-demo-state.js > /tmp/demo.json` 创建演示状态。
 
 ## 7. 前台应用自动切换
 

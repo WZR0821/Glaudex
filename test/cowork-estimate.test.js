@@ -88,7 +88,9 @@ test('real reading: the chat row the user meant is counted even though the Cowor
   near(sample.calibration.usdPerToken.fable, 1273.48 / 1079.2e6, 1e-12);
   near(sample.calibration.usdPerToken.other, 2746.1 / 6146.2e6, 1e-12);
   // 没有型号这回事了。
-  assert.deepEqual(Object.keys(sample).sort(), ['calibration', 'minimumPoints', 'points']);
+  near(sample.minimumPoints, 82.6 * 0.125);
+  near(sample.maximumPoints, 82.6 * 0.135);
+  assert.equal(sample.evidence.used, 82.6);
   // 存档里没学到过 Fable 倍数：按 2。
   assert.equal(CE.estimateSample({ breakdown: REAL_BREAKDOWN, weekly: REAL_WEEK, local: REAL_LOCAL }).calibration.fableWeight, CE.DEFAULT_FABLE_WEIGHT);
 });
@@ -543,4 +545,50 @@ test('late surface breakdowns use their own date and absolute points', () => {
   const onTime = CE.cloudObservation(usage, asOf + 2500, history);
   assert.equal(onTime.samples.at(-1).t, asOf);
   assert.equal(onTime.weekly, usage.secondaryWindow);
+});
+
+test('rounded shares totaling 99 or 101 are bounded by both sides of the breakdown', () => {
+  const read = (share) => CE.estimateSample({
+    weekly: { usedPrecise: 80 }, local: REAL_LOCAL,
+    breakdown: { rows: [
+      { key: 'claude_code', sharePercent: 80 }, { key: 'chat', sharePercent: share }, { key: 'cowork', sharePercent: 5 }
+    ] }
+  });
+  const under = read(14);
+  near(under.minimumPoints, 15.6);
+  near(under.maximumPoints, 16);
+  near(under.points, 15.8);
+  near(read(16).points, 16.2);
+  // 只有明确的零，不能凭空造云端用量。
+  near(CE.cloudSurfacePoints({ rows: [{ key: 'claude_code', sharePercent: 99 }, { key: 'chat', sharePercent: 0 }] }, WEEK), 0);
+});
+
+test('precise absolute points win over the rounded share, even with delayed data', () => {
+  const breakdown = { rows: [{ key: 'chat', sharePercent: 12, limitPercent: 9.74 }] };
+  near(CE.estimateSample({ breakdown, weekly: REAL_WEEK, local: REAL_LOCAL }).points, 9.74);
+  const t = at(3, 12);
+  const reading = CE.cloudObservation({
+    surfaceBreakdown: { ...REAL_BREAKDOWN, asOf: t, windowStart: WINDOW },
+    secondaryWindow: { resetAt: RESET, usedPercent: 96 }
+  }, t + 3600_000, [{ t, week: 83, wp: 82.6, weekReset: RESET }]);
+  near(CE.cloudSurfacePoints(reading.breakdown, reading.weekly), 10.738);
+});
+
+test('a rounded share jump uses measured growth within the official bounds across a restart', () => {
+  const store = CE.emptyStore();
+  const observe = (target, used, cloud, cost, atTime) => {
+    const local = { code: { ...zero(), other: { usd: cost, tokens: cost * 1000 } } };
+    const breakdown = { rows: [{ key: 'claude_code', sharePercent: 100 - cloud }, { key: 'chat', sharePercent: cloud }] };
+    const sample = CE.estimateSample({ breakdown, weekly: { usedPrecise: used }, local });
+    CE.recordSample(target, { ...sample, windowStart: WINDOW, day: '2026-12-03', at: atTime });
+    return target.seen.total;
+  };
+  near(observe(store, 80, 10, 720, at(3, 10)), 8);
+  near(observe(store, 80.1, 10, 721, at(3, 10, 5)), 8);
+  const resumed = CE.normalizeStore(JSON.parse(JSON.stringify(store)));
+  // 本机花了约 0.1 点，周总量涨了 0.6。旧版按 11% × 80.6 记 8.866。
+  near(observe(resumed, 80.6, 11, 721, at(3, 10, 10)), 8.5, 0.002);
+  const same = resumed.seen.total;
+  near(observe(resumed, 80.6, 11, 721, at(3, 10, 15)), same);
+  assert.ok(observe(resumed, 86, 12, 721, at(3, 10, 20)) <= 86 * 0.125);
 });

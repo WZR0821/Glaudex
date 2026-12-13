@@ -22,6 +22,9 @@ const TEXT = {
     // 3.0.0：重置成为顶层视图（和桌面一致）
     viewReset: '重置',
     resetCardsTitle: '重置卡',
+    manualCreditTitle: '手动记录',
+    manualCreditCount: '{n} 张重置卡',
+    manualCreditTotal: '有效 {n} 张',
     resetCardsWithheld: '官方未提供',
     resetWindowWeekAll: '一周 · 全部模型',
     resetUsageLine: '剩余 {left}% · 已用 {used}%',
@@ -231,6 +234,9 @@ const TEXT = {
     radar: 'Radar',
     viewReset: 'Resets',
     resetCardsTitle: 'Reset credits',
+    manualCreditTitle: 'Manual credits',
+    manualCreditCount: '{n} reset credits',
+    manualCreditTotal: '{n} active',
     resetCardsWithheld: 'Not provided',
     resetWindowWeekAll: 'Weekly · All models',
     resetUsageLine: '{left}% left · {used}% used',
@@ -439,6 +445,9 @@ const TEXT = {
     radar: 'レーダー',
     viewReset: 'リセット',
     resetCardsTitle: 'リセットカード',
+    manualCreditTitle: '手動登録',
+    manualCreditCount: 'リセットカード {n} 枚',
+    manualCreditTotal: '有効 {n} 枚',
     resetCardsWithheld: '提供なし',
     resetWindowWeekAll: '週間 · 全モデル',
     resetUsageLine: '残り {left}% · 使用 {used}%',
@@ -1174,11 +1183,11 @@ function render() {
   }
   restoreDisclosures();
   if (activeView === 'usage') {
-    // 套餐名只有 Claude 和 Antigravity 显示，和桌面面板一致。
-    const planLabel = (provider === 'claude' || provider === 'antigravity') && providerData.usage?.data?.planType
+    const planLabel = providerData.usage?.data?.planType
       ? ` · ${formatPlanType(providerData.usage.data.planType)}`
       : '';
     els.usageHeading.textContent = T('usageTitle', { name: providerData.label }) + planLabel;
+    els.usageHeading.title = els.usageHeading.textContent;
     // 卡片上写的是「多久后重置」，所以分钟数也算进签名：数据没变，过一分钟也要重画。
     renderSection('usage', [providerData.usage, providerData.activity?.data?.windows, minuteStamp()], () => renderUsage(providerData.usage, providerData.activity));
     renderServiceBanner(providerData.serviceStatus, provider === 'claude' ? 'Claude' : 'OpenAI');
@@ -1192,7 +1201,7 @@ function render() {
   els.paceCard.hidden = true;
   els.paceToggle.hidden = true;
   if (activeView === 'reset') {
-    renderSection('reset', [providerData.usage, minuteStamp()], () => renderResetView(providerData.usage));
+    renderSection('reset', [providerData.usage, providerData.manualCredits, minuteStamp()], () => renderResetView(providerData.usage, providerData.manualCredits));
     return;
   }
   renderRadar(providerData.radar, providerData.usage, providerData.activity);
@@ -1303,7 +1312,9 @@ els.quotaGrid?.addEventListener('click', (event) => {
   mobileQuotaMode[mobileQuotaModeKey(provider, kind)] = provider === 'antigravity' ? next.group : next.id;
   try { window.localStorage.setItem(MOBILE_QUOTA_MODE_KEY, JSON.stringify(mobileQuotaMode)); } catch {}
   renderUsage(providerData.usage, providerData.activity);
-  els.quotaGrid.querySelector(`[data-quota-toggle][data-quota-kind="${kind}"]`)?.focus({ preventScroll: true });
+  const nextToggle = els.quotaGrid.querySelector(`[data-quota-toggle][data-quota-kind="${kind}"]`);
+  nextToggle?.focus({ preventScroll: true });
+  enterContent(nextToggle?.closest('.quota-card'));
 });
 
 function renderUsage(usageSlice, activitySlice) {
@@ -1325,6 +1336,8 @@ function renderUsage(usageSlice, activitySlice) {
   const handledExtras = new Set();
   let attributionWindow = usage.secondaryWindow;
   let attributionActivity = activityWindows.week;
+  // 3.1.1：看整个周额度时，额度去向把官方的对话 · Cowork 单列一行；切到 Fable 等专项限额时没有入口拆分，不列。
+  let attributionSurfaces = usageSlice?.data?.surfaceBreakdown || null;
 
   if (usage.fiveHourUnlimited) {
     cards.push(unlimitedTemplate(T('label5h'), activityWindows.fiveHour));
@@ -1349,6 +1362,7 @@ function renderUsage(usageSlice, activitySlice) {
     if (activeWeek) {
       attributionWindow = activeWeek.window;
       attributionActivity = activeWeek.activityWindow;
+      if (activeWeek.id !== 'main') attributionSurfaces = null;
     }
     cards.push(quotaTemplate(activeWeek?.window || usage.secondaryWindow, T('labelWeek'), {
       kind: 'week',
@@ -1376,7 +1390,7 @@ function renderUsage(usageSlice, activitySlice) {
   // 额度去向（2.0.0）：一整块接在额度卡下面，跟着标题行的「使用明细」按钮一起展开（渲染在 cards.js，和桌面同一份）。
   const attribution = isExtra
     ? ''
-    : CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity), { lang });
+    : CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity, { surfaces: attributionSurfaces }), { lang });
   // Claude 本周按入口拆分（3.0.2），和桌面同一份。
   const surfaces = isExtra ? '' : CARDS.surfaceBreakdownHtml(usageSlice?.data?.surfaceBreakdown, { lang });
   const markup = cards.length || slimRows.length
@@ -1873,6 +1887,7 @@ function renderActivity(activitySlice) {
   els.tokenUpdated.textContent = formatUpdated(activitySlice?.fetchedAt);
   if (!activity) {
     els.tokenRange.hidden = true;
+    dismissTokenTip();
     currentTokenView = null;
     currentWeekSeries = null;
     currentTokenActivity = null;
@@ -1932,6 +1947,7 @@ function renderActivity(activitySlice) {
           class="heat-cell${day.day === (selectedDay || today).day ? ' active' : ''}"
           type="button"
           data-day="${escapeHtml(day.day)}"
+          aria-pressed="${day.day === (selectedDay || today).day}"
           data-level="${dayLevels[index]}"
           aria-label="${escapeHtml(day.day)}"
         >${escapeHtml(day.day.endsWith('-01') ? String(Number(day.day.slice(5, 7))) + '/1' : String(Number(day.day.slice(-2))))}</button>
@@ -1952,6 +1968,7 @@ function renderActivity(activitySlice) {
       </div>
     </details>
   `);
+  if (tipTarget && !tipTarget.isConnected) dismissTokenTip();
   CARDS.fitLegends(els.tokenCard);
 }
 
@@ -1978,7 +1995,7 @@ function tokenDetailHtml(day) {
   const bucket = tokenRange === 'week' && currentTokenView
     ? currentTokenView.buckets.find((item) => item.key === day.day)
     : null;
-  const totals = bucket ? bucket.totals : tokenRange === 'month' ? { tokens: day.tokens, models: day.models } : null;
+  const totals = bucket ? bucket.totals : tokenRange === 'month' ? day : null;
   const models = totals && currentWeekSeries ? CARDS.modelsHtml(totals, { lang, series: currentWeekSeries }) : '';
   const hours = CARDS.hoursHtml(day, {
     lang,
@@ -2004,6 +2021,7 @@ function normalizeDays(rawDays) {
       && Number.isFinite(Number(source.cachedInputTokens));
     days.push({
       day: key,
+      cloudPoints: source.cloudPoints,
       tokens: Number(source.tokens ?? source.value ?? 0) || 0,
       ioTokens: Number(source.ioTokens || 0) || 0,
       inputTokens: hasCacheMetrics ? Math.max(0, Number(source.inputTokens)) : null,
@@ -2490,15 +2508,31 @@ function radarTableTemplate(firstLabel, rows) {
 // 最上面是重置卡（Google 的接口还没开放，写明「暂未开放」），下面是各额度窗口自动重置的时间。
 const RESET_PROVIDERS = ['codex', 'claude', 'antigravity'];
 
-function renderResetView(usageSlice) {
+function renderResetView(usageSlice, manualCredits) {
   const usage = usageSlice?.data;
   els.resetTitle.textContent = T('viewReset');
   els.resetSource.textContent = T(provider === 'claude' ? 'sourceClaudeOfficial' : provider === 'antigravity' ? 'sourceAntigravityOfficial' : 'sourceCodexOfficial');
   const blocks = [
     resetCreditsHtml(usage?.resetCredits),
+    manualCreditsHtml(manualCredits),
     resetScheduleHtml(usage)
   ].filter(Boolean);
   els.resetCards.innerHTML = blocks.length ? blocks.join('') : empty(usageSlice?.error || T('noResetCards'));
+}
+
+function manualCreditsHtml(rows) {
+  if (!Array.isArray(rows) || !rows.length) return '';
+  const now = Date.now();
+  const count = rows.reduce((sum, row) => sum + (row.expiresAt > now ? row.count : 0), 0);
+  const items = rows.map((row) => {
+    const status = row.expiresAt > now ? 'available' : 'expired';
+    return resetTimelineItem(T('manualCreditCount', { n: row.count }), resetStatusLabel(status),
+      resetCreditDetail(row), resetStatusClass(status));
+  });
+  return `<div class="reset-timeline">
+    <div class="reset-timeline-summary"><span>${escapeHtml(T('manualCreditTitle'))}</span><strong>${escapeHtml(T('manualCreditTotal', { n: count }))}</strong></div>
+    ${items.join('')}
+  </div>`;
 }
 
 function resetCreditsHtml(credits) {
@@ -2642,6 +2676,16 @@ function syncViewThumb() {
   els.viewSwitch.style.setProperty('--view-index', index);
 }
 
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const entranceEffects = new WeakMap();
+function enterContent(element, offset = 4) {
+  if (!element || !element.animate || reducedMotion.matches || document.hidden) return;
+  entranceEffects.get(element)?.cancel();
+  entranceEffects.set(element, element.animate([
+    { opacity: 0.55, transform: `translateY(${offset}px)` }, { opacity: 1, transform: 'translateY(0)' }
+  ], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' }));
+}
+
 function selectView(view) {
   if (!['usage', 'reset', 'radar'].includes(view)) return;
   const changed = activeView !== view;
@@ -2658,6 +2702,10 @@ function selectView(view) {
   els.views.forEach((node) => node.classList.toggle('active', node.id === `${view}View`));
   syncViewThumb();
   if (view === 'radar') syncRadarView();
+  if (changed) {
+    dismissTokenTip();
+    enterContent(document.querySelector('.view.active'));
+  }
   // render() 跑在切换 active 之前，那时量到的是另一个视图的高度：切完再量一次曲线卡。
   fitPaceCard();
 }
@@ -2808,7 +2856,10 @@ els.providerSwitch.addEventListener('click', (event) => {
   renderProviders(Object.keys(currentState.providers || {}));
   const wasUsage = activeView === 'usage';
   selectView('usage');
-  if (wasUsage) render();
+  if (wasUsage) {
+    render();
+    enterContent(document.getElementById('usageView'));
+  }
 });
 
 els.viewButtons.forEach((button) => {
@@ -2861,33 +2912,109 @@ els.tokenRange.addEventListener('click', (event) => {
   tokenRangeEnter = false;
 });
 
+// 点击选中后在图表旁显示和桌面悬停相同的内容。弹窗挂在 body 上，
+// 不占图表的布局高度，也不会被卡片的 overflow 或切换动效裁掉。
+const tokenTip = document.getElementById('tokenTip');
+let tipTarget = null;
+const cellSelector = '.heat-cell, .week-col';
+
+function dismissTokenTip() {
+  tipTarget?.removeAttribute('aria-describedby');
+  tipTarget = null;
+  tokenTip.hidden = true;
+}
+
+function showTokenTip(cell, totals, models, monthly = false) {
+  if (!cell || !totals) return;
+  const meta = monthly
+    ? CARDS.text(lang, 'activeDays', { n: totals.activeDays, total: totals.dayCount })
+    : T('sessions', { count: totals.threads || 0 });
+  tipTarget?.removeAttribute('aria-describedby');
+  tipTarget = cell;
+  cell.setAttribute('aria-describedby', tokenTip.id);
+  tokenTip.innerHTML = CARDS.tokenTooltipHtml({
+    lang, title: cell.dataset.title || cell.dataset.day,
+    used: CARDS.text(lang, 'usedAmount', { v: formatTokens(totals.tokens) }),
+    io: totals.ioTokens > 0 ? T('io', { value: formatTokens(totals.ioTokens) }) : '',
+    cache: T('cacheHit', { value: formatCacheHitRate(totals.cachedInputTokens, totals.inputTokens) }),
+    tone: cacheHitTone(totals.cachedInputTokens, totals.inputTokens), models, meta
+  });
+  const dot = cell.querySelector('.line-dot');
+  const anchor = (dot?.getClientRects().length ? dot : cell).getBoundingClientRect();
+  const plot = cell.closest('.token-stage').getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const margin = 10;
+  const left = (viewport?.offsetLeft || 0) + margin;
+  const top = (viewport?.offsetTop || 0) + margin;
+  const width = (viewport?.width || window.innerWidth) - 2 * margin;
+  const bottom = top + (viewport?.height || window.innerHeight) - 2 * margin;
+  const above = anchor.top - margin - top;
+  const below = bottom - anchor.bottom - margin;
+  tokenTip.hidden = false;
+  tokenTip.style.maxWidth = Math.max(0, width) + 'px';
+  tokenTip.style.maxHeight = Math.max(80, Math.max(above, below)) + 'px';
+  tokenTip.scrollTop = 0;
+  const w = tokenTip.offsetWidth;
+  const h = tokenTip.offsetHeight;
+  const x = clamp(anchor.left + anchor.width / 2 - w / 2, left, left + width - w);
+  const up = above >= h || above >= below;
+  // 空间够时避开整张图，方便直接点下一个日期。横屏时至少避开选中项。
+  const edge = up
+    ? (plot.top - h - margin >= top ? plot.top : anchor.top)
+    : (plot.bottom + h + margin <= bottom ? plot.bottom : anchor.bottom);
+  const y = clamp(up ? edge - h - margin : edge + margin, top, bottom - h);
+  tokenTip.style.left = Math.round(x) + 'px';
+  tokenTip.style.top = Math.round(y) + 'px';
+  tokenTip.style.transformOrigin = clamp(anchor.left + anchor.width / 2 - x, 0, w) + 'px ' + (up ? 'bottom' : 'top');
+  enterContent(tokenTip, up ? 3 : -3);
+}
+
+document.addEventListener('click', (event) => {
+  if (!tipTarget || event.target.closest(cellSelector) || tokenTip.contains(event.target)) return;
+  dismissTokenTip();
+}, true);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') dismissTokenTip();
+});
+window.addEventListener('scroll', dismissTokenTip, { passive: true });
+window.addEventListener('resize', dismissTokenTip);
+window.visualViewport?.addEventListener('resize', dismissTokenTip);
+document.addEventListener('visibilitychange', dismissTokenTip);
+
 els.tokenCard.addEventListener('click', (event) => {
-  const cell = event.target.closest('.heat-cell, .week-col');
-  if (!cell || !currentState) return;
-  // 1 年视图的一列是一个月：记下选中哪个月，整块重画（明细换成那个月的）。
-  if (cell.dataset.bucket) {
-    const keys = selectedBucketByProvider[provider] || (selectedBucketByProvider[provider] = {});
-    if (keys[tokenRange] === cell.dataset.bucket) return;
-    keys[tokenRange] = cell.dataset.bucket;
-    render();
+  const cell = event.target.closest(cellSelector);
+  if (!cell || cell.closest('[inert]') || !currentTokenView || !currentWeekSeries) return;
+  if (cell === tipTarget) {
+    dismissTokenTip();
     return;
   }
-  const activity = currentState.providers?.[provider]?.activity?.data;
-  const day = normalizeDays(activity?.days || []).find((item) => item.day === cell.dataset.day);
+  if (cell.dataset.bucket) {
+    const key = cell.dataset.bucket;
+    const bucket = currentTokenView.buckets.find((item) => item.key === key);
+    if (!bucket) return;
+    const keys = selectedBucketByProvider[provider] || (selectedBucketByProvider[provider] = {});
+    if (keys[tokenRange] !== key) {
+      keys[tokenRange] = key;
+      render();
+    }
+    // 月份切换会重建图表，不能使用旧节点的坐标。
+    const active = els.tokenCard.querySelector('.line-col.active');
+    if (event.detail === 0) active?.focus({ preventScroll: true });
+    showTokenTip(active, bucket.totals, CARDS.tooltipModels(bucket, currentWeekSeries), true);
+    return;
+  }
+  const day = normalizeDays(currentTokenActivity?.days || []).find((item) => item.day === cell.dataset.day);
   if (!day) return;
   selectedDayByProvider[provider] = day.day;
   const selectedLabel = document.getElementById('selectedDayLabel');
   if (selectedLabel) selectedLabel.textContent = `${formatDay(day.day)} · ${formatTokens(day.tokens)}`;
-  els.tokenCard.querySelectorAll('.heat-cell, .week-col').forEach((node) => {
+  els.tokenCard.querySelectorAll(cellSelector).forEach((node) => {
     node.classList.toggle('active', node === cell);
-    if (node.classList.contains('week-col')) node.setAttribute('aria-pressed', String(node === cell));
+    node.setAttribute('aria-pressed', String(node === cell));
   });
   const detail = document.getElementById('tokenDetail');
-  if (detail) {
-    detail.innerHTML = tokenDetailHtml(day);
-    detail.classList.remove('detail-pop');
-    window.requestAnimationFrame(() => detail.classList.add('detail-pop'));
-  }
+  if (detail) detail.innerHTML = tokenDetailHtml(day);
+  showTokenTip(cell, day, CARDS.dayTooltipModels(day, currentWeekSeries));
 });
 
 els.refreshButton.addEventListener('click', async () => {

@@ -236,3 +236,26 @@ test('补入同一周窗口的精确值，忽略另一周期的同名读数', ()
   assert.equal(read({ ...weekly, resets_at: '2026-11-25T12:00:00Z' }).usedPrecise, undefined);
   assert.equal(read({ ...weekly, percent: 9 }).usedPrecise, undefined);
 });
+
+test('prefer precise surface shares and limit points including an exact zero', () => {
+  const { surfaceBreakdown } = normalizeClaudeOfficialUsage({
+    ...LIVE_USAGE,
+    seven_day_breakdown: { rows: [
+      { key: 'chat', percent: 12, percent_precise: '11.95', percent_of_limit: 1, percent_of_limit_precise: 0 },
+      { key: 'other', percent: 2, percent_precise: '', percent_of_limit: 1, percent_of_limit_precise: false }
+    ] }
+  });
+  assert.deepEqual(surfaceBreakdown.rows[0], {
+    key: 'chat', label: 'chat', sharePercent: 11.95, limitPercent: 0, preciseLimit: true, preciseShare: true
+  });
+  assert.equal(surfaceBreakdown.rows[1].limitPercent, 1);
+});
+
+test('fractional legacy weekly utilization survives display rounding, invalid precise fields are ignored', () => {
+  const usage = normalizeClaudeOfficialUsage({
+    ...LIVE_USAGE,
+    seven_day: { ...LIVE_USAGE.seven_day, utilization: 4.76, utilization_precise: false }
+  });
+  assert.equal(usage.secondaryWindow.usedPercent, 5);
+  assert.equal(usage.secondaryWindow.usedPrecise, 4.76);
+});

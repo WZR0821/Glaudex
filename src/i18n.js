@@ -238,6 +238,19 @@
     resetSourceClaude: ['来自 Claude 官方用量接口', 'From the official Claude usage API', 'Claude 公式の使用量 API より'],
     resetSourceCodex: ['来自 Codex 官方用量接口', 'From the official Codex usage API', 'Codex 公式の使用量 API より'],
     resetSourceAntigravity: ['来自 Antigravity 官方额度接口', 'From the official Antigravity quota API', 'Antigravity 公式のクォータ API より'],
+    manualCreditTitle: ['手动记录', 'Manual credits', '手動登録'],
+    manualCreditCount: ['{n} 张重置卡', '{n} reset credits', 'リセットカード {n} 枚'],
+    manualCreditTotal: ['有效 {n} 张', '{n} active', '有効 {n} 枚'],
+    manualCreditAdd: ['添加', 'Add', '追加'],
+    manualCreditEdit: ['编辑', 'Edit', '編集'],
+    manualCreditSave: ['保存', 'Save', '保存'],
+    manualCreditCancel: ['取消', 'Cancel', 'キャンセル'],
+    manualCreditRemove: ['删除', 'Delete', '削除'],
+    manualCreditQuantity: ['张数', 'Count', '枚数'],
+    manualCreditExpiry: ['到期时间（本地）', 'Expires (local time)', '有効期限（現地時間）'],
+    manualCreditNote: ['仅作备忘和提醒，使用后请手动更新。', 'For reminders only. Update after use.', '記録と通知用です。使用後に更新してください。'],
+    manualCreditInvalid: ['请填写正整数张数和未来的到期时间。', 'Enter a positive whole number and a future time.', '枚数は正の整数、期限は現在より後の日時を入力してください。'],
+    manualCreditFailed: ['未能保存，请重试。', 'Could not save. Try again.', '保存できませんでした。もう一度お試しください。'],
     resetCardsTitle: ['重置卡', 'Reset credits', 'リセットカード'],
     statusAvailable: ['可用', 'Available', '利用可'],
     statusRedeemed: ['已使用', 'Used', '使用済み'],
@@ -349,9 +362,9 @@
     radarSourceStale: ['数据源测评停留于 {date}，下方为历史实测，非当前实时 IQ。', 'Measurements last updated {date}. These are historical scores, not current live IQ.', '測定更新は{date}までです。過去の実測値であり、現在のIQではありません。'],
     radarLatestPending: ['新模型尚无实测 IQ，点击“全部模型”可查看历史实测。', 'No measured IQ for the latest models yet. Select All models for historical measurements.', '最新モデルの実測IQは未公開です。「全モデル」で過去の実測値を表示できます。'],
     errClaude429: [
-      'Claude 官方接口限流，已保留上次精确数据。',
-      'Claude API rate-limited; keeping last exact data.',
-      'Claude API がレート制限中。前回のデータを保持します。'
+      'Claude 官方接口限流，暂停更新，稍后自动重试。',
+      'Claude is rate limiting usage requests. Retrying automatically.',
+      'Claude API の制限中です。後で自動的に再試行します。'
     ],
     errClaudeTimeout: [
       'Claude 官方请求超时，已保留上次精确数据。',

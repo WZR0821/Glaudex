@@ -350,3 +350,36 @@ test('OAuth refresh backs off after every client pair is rejected for the same t
   await assert.rejects(refreshAntigravityOAuth('revoked', { findClients: async () => pairs, post, now: now + 60_000 }), (error) => error.status === 401);
   assert.equal(calls, 1, 'no second round of requests inside the back-off');
 });
+
+test('Antigravity prefers paid tiers, accepts nested status and never uses account names', () => {
+  const plan = (status) => normalizeAntigravityUsage(FREE_SUMMARY, status).planType;
+  assert.equal(plan({ ...STATUS, paidTier: { id: 'g1-pro-tier' } }), 'Google AI Pro');
+  assert.equal(plan({ response: { userStatus: { userTier: { displayName: 'Antigravity Ultra Quota' } } } }), 'Ultra');
+  assert.equal(plan({ paidTier: { name: 'Antigravity' }, currentTier: { name: 'Google AI Pro' } }), 'Google AI Pro');
+  assert.equal(plan({ userStatus: { name: 'private', userTier: { name: 'Antigravity' } } }), null);
+});
+
+test('local quota without a tier only fetches the plan and survives a plan outage or account switch', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cmm-ag-tier-'));
+  t.after(() => { clearAntigravityCloudTokenCache(); return fs.rm(root, { recursive: true, force: true }); });
+  await fs.mkdir(path.join(root, 'daemon'));
+  await fs.writeFile(path.join(root, 'daemon', 'hub_1.json'), JSON.stringify({ pid: 111, httpPort: 1, csrfToken: 'local' }));
+  const paths = [];
+  const read = (account, fail = false, tierId) => readAntigravityUsage({
+    root, isAlive: () => true,
+    call: async (_, method) => method === 'RetrieveUserQuotaSummary' ? FREE_SUMMARY : { userStatus: { userTier: { name: 'Antigravity', id: tierId } } },
+    readCredentials: async () => ({ accessToken: account, expiresAt: Date.now() + 3600_000 }),
+    callCloud: async (_, endpoint) => {
+      paths.push(endpoint);
+      if (fail) throw new Error('timeout');
+      return { paidTier: { name: 'Google AI Pro' } };
+    }
+  });
+  assert.equal((await read('A')).planType, 'Google AI Pro');
+  assert.equal((await read('A', true)).planType, 'Google AI Pro');
+  const next = await read('B', true);
+  assert.equal(next.planType, null);
+  assert.equal(next.secondaryWindow.remainingPercent, 70);
+  assert.equal((await read('B', false, 'free-tier')).planType, 'Google AI Pro');
+  assert.deepEqual(paths, Array(4).fill('/v1internal:loadCodeAssist'));
+});

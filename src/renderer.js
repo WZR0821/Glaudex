@@ -6,15 +6,10 @@ const EXTRA_PROVIDER_IDS = PROVIDERS.USAGE_ONLY_PROVIDER_IDS;
 const PROVIDER_LABELS = Object.fromEntries(PROVIDERS.PROVIDERS.map((provider) => [provider.id, provider.switchLabel]));
 const EXTRA_PROVIDER_NAMES = Object.fromEntries(EXTRA_PROVIDER_IDS.map((id) => [id, PROVIDERS.PROVIDER_BY_ID[id].label]));
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const MOTION_TIME_SCALE = 0.94;
+const MOTION_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 const els = {
   panel: document.querySelector('.panel'),
-  aurora: document.querySelector('.panel-aurora'),
-  motionScan: document.getElementById('motionScan'),
-  motionEdgeTop: document.getElementById('motionEdgeTop'),
-  motionEdgeBottom: document.getElementById('motionEdgeBottom'),
-  motionSparks: document.getElementById('motionSparks'),
   toolbar: document.querySelector('.toolbar'),
   radarPanel: document.getElementById('radarPanel'),
   refresh: document.getElementById('refresh'),
@@ -102,7 +97,7 @@ document.addEventListener('toggle', (event) => {
   disclosureState.set(`${detail.dataset.detailOwner}:${detail.dataset.detail}`, detail.open);
   if (detail.classList.contains('quota-activity')) syncQuotaDetailsToggle();
   hideChartTooltip();
-  queuePanelHeightReport({ hold: 120 });
+  queuePanelHeightReport({ hold: 70 });
 }, true);
 
 function detailMetric(label, value) {
@@ -150,7 +145,7 @@ els.iqSortButtons.forEach((button) => {
     const sort = button.dataset.iqSort || 'iq';
     radarSortByProvider[provider] = sort;
     if (currentState) renderIq(activeSlices(currentState).radar, provider);
-    queuePanelHeightReport({ hold: 120 });
+    queuePanelHeightReport({ hold: 70 });
   });
 });
 
@@ -158,7 +153,7 @@ els.expandModels?.addEventListener('click', () => {
   const provider = currentProviderKey();
   radarExpandedByProvider[provider] = !radarExpandedByProvider[provider];
   if (currentState) renderIq(activeSlices(currentState).radar, provider);
-  queuePanelHeightReport({ hold: 120 });
+  queuePanelHeightReport({ hold: 70 });
 });
 
 els.providerSwitch.addEventListener('click', (event) => {
@@ -173,7 +168,7 @@ els.latestModelsFilter.addEventListener('click', () => {
   radarLatestByProvider[provider] = !radarLatestByProvider[provider];
   radarExpandedByProvider[provider] = false;
   if (currentState) renderIq(activeSlices(currentState).radar, provider);
-  queuePanelHeightReport({ hold: 120 });
+  queuePanelHeightReport({ hold: 70 });
 });
 
 async function handleProviderClick(provider) {
@@ -201,19 +196,19 @@ async function handleProviderClick(provider) {
   }
 }
 
-let revealAnimations = [];
+let revealAnimation = null;
 
-function revealActivePanel() {
+function revealActivePanel(direction) {
   const activePanel = els.panels.find((panel) => panel.classList.contains('active'));
   if (!activePanel || reduceMotion.matches || document.hidden) return;
-  revealAnimations.forEach((animation) => animation.cancel());
+  revealAnimation?.cancel();
   const content = activePanel.id === 'radarPanel'
     ? activePanel.querySelector('.radar-view.active')
     : activePanel;
-  revealAnimations = [animateOne(content, [
-    { opacity: 0.6, transform: 'translate3d(0, 3px, 0)' },
-    { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-  ], { duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })].filter(Boolean);
+  revealAnimation = animateOne(content, [
+    { opacity: 0.68, transform: `translateX(${Math.sign(direction) * 7}px)` },
+    { opacity: 1, transform: 'translateX(0)' }
+  ], { duration: 210, easing: MOTION_EASING });
 }
 
 function providerList(state) {
@@ -475,11 +470,13 @@ document.addEventListener('focusin', (event) => {
   if (document.body.classList.contains(KEYBOARD_FOCUS_CLASS)) return;
   if (performance.now() > strayFocusGuardUntil) return;
   const target = event.target;
+  if (target instanceof HTMLInputElement) return;
   if (target instanceof HTMLElement && target.matches(':focus-visible')) target.blur();
 });
 window.addEventListener('focus', () => {
   armStrayFocusGuard();
   const active = document.activeElement;
+  if (active instanceof HTMLInputElement) return;
   if (active && active !== document.body && typeof active.blur === 'function') active.blur();
 });
 window.codexMeter.getState().then((state) => {
@@ -497,13 +494,13 @@ document.addEventListener('visibilitychange', () => {
 // ---- 面板高度跟随内容 ----
 // 主进程按这里量出来的高度调整窗口，用量页因此永远不需要滚动；
 // 附加平台虽保留额度曲线，但没有 Token 区，也不会留下一大片空白。
-const PANEL_HEIGHT_SETTLE_MS = 100;
+const PANEL_HEIGHT_SETTLE_MS = 55;
 const PANEL_INITIAL_READY_MIN_WAIT_MS = 220;
 const PANEL_INITIAL_READY_MAX_WAIT_MS = 3200;
 const PANEL_INITIAL_READY_POLL_MS = 45;
 // 切平台/切页时内容会经过「刷新中」的中间态，高度和稳定后差十几像素。
-// 动画期间不上报，等这段过去再量一次，避免面板在切换过程中被反复 setBounds。
-const PANEL_HEIGHT_SWITCH_HOLD_MS = 180;
+// 合并短时间内连续的高度变化，避免面板在切换过程中被反复 setBounds。
+const PANEL_HEIGHT_SWITCH_HOLD_MS = 95;
 let reportedPanelHeight = 0;
 let panelHeightFrame = null;
 let panelHeightSettleTimer = null;
@@ -623,7 +620,8 @@ function setActiveTab(tab, {
   renderContent = true
 } = {}) {
   tabByProvider[provider] = tab;
-  const changed = els.panel && els.panel.dataset.activeTab !== tab;
+  const previousTab = els.panel?.dataset.activeTab;
+  const changed = previousTab !== tab;
   if (els.panel) els.panel.dataset.activeTab = tab;
   hideChartTooltip();
   els.tabs.forEach((button) => {
@@ -641,8 +639,8 @@ function setActiveTab(tab, {
   }
   if (changed && renderContent && currentState) renderVisibleContent(currentState, tab);
   if (changed && animate) {
-    revealActivePanel({ details: false });
-    playTabSwitchEffect();
+    const tabs = els.tabs.map((button) => button.dataset.tab);
+    revealActivePanel(tabs.indexOf(tab) - tabs.indexOf(previousTab));
   }
   queuePanelHeightReport(changed ? { hold: PANEL_HEIGHT_SWITCH_HOLD_MS } : {});
 }
@@ -676,8 +674,7 @@ function setActiveRadarView(view, {
   });
   if (changed && renderContent && currentState) renderRadarView(currentState, nextView, provider);
   if (changed && animate) {
-    revealActivePanel({ details: false });
-    playTabSwitchEffect();
+    revealActivePanel(allowedViews.indexOf(nextView) ? 1 : -1);
   }
   queuePanelHeightReport(changed ? { hold: PANEL_HEIGHT_SWITCH_HOLD_MS } : {});
 }
@@ -735,6 +732,7 @@ function render(state) {
   els.panel.classList.toggle('no-reset', noReset);
   const activeTab = els.panel.dataset.activeTab;
   if (previousProvider && previousProvider !== provider) {
+    if (creditEditor) closeCreditForm(false);
     setActiveTab('usage', { provider, animate: false, renderContent: false });
   } else if ((noRadar && activeTab === 'radar') || (noReset && activeTab === 'reset')) {
     setActiveTab('usage', { provider, animate: false, renderContent: false });
@@ -746,8 +744,8 @@ function render(state) {
   restoreDisclosures();
   const providerChanged = Boolean(previousProvider) && previousProvider !== provider;
   if (providerChanged) {
-    revealActivePanel({ celebrate: true, details: false });
-    playProviderSwitchEffect(previousProvider, provider);
+    const providers = providerList(state);
+    revealActivePanel(providers.indexOf(provider) - providers.indexOf(previousProvider));
   }
   queuePanelHeightReport(providerChanged ? { hold: PANEL_HEIGHT_SWITCH_HOLD_MS } : {});
 }
@@ -765,7 +763,7 @@ function renderVisibleContent(stateValue, tab, providedSlices = null) {
     return;
   }
   if (tab === 'reset') {
-    if (hasReset(provider)) renderSection('reset', [slices.usage, Math.floor(Date.now() / 30_000)], () => renderResetCards(stateValue, provider));
+    if (hasReset(provider)) renderSection('reset', [slices.usage, stateValue.manualCredits?.[provider], Math.floor(Date.now() / 30_000)], () => renderResetCards(stateValue, provider));
     return;
   }
   if (hasRadar(provider)) {
@@ -823,7 +821,7 @@ function setTrendRange(range) {
     // 存储不可用时只在本次打开期间生效。
   }
   if (currentState) renderVisibleContent(currentState, 'usage');
-  queuePanelHeightReport({ hold: 120 });
+  queuePanelHeightReport({ hold: 70 });
 }
 
 els.trendLegend?.addEventListener('click', (event) => {
@@ -1443,6 +1441,9 @@ function cycleQuotaCardOption(provider, kind) {
   queuePanelHeightReport({ hold: 80 });
   // 整块重画后焦点会丢：用键盘切换时把焦点放回同一张卡的切换按钮上。
   const again = els.meters.querySelector(`[data-quota-toggle][data-quota-kind="${kind}"]`);
+  animateOne(again?.closest('.quota-card'), [
+    { opacity: 0.7, transform: 'translateY(3px)' }, { opacity: 1, transform: 'none' }
+  ], { duration: 180, easing: MOTION_EASING });
   if (again && document.body.classList.contains('keyboard-focus')) again.focus({ preventScroll: true });
 }
 
@@ -1452,12 +1453,13 @@ function renderMeters(usageState, provider, activityState) {
   const isExtra = EXTRA_PROVIDER_IDS.includes(provider);
   const official = OFFICIAL_SOURCE[provider] || null;
   if (els.usageTitle) {
-    const planLabel = (provider === 'claude' || provider === 'antigravity') && usage?.planType ? ` · ${formatPlanType(usage.planType)}` : '';
+    const planLabel = usage?.planType ? ` · ${formatPlanType(usage.planType)}` : '';
     const title = isExtra
       ? T('usageTitleExtra', { name: EXTRA_PROVIDER_NAMES[provider] })
       : provider === 'claude' ? T('usageTitleClaude')
         : provider === 'antigravity' ? T('usageTitleAntigravity') : T('usageTitleCodex');
     els.usageTitle.textContent = title + planLabel;
+    els.usageTitle.title = els.usageTitle.textContent;
   }
   const officialSuffix = official && usage ? T(official.suffix) : '';
   // 刷新失败或睡眠后没刷到：数字照常显示，但标明数据截至何时，避免把旧数字当成实时。
@@ -1486,6 +1488,8 @@ function renderMeters(usageState, provider, activityState) {
   const handledExtras = new Set();
   let attributionWindow = usage.secondaryWindow;
   let attributionActivity = activityWindows.week;
+  // 3.1.1：看整个周额度时，额度去向把官方的对话 · Cowork 单列一行；切到 Fable 等专项限额时没有入口拆分，不列。
+  let attributionSurfaces = usage.surfaceBreakdown || null;
 
   if (usage.fiveHourUnlimited) {
     cards.push(unlimitedCardTemplate(T('label5h'), activityWindows.fiveHour, 'fiveHour'));
@@ -1510,6 +1514,7 @@ function renderMeters(usageState, provider, activityState) {
     if (activeWeek) {
       attributionWindow = activeWeek.window;
       attributionActivity = activeWeek.activityWindow;
+      if (activeWeek.id !== 'main') attributionSurfaces = null;
     }
     cards.push(quotaCardTemplate(activeWeek?.window || usage.secondaryWindow, T('labelWeek'), {
       provider,
@@ -1533,7 +1538,7 @@ function renderMeters(usageState, provider, activityState) {
   // 额度去向（2.0.0）：一整块接在额度卡下面，跟着标题行的「使用明细」按钮一起展开（渲染在 cards.js，手机页同一份）。
   const attribution = isExtra
     ? ''
-    : CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity), { lang });
+    : CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity, { surfaces: attributionSurfaces }), { lang });
   // Claude 本周按入口拆分（3.0.2）：在云端跑的 Cowork 不在本机日志里，只能看官方这份。
   const surfaces = isExtra ? '' : CARDS.surfaceBreakdownHtml(usage.surfaceBreakdown, { lang });
   const markup = cards.length || slimRows.length
@@ -1657,7 +1662,7 @@ function quotaCardTemplate(windowValue, label, {
         </span>
         ${groupTag}
       </div>
-      <strong class="quota-remaining-value" data-quota-key="${escapeHtml(`${provider}:${label}`)}" data-quota-value="${remaining}">${remaining}%</strong>
+      <strong class="quota-remaining-value" data-quota-key="${escapeHtml(`${provider}:${resolvedPaceKey}:${label}`)}" data-quota-value="${remaining}">${remaining}%</strong>
       <div class="quota-progress" aria-hidden="true"${pace?.ready ? ` title="${escapeHtml(paceTickTip(pace))}"` : ''}>
         <i></i>
         ${paceTickTemplate(pace)}
@@ -1812,7 +1817,12 @@ els.quotaDetailsToggle?.addEventListener('click', () => {
   if (!details.length) return;
   const open = !details.some((detail) => detail.open);
   disclosureState.set(`${currentProviderKey()}:quota-activity`, open);
-  details.forEach((detail) => { detail.open = open; });
+  details.forEach((detail) => {
+    detail.open = open;
+    if (open) animateOne(detail.querySelector('.disclosure-content'), [
+      { opacity: 0, transform: 'translateY(-3px)' }, { opacity: 1, transform: 'none' }
+    ], { duration: 170, easing: MOTION_EASING });
+  });
   syncQuotaDetailsToggle();
 });
 
@@ -1832,12 +1842,15 @@ function animateQuotaNumbers() {
     quotaNumberMemory.set(key, target);
     if (!Number.isFinite(from) || from === target || document.hidden || reduceMotion.matches) return;
     const startedAt = performance.now();
-    const duration = 280;
+    const fill = node.closest('.quota-card')?.querySelector('.quota-progress > i');
+    const duration = 260;
     const step = (now) => {
       if (token !== quotaTweenToken || !node.isConnected) return;
-      const progress = Math.min(1, (now - startedAt) / duration);
+      const progress = reduceMotion.matches ? 1 : clamp((now - startedAt) / duration, 0, 1);
       const eased = 1 - Math.pow(1 - progress, 3);
-      node.textContent = `${Math.round(from + (target - from) * eased)}%`;
+      const value = from + (target - from) * eased;
+      node.textContent = `${Math.round(value)}%`;
+      if (fill) fill.style.width = progress < 1 ? `${value}%` : '';
       if (progress < 1) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -1847,7 +1860,6 @@ function animateQuotaNumbers() {
 let pendingRenderState = null;
 let renderFrame = null;
 let panelMotionAnimation = null;
-let accentAnimations = [];
 let rendererReadySent = false;
 
 function requestRender(state) {
@@ -1867,244 +1879,28 @@ function requestRender(state) {
 
 function animatePanelMotion(motion) {
   if (!els.panel) return;
-  panelMotionAnimation?.cancel();
-  panelMotionAnimation = null;
-  if (reduceMotion.matches) return;
-
   const closing = motion === 'closing';
-  panelMotionAnimation = animateOne(els.panel, closing
-    ? [
-        { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-        { opacity: 0, transform: 'translate3d(0, -3px, 0)' }
-      ]
-    : [
-        { opacity: 0, transform: 'translate3d(0, -4px, 0)' },
-        { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-      ], {
-    duration: closing ? 120 : 200,
-    easing: closing ? 'ease-in' : 'cubic-bezier(0.16, 1, 0.3, 1)',
+  const style = getComputedStyle(els.panel);
+  const visible = { opacity: 1, transform: 'translateY(0)' };
+  const hidden = { opacity: 0, transform: 'translateY(-4px)' };
+  const start = panelMotionAnimation?.playState === 'running'
+    ? { opacity: style.opacity, transform: style.transform }
+    : closing ? visible : hidden;
+  panelMotionAnimation?.cancel();
+  panelMotionAnimation = animateOne(els.panel, [start, closing ? hidden : visible], {
+    duration: closing ? 115 : 195,
+    easing: closing ? 'ease-in' : MOTION_EASING,
     fill: closing ? 'forwards' : 'none'
   });
 }
 
-function playPanelOpeningSequence() {
-  if (reduceMotion.matches || document.hidden) return;
-  revealActivePanel();
-}
-
-function playProviderSwitchEffect(previousProvider, provider) {
-  if (reduceMotion.matches || document.hidden) return;
-  const activeOption = els.providerSwitch.querySelector('.provider-option.active');
-  animateOne(activeOption, [
-    { opacity: 0.65 },
-    { opacity: 1 }
-  ], { duration: 160, easing: 'ease-out' });
-}
-
 function playRefreshEffect() {
-  if (reduceMotion.matches || document.hidden) return;
-  animateOne(els.refresh, [{ opacity: 0.6 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
-}
-
-function playTabSwitchEffect() {
-  if (reduceMotion.matches || document.hidden) return;
-  const activeTab = els.tabs.find((tab) => tab.classList.contains('active'));
-  animateOne(activeTab, [
-    { opacity: 0.7 },
-    { opacity: 1 }
-  ], { duration: 160, easing: 'ease-out' });
-}
-
-function playAccentSweep({ strength = 1 } = {}) {
-  if (reduceMotion.matches || document.hidden) return;
-  accentAnimations.forEach((animation) => animation.cancel());
-  accentAnimations = [];
-
-  accentAnimations.push(animateOne(els.motionScan, [
-    { opacity: 0, transform: 'translateX(0) skewX(-18deg)' },
-    { opacity: strength, transform: 'translateX(150%) skewX(-18deg)', offset: 0.32 },
-    { opacity: 0, transform: 'translateX(470%) skewX(-18deg)' }
-  ], { duration: 620, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }));
-
-  for (const [edge, direction] of [[els.motionEdgeTop, 'left'], [els.motionEdgeBottom, 'right']]) {
-    if (!edge) continue;
-    edge.style.transformOrigin = `${direction} center`;
-    accentAnimations.push(animateOne(edge, [
-      { opacity: 0, transform: 'scaleX(0)' },
-      { opacity: strength, transform: 'scaleX(1)', offset: 0.45 },
-      { opacity: 0, transform: 'scaleX(1)' }
-    ], { duration: 720, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }));
-  }
-
-  accentAnimations.push(animateOne(els.aurora, [
-    { opacity: 0.35, transform: 'scale(0.94)' },
-    { opacity: 1, transform: 'scale(1.045)', offset: 0.52 },
-    { opacity: 1, transform: 'scale(1)' }
-  ], { duration: 760, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }));
-  accentAnimations = accentAnimations.filter(Boolean);
-}
-
-function animatePanelDetails(activePanel, { celebrate = false } = {}) {
-  const detailSelector = '.quota-card, .token-card, .trend-card, .iq-card, .quota-table, .reset-item, .empty';
-  const details = [...activePanel.querySelectorAll(detailSelector)].slice(0, 8);
-  details.forEach((element, index) => {
-    const animation = animateOne(element, [
-      { opacity: 0, transform: `translate3d(0, ${celebrate ? 10 : 7}px, 0) scale(0.965)` },
-      { opacity: 1, transform: 'translate3d(0, -1px, 0) scale(1.008)', offset: 0.68 },
-      { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' }
-    ], {
-      duration: celebrate ? 360 : 280,
-      delay: 58 + index * (celebrate ? 34 : 24),
-      easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
-      fill: 'backwards'
-    });
-    if (animation) revealAnimations.push(animation);
-  });
-
-  [...activePanel.querySelectorAll('.quota-card strong')].slice(0, 2).forEach((number, index) => {
-    const animation = animateOne(number, [
-      { transform: 'scale(0.86)', opacity: 0.55 },
-      { transform: 'scale(1.06)', opacity: 1, offset: 0.62 },
-      { transform: 'scale(1)', opacity: 1 }
-    ], {
-      duration: 420,
-      delay: 120 + index * 75,
-      easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
-      fill: 'backwards'
-    });
-    if (animation) revealAnimations.push(animation);
-  });
-
-  [...activePanel.querySelectorAll('.quota-progress')].forEach((progress, index) => {
-    const fill = progress.querySelector('i');
-    const flare = progress.querySelector('.quota-flare');
-    const fillAnimation = animateOne(fill, [
-      { transform: 'scaleX(0)' },
-      { transform: 'scaleX(1)' }
-    ], {
-      duration: 620,
-      delay: 130 + index * 80,
-      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      fill: 'backwards'
-    });
-    const flareAnimation = animateOne(flare, [
-      { opacity: 0, transform: 'translateX(-140%) skewX(-18deg)' },
-      { opacity: 1, offset: 0.24 },
-      { opacity: 0, transform: 'translateX(580%) skewX(-18deg)' }
-    ], { duration: 780, delay: 220 + index * 85, easing: 'ease-out' });
-    if (fillAnimation) revealAnimations.push(fillAnimation);
-    if (flareAnimation) revealAnimations.push(flareAnimation);
-  });
-
-  const heatmap = activePanel.querySelector('.token-heatmap');
-  if (heatmap) {
-    const animation = animateOne(heatmap, [
-      { opacity: 0.2, transform: 'translate3d(0, 5px, 0) scale(0.985)' },
-      { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' }
-    ], {
-      duration: 360,
-      delay: 150,
-      easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
-      fill: 'backwards'
-    });
-    if (animation) revealAnimations.push(animation);
-  }
-
-  [...activePanel.querySelectorAll('.trend-five, .trend-week')].forEach((line, index) => {
-    const animation = animateOne(line, [
-      { strokeDasharray: 1, strokeDashoffset: 1, opacity: 0.25 },
-      { strokeDasharray: 1, strokeDashoffset: 0, opacity: 1 }
-    ], { duration: 820, delay: 220 + index * 110, easing: 'ease-out', fill: 'backwards' });
-    if (animation) revealAnimations.push(animation);
-  });
-}
-
-function emitEnergySparks(origin, count = 10) {
-  if (!origin || !els.motionSparks || reduceMotion.matches || document.hidden) return;
-  const originBounds = origin.getBoundingClientRect();
-  const panelBounds = els.panel.getBoundingClientRect();
-  const x = originBounds.left - panelBounds.left + originBounds.width / 2;
-  const y = originBounds.top - panelBounds.top + originBounds.height / 2;
-
-  for (let index = 0; index < count; index += 1) {
-    const spark = document.createElement('i');
-    spark.className = 'energy-spark';
-    spark.style.left = `${x}px`;
-    spark.style.top = `${y}px`;
-    spark.style.height = `${6 + (index % 4) * 2}px`;
-    els.motionSparks.appendChild(spark);
-    const angle = -172 + (360 / count) * index + (index % 2 ? 7 : -4);
-    const distance = 24 + (index % 5) * 9;
-    const animation = animateOne(spark, [
-      { opacity: 0, transform: `translate(-50%, -50%) rotate(${angle}deg) translateX(0) scaleY(0.25)` },
-      { opacity: 1, offset: 0.18 },
-      { opacity: 0, transform: `translate(-50%, -50%) rotate(${angle}deg) translateX(${distance}px) scaleY(1.35)` }
-    ], {
-      duration: 360 + (index % 3) * 70,
-      delay: index * 12,
-      easing: 'cubic-bezier(0.16, 1, 0.3, 1)'
-    });
-    animation.finished.catch(() => {}).finally(() => spark.remove());
-  }
-}
-
-function emitProviderTrail(previousProvider, provider) {
-  if (!previousProvider || !provider || !els.motionSparks || reduceMotion.matches || document.hidden) return;
-  const fromButton = els.providerSwitch.querySelector(`[data-provider="${previousProvider}"]`);
-  const toButton = els.providerSwitch.querySelector(`[data-provider="${provider}"]`);
-  if (!fromButton || !toButton || !fromButton.offsetParent || !toButton.offsetParent) return;
-  const panelBounds = els.panel.getBoundingClientRect();
-  const fromBounds = fromButton.getBoundingClientRect();
-  const toBounds = toButton.getBoundingClientRect();
-  const dx = toBounds.left - fromBounds.left;
-  const dy = toBounds.top - fromBounds.top;
-
-  for (let index = 0; index < 2; index += 1) {
-    const echo = document.createElement('i');
-    echo.className = 'provider-echo';
-    echo.style.left = `${fromBounds.left - panelBounds.left}px`;
-    echo.style.top = `${fromBounds.top - panelBounds.top}px`;
-    echo.style.width = `${fromBounds.width}px`;
-    echo.style.height = `${fromBounds.height}px`;
-    els.motionSparks.appendChild(echo);
-    const animation = animateOne(echo, [
-      { opacity: 0, transform: 'translate3d(0, 0, 0) scale(0.86)' },
-      { opacity: 0.28 - index * 0.07, offset: 0.18 },
-      { opacity: 0.1, transform: `translate3d(${dx}px, ${dy}px, 0) scale(1.04)`, offset: 0.8 },
-      { opacity: 0, transform: `translate3d(${dx}px, ${dy}px, 0) scale(1.1)` }
-    ], {
-      duration: 470,
-      delay: index * 45,
-      easing: 'cubic-bezier(0.16, 1, 0.3, 1)'
-    });
-    animation.finished.catch(() => {}).finally(() => echo.remove());
-  }
-}
-
-function playStatusComet() {
-  if (!els.statusLine || reduceMotion.matches || document.hidden) return;
-  const comet = document.createElement('i');
-  comet.className = 'status-comet';
-  els.statusLine.appendChild(comet);
-  const animation = animateOne(comet, [
-    { opacity: 0, transform: 'translateX(-130%) skewX(-18deg)' },
-    { opacity: 1, offset: 0.22 },
-    { opacity: 0, transform: 'translateX(720%) skewX(-18deg)' }
-  ], { duration: 720, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
-  animation.finished.catch(() => {}).finally(() => comet.remove());
-  window.setTimeout(() => comet.remove(), 900);
+  animateOne(els.refresh, [{ opacity: 0.55 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
 }
 
 function animateOne(element, keyframes, options) {
   if (!element || reduceMotion.matches) return null;
-  const scaledOptions = { ...options };
-  if (Number.isFinite(Number(options?.duration))) {
-    scaledOptions.duration = Math.round(Number(options.duration) * MOTION_TIME_SCALE);
-  }
-  if (Number.isFinite(Number(options?.delay))) {
-    scaledOptions.delay = Math.round(Number(options.delay) * MOTION_TIME_SCALE);
-  }
-  return element.animate(keyframes, scaledOptions);
+  return element.animate(keyframes, options);
 }
 
 function unlimitedCardTemplate(label, activityWindow = null, activityWindowKey = null) {
@@ -2307,7 +2103,7 @@ function tokenDayDetailHtml(view, today, selectedDay, activity, series = null) {
       ${detailMetric(formatMonthDay(selectedDay.day), `${detailSessions} · ${detailCache}`)}
     </dl>
     ${CARDS.hoursHtml(selectedDay, { lang, windows: activity.fiveHourWindows, fiveHourUnlimited: activity.fiveHourUnlimited })}
-    ${series ? CARDS.modelsHtml({ tokens: selectedDay.tokens, models: selectedDay.models }, { lang, series }) : ''}
+    ${series ? CARDS.modelsHtml(selectedDay, { lang, series }) : ''}
     ${projectBreakdownHtml(selectedDay)}
     <p class="detail-note">${escapeHtml(costLine)}</p>
     ${unpricedLine ? `<p class="detail-note">${escapeHtml(unpricedLine)}</p>` : ''}
@@ -2395,6 +2191,7 @@ function createTokenHeatmap(rawDays) {
     const item = {
       day: dayKey,
       dayNumber: date.getDate(),
+      cloudPoints: source.coworkEstimate?.points,
       threads: Number(source.threads || 0),
       value: future ? 0 : value,
       tokens: future ? 0 : tokens,
@@ -2462,12 +2259,133 @@ function renderResetCards(state, provider) {
   const usageState = activeSlices(state).usage || {};
   // 最上面是重置卡（GPT 的重置卡接口、Claude 官方用量接口的可用重置；Google 的接口还没开放，写明「暂未开放」），
   // 下面是各额度窗口自动重置的时间，都来自官方接口。Claude 雷达站的校准说明不再放这里：雷达只剩 GPT 有。
-  const blocks = [
-    resetCreditsTemplate(usageState.data?.resetCredits, provider),
-    resetScheduleTemplate(usageState, provider)
-  ];
-  els.resetCards.innerHTML = blocks.filter(Boolean).join('');
+  const official = resetCreditsTemplate(usageState.data?.resetCredits, provider);
+  const officialBlock = document.getElementById('officialCredits');
+  officialBlock.hidden = !official;
+  updateHtml(officialBlock, official);
+  updateHtml(document.getElementById('resetSchedule'), resetScheduleTemplate(usageState, provider));
+  renderManualCredits(state.manualCredits?.[provider] || [], provider);
 }
+
+// 表单保持在文档中，自动刷新只更新列表，避免打断输入和日期选择。
+const manualSection = document.getElementById('manualCredits');
+const creditForm = document.getElementById('creditForm');
+const creditError = document.getElementById('creditError');
+const creditAdd = manualSection.querySelector('[data-credit="add"]');
+const creditRemove = manualSection.querySelector('[data-credit="remove"]');
+let creditEditor = null;
+
+function renderManualCredits(rows, provider) {
+  if (creditEditor && creditEditor.provider !== provider) closeCreditForm(false);
+  const now = Date.now();
+  const count = rows.reduce((sum, row) => sum + (row.expiresAt > now ? row.count : 0), 0);
+  document.getElementById('manualTitle').textContent = T('manualCreditTitle');
+  document.getElementById('manualTotal').textContent = rows.length ? T('manualCreditTotal', { n: count }) : '';
+  document.getElementById('creditQuantity').textContent = T('manualCreditQuantity');
+  document.getElementById('creditExpiry').textContent = T('manualCreditExpiry');
+  document.getElementById('creditNote').textContent = T('manualCreditNote');
+  creditAdd.textContent = '+ ' + T('manualCreditAdd');
+  creditRemove.textContent = T('manualCreditRemove');
+  creditForm.querySelector('[data-credit="save"]').textContent = T('manualCreditSave');
+  creditForm.querySelector('[data-credit="cancel"]').textContent = T('manualCreditCancel');
+  const date = new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const list = [...rows].sort((a, b) => Number(a.expiresAt <= now) - Number(b.expiresAt <= now));
+  updateHtml(document.getElementById('creditList'), list.map(({ count, expiresAt }) => {
+    const expired = expiresAt <= now;
+    const title = T('manualCreditCount', { n: count });
+    const time = T('expiresAt', { t: date.format(expiresAt) });
+    return `<div class="credit-row${expired ? ' expired' : ''}">
+      <div><strong>${escapeHtml(title)}</strong>${expired ? `<em>${escapeHtml(T('statusExpired'))}</em>` : ''}
+        <small>${escapeHtml(time)}</small></div>
+      <button type="button" data-credit="edit" data-expiry="${expiresAt}" aria-label="${escapeHtml([T('manualCreditEdit'), title, time].join(' '))}">${escapeHtml(T('manualCreditEdit'))}</button>
+    </div>`;
+  }).join(''));
+}
+
+function localMinute(date) {
+  return formatIsoDate(date) + 'T' + [date.getHours(), date.getMinutes()].map((v) => String(v).padStart(2, '0')).join(':');
+}
+
+function closeCreditForm(restore = true) {
+  creditEditor = null;
+  creditForm.hidden = true;
+  creditError.hidden = true;
+  creditAdd.disabled = false;
+  creditAdd.setAttribute('aria-expanded', 'false');
+  if (restore) creditAdd.focus({ preventScroll: true });
+  queuePanelHeightReport();
+}
+
+function openCreditForm(row) {
+  if (creditEditor?.saving) return;
+  creditEditor = { provider: currentProviderKey(), original: row?.expiresAt };
+  creditRemove.hidden = !row;
+  creditError.hidden = true;
+  creditForm.hidden = false;
+  creditForm.elements.count.value = row?.count || 1;
+  creditForm.elements.expiry.min = localMinute(new Date(Date.now() + 60_000));
+  creditForm.elements.expiry.value = row ? localMinute(new Date(row.expiresAt)) : '';
+  creditAdd.disabled = true;
+  creditAdd.setAttribute('aria-expanded', 'true');
+  creditForm.elements.count.focus({ preventScroll: true });
+  creditForm.elements.count.select();
+  creditForm.scrollIntoView({ block: 'nearest' });
+  queuePanelHeightReport();
+}
+
+async function saveCreditForm(remove = false) {
+  const editor = creditEditor;
+  if (!editor || editor.saving || editor.provider !== currentProviderKey()) return;
+  const count = creditForm.elements.count.valueAsNumber;
+  const date = new Date(creditForm.elements.expiry.value);
+  const expiresAt = date.getTime();
+  if (!remove && (!Number.isSafeInteger(count) || count < 1 || !(expiresAt > Date.now())
+    || localMinute(date) !== creditForm.elements.expiry.value)) {
+    creditError.textContent = T('manualCreditInvalid');
+    creditError.hidden = false;
+    queuePanelHeightReport();
+    return;
+  }
+  editor.saving = true;
+  const action = remove ? 'remove' : editor.original ? 'edit' : 'add';
+  try {
+    const manualCredits = await window.codexMeter.changeCredits({
+      action, provider: editor.provider, original: editor.original, count, expiresAt
+    });
+    if (creditEditor !== editor) return;
+    currentState = { ...currentState, manualCredits };
+    closeCreditForm();
+    renderVisibleContent(currentState, 'reset');
+  } catch {
+    if (creditEditor !== editor) return;
+    editor.saving = false;
+    creditError.textContent = T('manualCreditFailed');
+    creditError.hidden = false;
+    queuePanelHeightReport();
+  }
+}
+
+manualSection.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-credit]');
+  if (!button || creditEditor?.saving) return;
+  switch (button.dataset.credit) {
+    case 'add': openCreditForm(); break;
+    case 'edit': {
+      const row = currentState.manualCredits?.[currentProviderKey()]?.find((r) => r.expiresAt === Number(button.dataset.expiry));
+      if (row) openCreditForm(row);
+      break;
+    }
+    case 'remove': saveCreditForm(true); break;
+    case 'cancel': closeCreditForm(); break;
+  }
+});
+creditForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  saveCreditForm();
+});
+creditForm.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !creditEditor?.saving) closeCreditForm();
+});
 
 // 各额度窗口什么时候重置。数据来自官方用量接口，和雷达站无关，雷达连不上时照常显示。
 function resetScheduleTemplate(usageState, provider) {
@@ -3316,14 +3234,13 @@ function showChartTooltip(bar, event) {
   if (!els.chartTooltip || !bar?.isConnected) return;
   if (tooltipBar !== bar) {
     tooltipBar = bar;
-    els.chartTooltip.innerHTML = `
-    <strong>${escapeHtml(bar.dataset.title || bar.dataset.day || '-')}</strong>
-    <span>${escapeHtml(bar.dataset.tokens || '-')}</span>
-    ${bar.dataset.cost ? `<span>${escapeHtml(bar.dataset.cost)}</span>` : ''}
-    ${bar.dataset.cache ? `<span class="cache-hit-rate ${escapeHtml(bar.dataset.cacheTone || 'cache-hit-neutral')}">${escapeHtml(bar.dataset.cache)}</span>` : ''}
-    ${tokenModelTooltip(bar.dataset.models)}
-    <span>${escapeHtml(bar.dataset.threads || T('sessionsCount', { n: 0 }))}</span>
-    `;
+    const data = bar.dataset;
+    let models = [];
+    try { models = JSON.parse(data.models || '[]'); } catch { /* 没有模型明细 */ }
+    els.chartTooltip.innerHTML = CARDS.tokenTooltipHtml({
+      lang, title: data.title || data.day, used: data.tokens, io: data.cost,
+      cache: data.cache, tone: data.cacheTone, models, meta: data.threads
+    });
     els.chartTooltip.classList.add('visible');
     tooltipSize = els.chartTooltip.getBoundingClientRect();
   }
@@ -3337,39 +3254,6 @@ function showChartTooltip(bar, event) {
     const y = Math.max(margin, Math.min(window.innerHeight - tooltipSize.height - margin, tooltipPointer.y - tooltipSize.height - 12));
     els.chartTooltip.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
   });
-}
-
-function tokenModelTooltip(serializedModels) {
-  let models = [];
-  try {
-    const parsed = JSON.parse(serializedModels || '[]');
-    models = Array.isArray(parsed) ? parsed : [];
-  } catch {
-    models = [];
-  }
-  if (!models.length) return '';
-
-  const sortedModels = models.slice().sort((left, right) => tokenModelValue(right) - tokenModelValue(left));
-  const total = sortedModels.reduce((sum, model) => sum + tokenModelValue(model), 0);
-  const rows = sortedModels.map((model, index) => {
-    const value = tokenModelValue(model);
-    const share = total > 0 ? `${((value / total) * 100).toFixed(value / total >= 0.1 ? 0 : 1)}%` : '-';
-    return `
-      <span class="chart-tooltip-model-row">
-        <i class="chart-tooltip-model-dot ${model?.slot !== undefined ? `series-${escapeHtml(String(model.slot))}` : `tone-${index % 5}`}" aria-hidden="true"></i>
-        <em>${escapeHtml(formatModelName(model?.model || '-'))}</em>
-        <small>${escapeHtml(share)}</small>
-        <b>${escapeHtml(formatTokenCount(value))}</b>
-      </span>
-    `;
-  }).join('');
-
-  return `
-    <div class="chart-tooltip-models">
-      <strong>${escapeHtml(T('modelsUsed'))}</strong>
-      ${rows}
-    </div>
-  `;
 }
 
 function tokenModelValue(model) {

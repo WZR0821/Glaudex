@@ -33,7 +33,7 @@ const RADAR_SUBTABS = ['intelligence', 'quota'];
 const NAV_CAPTURES = [
   ...Object.entries(PLATFORM_TABS).flatMap(([id, tabs]) => (tabs.length ? tabs : ['usage']).map((view) => `${id}-${view}`)),
   'codex-radar-model-open',
-  'codex-radar-quota',
+  'codex-radar-quota', 'tip-week', 'tip-month', 'tip-year',
   ...MAIN_PLATFORMS.map((id) => `${id}-narrow`)
 ];
 const FULL_CAPTURES = [
@@ -365,6 +365,40 @@ async function navigationCheck(state) {
     await selectPlatform(id, `${id}: select platform (320×568)`);
     await capture(`${id}-narrow`, { singleScreen: true });
   }
+  if (enabled.includes('codex')) {
+    await selectPlatform('codex');
+    for (const [range, selector] of [['week', '.week-col.active'], ['month', '.heat-cell.active'], ['year', '.line-col.active']]) {
+      await click(`tip-${range}: range`, `[data-token-range="${range}"]`, { wait: 480 });
+      const opened = await evaluate(`(() => {
+        const target = document.querySelector('${selector}'.replace('.active', ':not(.active):not(.is-uncovered)'))
+          || document.querySelector('${selector}');
+        const dot = target.querySelector('.line-dot');
+        const box = (dot?.getClientRects().length ? dot : target).getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        if (!hit || !target.contains(hit)) return false;
+        hit.click();
+        return true;
+      })()`);
+      if (!opened) throw new QaStepError(current.step, selector, 'chart mark is not tappable');
+      await delay(350);
+      const visible = await evaluate(`(() => {
+        const tip = document.getElementById('tokenTip');
+        const box = tip.getBoundingClientRect();
+        const cell = document.querySelector('[aria-describedby="tokenTip"]');
+        if (!cell || !tip.querySelector('.cache-hit-rate') || tip.hidden) return false;
+        const anchor = (cell.querySelector('.line-dot') || cell).getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= innerHeight && box.width > 0
+          && (anchor.top >= box.bottom || anchor.bottom <= box.top);
+      })()`);
+      if (!visible) throw new QaStepError(current.step, selector, 'missing, clipped or overlapping tooltip');
+      await capture(`tip-${range}`);
+      await click(`tip-${range}: close`, selector);
+      if (!await evaluate('document.getElementById("tokenTip").hidden')) {
+        throw new QaStepError(current.step, selector, 'second tap did not dismiss tooltip');
+      }
+    }
+    await click('restore month range', '[data-token-range="month"]', { wait: 300 });
+  }
   console.log(`navigation: ${enabled.map((id) => `${id}[${(PLATFORM_TABS[id].length ? PLATFORM_TABS[id] : ['usage']).join('/')}]`).join(' ')}`);
 }
 
@@ -381,6 +415,7 @@ async function fullFlow() {
   await evaluate(`(() => {
     const cols = document.querySelectorAll('.week-col');
     cols[cols.length - 3]?.click();
+    document.body.click();
     const more = document.querySelector('.token-more');
     if (more) more.open = true;
   })()`);
@@ -487,6 +522,7 @@ async function fullFlow() {
   const bucketDetail = await evaluate(`(() => {
     const cols = document.querySelectorAll('.week-col');
     cols[cols.length - 3]?.click();
+    document.body.click();
     const more = document.querySelector('.token-more');
     if (more) more.open = true;
     return {
@@ -532,6 +568,7 @@ async function fullFlow() {
   const claudeHours = await evaluate(`(() => {
     const cells = document.querySelectorAll('.heat-cell');
     cells[cells.length - 1]?.click();
+    document.body.click();
     const more = document.querySelector('.token-more');
     if (more) more.open = true;
     const strip = document.querySelector('.hours-strip');
