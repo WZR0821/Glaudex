@@ -28,6 +28,10 @@
 
   function windowDurationMs(key, provider) {
     if (key === 'five') return FIVE_HOUR_MS;
+    if (key === 'week' && provider === 'deepseek') {
+      const now = new Date();
+      return new Date(now.getFullYear(), now.getMonth() + 1, 1) - new Date(now.getFullYear(), now.getMonth(), 1);
+    }
     if (key === 'week') return WEEK_MS;
     // Claude 的额外窗口都是按模型划分的周限额（limits[] 里的 weekly_scoped）。
     if (provider === 'claude' && String(key).startsWith('extra:')) return WEEK_MS;

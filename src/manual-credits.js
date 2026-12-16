@@ -1,7 +1,7 @@
 'use strict';
 
 // 本机备忘和官方重置卡分开保存。同一平台、同一分钟到期的记录合成一批。
-const PROVIDERS = ['codex', 'claude', 'antigravity'];
+const { MANUAL_CREDIT_PROVIDER_IDS: PROVIDERS } = require('./provider-config');
 
 function validCount(count) {
   return Number.isSafeInteger(count) && count > 0;

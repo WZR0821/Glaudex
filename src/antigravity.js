@@ -540,8 +540,7 @@ async function refreshAntigravityOAuth(refreshToken, {
   // 装的 Antigravity 里找不到客户端：等同于没装，按「没在运行」报。
   if (!pairs.length) throw codedError('antigravity-not-running');
   const known = oauthWorkingPair && pairs.find((pair) => pairKey(pair) === oauthWorkingPair);
-  // 已知能用的那对被拒，说明是令牌本身失效，不必再试别的组合。
-  const ordered = known ? [known] : pairs;
+  const ordered = known ? [known, ...pairs.filter(pair => pair !== known)] : pairs;
   for (const pair of ordered) {
     const form = new URLSearchParams({
       client_id: pair.id,
@@ -663,6 +662,7 @@ async function readAntigravityUsageFromCloud({
 }
 
 function clearAntigravityCloudTokenCache() {
+  oauthWorkingPair = oauthFailure = null;
   lastCloudPlan = null;
   cloudTokenCache = null;
 }
@@ -995,7 +995,7 @@ async function withSnapshot(file, tmpDir, read) {
     } catch {
       // 没有 -wal：数据都在主文件里。
     }
-    return read(copy);
+    return await read(copy);
   } finally {
     await Promise.all([copy, `${copy}-wal`, `${copy}-shm`].map((item) => fs.rm(item, { force: true }).catch(() => {})));
   }
@@ -1007,7 +1007,8 @@ function queryAll(DatabaseSync, file, statements) {
     return statements.map((sql) => {
       try {
         return db.prepare(sql).all();
-      } catch {
+      } catch (error) {
+        if (!/no such table/i.test(error.message)) throw error;
         return [];
       }
     });
@@ -1110,7 +1111,10 @@ function createAntigravityActivityReader({
         onReadError?.(error);
         continue;
       }
-      if (sinceTs && signature.mtimeMs < sinceTs) continue;
+      if (sinceTs && signature.mtimeMs < sinceTs) {
+        conversationCache.delete(file);
+        continue;
+      }
       const sessionId = path.basename(file, '.db');
       const cwd = workspaces.get(sessionId) || null;
       let cached = conversationCache.get(file);

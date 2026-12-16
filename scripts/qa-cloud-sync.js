@@ -108,7 +108,7 @@ app.whenReady().then(async () => {
 
     const pairingCode = createPairingCode(credentials);
     await window.loadURL('about:blank');
-    await window.loadURL(`${baseUrl}/mobile/#pair=${encodeURIComponent(pairingCode)}`);
+    await window.loadURL(`${baseUrl}/mobile#pair=${encodeURIComponent(pairingCode)}`);
     await waitForReady(window);
     await new Promise((resolve) => setTimeout(resolve, 720));
 
@@ -149,7 +149,29 @@ app.whenReady().then(async () => {
         return ok && tip.hidden;
       })()`);
       if (!opened) throw new Error(`cloud chart tooltip failed: ${range}`);
+      await new Promise((resolve) => setTimeout(resolve, 410));
+      await require('./qa-chart-touch').checkChartDrag(window, range, cell);
     }
+
+    // 另一份格式正确但无法解密的恢复码，不应覆盖手机此前可用的配对。
+    const invalid = createPairingCode({ ...createCredentials(), accountId: credentials.accountId });
+    await window.loadURL('about:blank');
+    await window.loadURL(`${baseUrl}/mobile/#pair=${encodeURIComponent(invalid)}`);
+    await waitForPairingGate(window);
+    if (await window.webContents.executeJavaScript('Boolean(location.hash)')) throw new Error('pairing fragment retained');
+    await window.loadURL('about:blank');
+    await window.loadURL(`${baseUrl}/mobile/`);
+    await waitForReady(window);
+    const previousPairing = await window.webContents.executeJavaScript(`
+      document.body.classList.contains('ready') && document.getElementById('pairingGate').hidden
+    `);
+    if (!previousPairing) throw new Error('failed pairing replaced the working credentials');
+    await window.webContents.executeJavaScript(`window.confirm = () => true; document.getElementById('syncDeviceButton').click()`);
+    await waitForPairingGate(window);
+    await window.loadURL('about:blank');
+    await window.loadURL(`${baseUrl}/mobile/`);
+    await waitForPairingGate(window);
+    console.log('cloud QA passed: pairing, reload, touch tracking, failed pairing recovery, unpair');
   } finally {
     window.destroy();
     await fetch(endpoint, { method: 'DELETE', headers: { Authorization: authorization } }).catch(() => {});

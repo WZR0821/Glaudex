@@ -139,8 +139,8 @@ function normalizeClaudeOfficialUsage(raw, { planType = null } = {}) {
   const shares = Array.isArray(raw?.weekly_scoped_shares) ? raw.weekly_scoped_shares : [];
   const rawLimits = Array.isArray(raw?.limits) ? raw.limits : [];
   for (const share of shares) {
-    const index = Number(share?.limit_index);
-    const limit = Number.isInteger(index) ? rawLimits[index] : null;
+    const index = share?.limit_index;
+    const limit = Number.isInteger(index) && index >= 0 ? rawLimits[index] : null;
     const allowance = finitePercent(share?.allowance_percent_of_weekly);
     if (!limit || typeof limit !== 'object' || limit.kind !== 'weekly_scoped' || !(allowance > 0)) continue;
     const name = scopedLimitName(limit).toLowerCase();

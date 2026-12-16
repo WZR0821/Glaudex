@@ -1,3 +1,4 @@
+const { PROVIDERS, sliceFor } = require('./provider-config');
 const crypto = require('crypto');
 const { normalizeBatches } = require('./manual-credits');
 const http = require('http');
@@ -39,19 +40,20 @@ function createAccessToken() {
 function findPreferredLanAddress(networkInterfaces) {
   const candidates = [];
   for (const [name, entries] of Object.entries(networkInterfaces || {})) {
+    // 同一 Wi-Fi 的二维码不能退回 VPN 接口或 Tailscale 的 CGNAT 地址。
+    if (/^(?:utun|tailscale|tun|tap|wg)\d*$/i.test(name)) continue;
     for (const entry of entries || []) {
       const family = entry.family === 4 ? 'IPv4' : entry.family;
       const address = String(entry.address || '');
-      if (family !== 'IPv4' || entry.internal || !address || address.startsWith('169.254.')) continue;
+      if (family !== 'IPv4' || entry.internal || !address || address.startsWith('169.254.')
+        || /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(address)) continue;
       const interfaceRank = name === 'en0'
         ? 0
         : /^en\d+$/.test(name)
           ? 1
           : /^bridge\d+$/.test(name)
             ? 2
-            : /^utun\d+$/.test(name)
-              ? 5
-              : 3;
+            : 3;
       const privateRank = /^(10\.|192\.168\.)/.test(address)
         || /^172\.(1[6-9]|2\d|3[01])\./.test(address)
         ? 0
@@ -110,6 +112,10 @@ function sanitizeUsageSlice(slice) {
     retryAt: safeNumber(slice?.retryAt),
     data: data ? {
       fiveHourUnlimited: Boolean(data.fiveHourUnlimited),
+      ...(data.balance ? { balance: {
+        currency: data.balance.currency === 'USD' ? 'USD' : 'CNY', total: safeNumber(data.balance.total),
+        granted: safeNumber(data.balance.granted), toppedUp: safeNumber(data.balance.toppedUp)
+      }, limitReached: Boolean(data.limitReached) } : {}),
       planType: data.planType ? String(data.planType) : null,
       primaryWindow: sanitizeWindow(data.primaryWindow),
       secondaryWindow: sanitizeWindow(data.secondaryWindow),
@@ -162,6 +168,7 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 function sanitizeDayModels(models) {
   return Array.isArray(models) ? models.map((model) => ({
     model: String(model?.model || ''),
+    ...(model?.costUsd !== undefined ? { costUsd: safeNumber(model.costUsd) } : {}),
     value: safeNumber(model?.value ?? model?.tokens ?? model?.weighted) || 0
   })).filter((model) => model.model) : [];
 }
@@ -183,6 +190,8 @@ function sanitizeEstimates(day) {
     out.costUsdHigh = safeNumber(day.costUsdHigh) || 0;
   }
   if (day?.estimated) out.estimated = true;
+  const work = safeNumber(day?.chatWorkEstimate?.tokens);
+  if (work > 0) out.chatWorkTokens = work;
   const cloudPoints = safeNumber(day?.coworkEstimate?.points);
   if (cloudPoints > 0) out.cloudPoints = cloudPoints;
   const points = safeNumber(day?.pendingCloudPoints);
@@ -310,8 +319,15 @@ function sanitizeActivitySlice(slice) {
         week: sanitizeActivityWindow(data.windows.week),
         extras: sanitizeExtraActivityWindows(data.windows.extras)
       } : null,
+      ...(data.codexDays ? { codexDays: Object.fromEntries(Object.entries(data.codexDays)
+        .filter(([date, rows]) => ISO_DAY.test(date) && Array.isArray(rows)).sort(([a], [b]) => a.localeCompare(b)).slice(-30)
+        .map(([date, rows]) => [date, rows.map(row => ({
+          model: String(row?.model || '?').slice(0, 96), share: safeNumber(row?.share)
+        }))])) } : {}),
       days: Array.isArray(data.days) ? data.days.slice(-30).map(sanitizeActivityDay) : [],
       history: sanitizeActivityHistory(data.history),
+      ...(Number.isInteger(data.scanProgress?.done) && data.scanProgress.total > 0
+        ? { scanProgress: { done: data.scanProgress.done, total: Number(data.scanProgress.total) } } : {}),
       weeklyReport: sanitizeWeeklyReport(data.weeklyReport),
       fiveHourWindows: sanitizeFiveHourWindows(data.fiveHourWindows),
       fiveHourUnlimited: Boolean(data.fiveHourUnlimited),
@@ -329,7 +345,7 @@ function sanitizeModelColors(value) {
     if (count >= 400) break;
     if (!entry || typeof entry !== 'object') continue;
     const name = String(key).slice(0, 120);
-    const family = ['gpt', 'claude', 'google', 'misc'].includes(entry.family) ? entry.family : null;
+    const family = ['misc', ...PROVIDERS.map(p => p.colorFamily)].includes(entry.family) ? entry.family : null;
     if (!name || !family) continue;
     const main = entry.main === true && family !== 'misc';
     const shade = Number(entry.shade);
@@ -366,8 +382,22 @@ function sanitizeActivityWindow(windowValue) {
     ioTokens: safeNumber(windowValue.ioTokens) || 0,
     inputTokens: safeNumber(windowValue.inputTokens),
     cachedInputTokens: safeNumber(windowValue.cachedInputTokens),
+    requests: safeNumber(windowValue.requests) || 0,
     threads: safeNumber(windowValue.threads) || 0
   };
+  const breakdown = windowValue.codexBreakdown;
+  if (Array.isArray(breakdown?.rows)) {
+    sanitized.codexBreakdown = {
+      startAt: safeNumber(breakdown.startAt),
+      pending: safeNumber(breakdown.pending) || 0,
+      unavailable: Boolean(breakdown.unavailable),
+      rows: breakdown.rows.map(row => ({
+        model: String(row?.model || '?').slice(0, 96),
+        points: safeNumber(row?.points),
+        tokens: safeNumber(row?.tokens)
+      }))
+    };
+  }
   const attribution = sanitizeAttribution(windowValue.attribution);
   if (attribution) sanitized.attribution = attribution;
   return sanitized;
@@ -550,46 +580,16 @@ function createMobilePayload(state) {
   const providers = {};
   const enabled = Array.isArray(state?.enabledProviders) ? state.enabledProviders : ['codex'];
 
-  if (enabled.includes('codex')) {
-    providers.codex = {
-      manualCredits: normalizeBatches(state.manualCredits?.codex),
-      label: 'GPT',
-      usage: sanitizeUsageSlice(state.usage),
-      activity: sanitizeActivitySlice(state.tokenActivity),
-      radar: sanitizeRadarSlice(state.radar, 'codex'),
-      history: sanitizeHistory(state, 'codex'),
-      serviceStatus: sanitizeServiceStatus(state.codexStatus)
-    };
-  }
-  if (enabled.includes('claude')) {
-    providers.claude = {
-      manualCredits: normalizeBatches(state.manualCredits?.claude),
-      label: 'Claude',
-      usage: sanitizeUsageSlice(state.claudeUsage),
-      activity: sanitizeActivitySlice(state.claudeActivity),
-      radar: sanitizeRadarSlice(state.claudeRadar, 'claude'),
-      history: sanitizeHistory(state, 'claude'),
-      serviceStatus: sanitizeServiceStatus(state.claudeStatus)
-    };
-  }
-  if (enabled.includes('antigravity')) {
-    providers.antigravity = {
-      manualCredits: normalizeBatches(state.manualCredits?.antigravity),
-      label: 'Google',
-      usage: sanitizeUsageSlice(state.antigravityUsage),
-      activity: sanitizeActivitySlice(state.antigravityActivity),
-      radar: null,
-      history: sanitizeHistory(state, 'antigravity'),
-      serviceStatus: null
-    };
-  }
-  for (const provider of ['kimi', 'glm', 'qwen']) {
-    if (!enabled.includes(provider)) continue;
-    providers[provider] = {
-      label: provider === 'kimi' ? 'Kimi' : provider === 'glm' ? 'GLM' : 'Qwen',
-      usage: sanitizeUsageSlice(state[`${provider}Usage`]),
-      activity: null,
-      radar: null
+  for (const { id, switchLabel, capabilities } of PROVIDERS) {
+    if (!enabled.includes(id)) continue;
+    providers[id] = {
+      label: switchLabel, capabilities,
+      manualCredits: normalizeBatches(state.manualCredits?.[id]),
+      usage: sanitizeUsageSlice(sliceFor(state, id, 'usage')),
+      activity: capabilities.localActivity ? sanitizeActivitySlice(sliceFor(state, id, 'activity')) : null,
+      radar: capabilities.radar || id === 'claude' ? sanitizeRadarSlice(sliceFor(state, id, 'radar'), id) : null,
+      history: capabilities.usageHistory ? sanitizeHistory(state, id) : null,
+      serviceStatus: capabilities.serviceStatus ? sanitizeServiceStatus(sliceFor(state, id, 'status')) : null
     };
   }
 
@@ -669,7 +669,7 @@ function extractToken(request) {
 // 经反向代理（Tailscale Serve 等）转来的请求会带这些头；「仅本机」时拒绝。
 function isProxiedRequest(request) {
   const headers = request.headers || {};
-  return Boolean(headers['x-forwarded-for'] || headers['x-forwarded-host'] || headers['tailscale-user-login']);
+  return Boolean(headers['x-forwarded-for'] || headers['x-forwarded-host'] || headers['tailscale-user-login'] || headers['tailscale-user-name'] || headers.forwarded || headers['x-real-ip'] || headers.via);
 }
 
 function sendJson(response, statusCode, body) {
@@ -689,7 +689,7 @@ function createMobileManifest(accessToken = '') {
   return {
     name: 'Glaudex Mobile',
     short_name: 'AI 用量',
-    description: 'Secure mobile view for GPT and Claude usage.',
+    description: 'Local coding activity, quotas and balances.',
     id: '/mobile/',
     start_url: startUrl,
     scope: '/mobile/',
@@ -735,7 +735,7 @@ function createMobileServer({
       }
       response.writeHead(200, {
         'Cache-Control': ['.html', '.css', '.js', '.webmanifest'].includes(extension)
-          ? 'no-cache'
+          ? (extension === '.html' ? 'no-store' : 'no-cache')
           : 'public, max-age=3600',
         'Content-Security-Policy': "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'",
         'Content-Type': CONTENT_TYPES[extension] || 'application/octet-stream',
@@ -751,13 +751,20 @@ function createMobileServer({
   }
 
   async function handleRequest(request, response) {
-    const url = new URL(request.url || '/', `http://${host}`);
+    const url = new URL(request.url || '/', 'http://localhost');
+    const origin = request.headers.origin;
+    const site = request.headers['sec-fetch-site'];
+    const authority = request.headers.host;
+    if ((site && !['same-origin', 'none'].includes(site)) ||
+        (origin && !['http://' + authority, 'https://' + authority].includes(origin))) {
+      return sendJson(response, 403, { error: 'origin' });
+    }
     if (rejectProxied && isProxiedRequest(request)) {
       sendJson(response, 403, { error: 'local_only' });
       return;
     }
-    if (request.method === 'GET' && url.pathname === '/') {
-      response.writeHead(302, { Location: '/mobile/' });
+    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/mobile')) {
+      response.writeHead(302, { Location: '/mobile/' + url.search, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
       response.end();
       return;
     }
@@ -814,6 +821,8 @@ function createMobileServer({
       return;
     }
     if (request.method === 'GET' && url.pathname === '/api/events') {
+      if (eventClients.size >= 20) return sendJson(response, 429, { error: 'too_many_clients' });
+      response.on('error', () => eventClients.delete(response));
       response.writeHead(200, {
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
@@ -842,21 +851,30 @@ function createMobileServer({
   return {
     async start() {
       if (server) return address;
-      server = http.createServer((request, response) => {
+      const candidate = http.createServer((request, response) => {
         handleRequest(request, response).catch(() => {
           if (!response.headersSent) sendJson(response, 500, { error: 'internal_error' });
           else response.end();
         });
       });
-      server.keepAliveTimeout = 65_000;
-      address = await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(port, host, () => resolve(server.address()));
-      });
+      candidate.keepAliveTimeout = 65_000;
+      try {
+        address = await new Promise((resolve, reject) => {
+          candidate.once('error', reject);
+          candidate.listen(port, host, () => {
+            candidate.off('error', reject);
+            resolve(candidate.address());
+          });
+        });
+        server = candidate;
+      } catch (error) {
+        candidate.close();
+        throw error;
+      }
       heartbeatTimer = setInterval(() => {
         for (const response of eventClients) {
           try {
-            response.write(': keepalive\n\n');
+            response.write('event: heartbeat\ndata: ok\n\n');
           } catch {
             eventClients.delete(response);
           }
@@ -871,7 +889,10 @@ function createMobileServer({
       heartbeatTimer = null;
       for (const response of eventClients) response.end();
       eventClients.clear();
-      await new Promise((resolve) => server.close(resolve));
+      const closing = new Promise((resolve) => server.close(resolve));
+      server.closeIdleConnections?.();
+      server.closeAllConnections?.();
+      await closing;
       server = null;
       address = null;
     },
@@ -903,7 +924,8 @@ const TRANSIENT_SLICE_STATUSES = new Set(['refreshing', 'loading']);
 function mobilePayloadSignature(payload) {
   return JSON.stringify(payload, (key, value) => {
     // 历史每次刷新都会多一个点；数字没变时靠心跳顺带更新，不单独触发上传。
-    if (key === 'serverTime' || key === 'fetchedAt' || key === 'generatedAt' || key === 'sync' || key === 'history') return undefined;
+    if (key === 'serverTime' || key === 'fetchedAt' || key === 'generatedAt' || key === 'sync') return undefined;
+    if (key === 'history' && (value == null || (typeof value === 'object' && ('day' in value || 'week' in value) && !Array.isArray(value.days)))) return undefined;
     if (key === 'status' && TRANSIENT_SLICE_STATUSES.has(value)) return 'ok';
     return value;
   });

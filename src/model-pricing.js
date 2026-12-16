@@ -28,6 +28,13 @@ function openai(input, cachedInput, output) {
 
 // 顺序有意义：更具体的型号写在前面。
 const MODEL_PRICES = [
+  // USD per million, reference rates. DeepSeek uses peak prices, not invoice totals.
+  [/^deepseek-(?:v4(?:\.1)?-)?flash(?:-|$)/i, openai(0.30, 0.006, 1.20)],
+  [/^deepseek-v4-pro(?:-|$)/i, openai(1.32, 0.044, 3.96)],
+  [/^kimi-k2\.5(?:-|$)/i, openai(0.60, 0.10, 3)],
+  [/^kimi-k2(?:-0711-preview|-0905-preview)?$/i, openai(0.60, 0.15, 2.50)],
+  [/^glm-4\.7$/i, openai(0.60, 0.11, 2.20)],
+  [/^minimax-m2\.5$/i, { ...openai(0.30, 0.03, 1.20), cacheWrite5m: 0.375 }],
   [/^claude-(fable|mythos)-5-2/i, claude(8, 40, 0.025)],
   [/^claude-(fable|mythos)-5-1/i, claude(10, 50, 0.025)],
   [/^claude-(fable|mythos)-5(?!-\d)/i, claude(10, 50, 0.1)],
@@ -203,9 +210,9 @@ function entryCostUsd(entry) {
 
 // ---- LiteLLM 价格表 ----
 
-const LITELLM_PROVIDERS = new Set(['anthropic', 'openai']);
+const LITELLM_PROVIDERS = new Set(['anthropic', 'openai', 'deepseek', 'moonshot', 'zai', 'dashscope', 'qwencloud', 'minimax']);
 const LITELLM_MODES = new Set(['chat', 'responses']);
-const LITELLM_NAME = /^(claude|gpt|o\d|codex|chatgpt)[\w.-]*$/i;
+const LITELLM_NAME = /^(claude|gpt|o\d|codex|chatgpt|kimi|moonshot|deepseek|glm|qwen|qwq|minimax|abab)[\w.-]*$/i;
 
 function perMillion(value) {
   const number = Number(value);
@@ -263,7 +270,10 @@ function normalizeLiteLlmTable(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const models = {};
   const entries = {};
-  for (const [name, entry] of Object.entries(raw)) {
+  for (const [fullName, entry] of Object.entries(raw)) {
+    const name = fullName.replace(/^(moonshot|deepseek|zai|dashscope|qwencloud|minimax)\//i, '');
+    if (name !== fullName && !name.toLowerCase().startsWith(({ moonshot: 'kimi', zai: 'glm', dashscope: 'qwen',
+      qwencloud: 'qwen', minimax: 'minimax', deepseek: 'deepseek' })[entry?.litellm_provider])) continue;
     if (!entry || typeof entry !== 'object' || !LITELLM_NAME.test(name)) continue;
     if (!LITELLM_PROVIDERS.has(entry.litellm_provider)) continue;
     if (entry.mode && !LITELLM_MODES.has(entry.mode)) continue;
@@ -274,7 +284,7 @@ function normalizeLiteLlmTable(raw) {
     for (const [key, value] of Object.entries(entry)) {
       if (key === 'litellm_provider' || key === 'mode' || /_cost(?:_|$)/.test(key)) kept[key] = value;
     }
-    entries[name] = kept;
+    entries[fullName] = kept;
   }
   return Object.keys(models).length ? { models, entries } : null;
 }

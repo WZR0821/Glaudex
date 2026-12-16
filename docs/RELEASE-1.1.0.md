@@ -1,40 +1,9 @@
 # Codex Menu Meter 1.1.0
 
-> [!IMPORTANT]
-> **本 APP 由 Claude Fable 5.2 及 GPT6 Astra 开发完成。**
+Jerry Wong · Developed by Claude Fable 5.2 and GPT6 Astra
 
-开发者：**Jerry Wong** · 版本日期：**2026-11-21**
+This development build added a seven-day stacked bar chart and retained the thirty-day calendar with square cells. The app remembers the selected range. The three most-used models receive individual colors and the remaining activity is grouped together. Claude’s Fable allowance appears inside the weekly card. Desktop and phone use the same layout.
 
-本次给 Token 活动加了「近 7 天」视图，并把 Claude 的 Fable 周限额并进「一周」额度卡。桌面面板和手机页面同步更新，样子一致。
+These changes shipped in [1.1.1](RELEASE-1.1.1.md).
 
-## 主要更新
-
-- **Token 活动 7 天 / 30 天切换**：标题右侧的按钮可以直接切换，选择会记在本机。
-  - 30 天仍是日历格子，格子改成正方形。
-  - 7 天是直方图，每天一根柱子，按模型分段上色：近 7 天用量前三的模型各用一种颜色，其余模型和没记型号的用量归为灰色「其他」。上方有图例。
-  - 桌面悬停柱子会显示当天按模型的拆分；手机点柱子，「统计详情」里会列出当天各模型的占比和用量。
-  - 两种视图占同一块区域，切换时卡片和面板尺寸不变。
-- **Fable 并进 Claude「一周」卡**：Claude 只有一项专项周限额时，不再在额度卡下面单独占一行。
-  - 大数字右侧显示 Fable 的剩余百分比，颜色和额度曲线里的 Fable 一致。
-  - 进度条分成上下两道，上面是一周，下面是 Fable。
-  - 桌面悬停可看 Fable 的重置时间和节奏；手机在「一周」卡的明细里看重置时间。
-  - GPT 和 Claude 的用量页因此一样高，切换平台时面板尺寸不变。
-- 型号写法统一：例如 `gpt-6.2-sol` 显示为「GPT-6.2 Sol」，`claude-opus-5-5` 显示为「Opus 5.5」。30 天视图的悬停提示也采用这种写法。
-
-## 下载与安装
-
-- Intel：`Codex-Menu-Meter-macOS26-Intel-1.1.0.dmg`
-- Apple Silicon（M 系列）：`Codex-Menu-Meter-macOS26-AppleSilicon-1.1.0.dmg`
-
-退出旧版后，把 DMG 里的应用拖进 Applications 覆盖安装，再重新打开。本机设置会保留。
-
-安装包使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时，可能需要在 macOS「隐私与安全性」里放行。
-
-## 验证情况
-
-- 108 项自动测试通过，JavaScript 语法检查通过。新增 7 项直方图计算测试，覆盖分色、分段、柱高和型号写法。手机服务测试也会检查新脚本能单独加载。
-- 用合成数据渲染了桌面面板：浅色和深色、GPT 和 Claude、7 天和 30 天都截图核对过。四种组合的面板都是同一高度。
-- 手机页面在 390×844、375×667、320×568 三档屏高下都检查过：7 天和 30 天都在一屏内，而且两种视图一样高。
-- 只在 Intel Mac 上打包和安装过。Fable 并进「一周」卡的样子只用合成数据核对过，还没有用真实账号数据截图。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-1.1.0.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

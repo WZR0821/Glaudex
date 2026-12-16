@@ -14,8 +14,10 @@ const TEXT = {
     pairingSubmit: '连接',
     pairingNote: '密钥只保存在这个浏览器中',
     pairingInvalid: '恢复码无效，请从电脑端重新复制',
+    pairingMemoryOnly: '此浏览器无法保存配对，关闭后请重新扫码',
     pairingFailed: '连接失败，请稍后重试',
     unpair: '解除此设备',
+    unpairFailed: '无法清除配对，请在浏览器设置中清除此网站的数据。',
     unpairConfirm: '解除后需要重新扫描二维码才能查看。确定继续吗？',
     usage: '用量',
     radar: '雷达',
@@ -227,8 +229,10 @@ const TEXT = {
     pairingSubmit: 'Connect',
     pairingNote: 'The key stays in this browser only',
     pairingInvalid: 'Invalid recovery code. Copy a new one from the Mac.',
+    pairingMemoryOnly: 'Pairing is temporary. Scan again after closing this browser.',
     pairingFailed: 'Unable to connect. Try again shortly.',
     unpair: 'Unpair this device',
+    unpairFailed: 'Could not remove pairing. Clear this site’s data in your browser settings.',
     unpairConfirm: 'You will need to scan the QR code again. Continue?',
     usage: 'Usage',
     radar: 'Radar',
@@ -438,8 +442,10 @@ const TEXT = {
     pairingSubmit: '接続',
     pairingNote: 'キーはこのブラウザ内だけに保存されます',
     pairingInvalid: '復旧コードが無効です。Macから再度コピーしてください。',
+    pairingMemoryOnly: 'ペアリングを保存できません。次回は再度スキャンしてください。',
     pairingFailed: '接続できません。しばらくしてから再試行してください。',
     unpair: 'この端末の連携を解除',
+    unpairFailed: 'ペアリングを解除できません。ブラウザでこのサイトのデータを消去してください。',
     unpairConfirm: '再度QRコードの読み取りが必要になります。続行しますか？',
     usage: '使用量',
     radar: 'レーダー',
@@ -860,11 +866,12 @@ function readAccessToken() {
   const hashToken = rawHash && !rawHash.includes('=') ? rawHash : '';
   const urlToken = queryToken || hashToken;
   if (urlToken) {
-    localStorage.setItem('cmm-mobile-token', urlToken);
+    try { localStorage.setItem('cmm-mobile-token', urlToken); } catch { /* 无痕页面中仍可用当前链接 */ }
     const manifest = document.querySelector('link[rel="manifest"]');
     if (manifest) manifest.href = `/mobile/manifest.webmanifest?token=${encodeURIComponent(urlToken)}`;
   }
-  return urlToken || localStorage.getItem('cmm-mobile-token') || '';
+  if (urlToken) return urlToken;
+  try { return localStorage.getItem('cmm-mobile-token') || ''; } catch { return ''; }
 }
 
 function renderPairingText(messageKey = 'pairingNote', error = false) {
@@ -878,6 +885,8 @@ function renderPairingText(messageKey = 'pairingNote', error = false) {
 }
 
 function showPairingGate(messageKey = 'pairingNote', error = false) {
+  clearInterval(syncPollTimer);
+  syncPollTimer = null;
   document.body.classList.add('unpaired');
   document.body.classList.remove('ready');
   els.pairingGate.hidden = false;
@@ -890,13 +899,25 @@ function hidePairingGate() {
   els.pairingNote.classList.remove('error');
 }
 
+// 换网后旧连接可能一直没有响应，不能让重连和刷新按钮无限等待。
+async function requestMobile(path, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const response = await fetch(path, { ...options, cache: 'no-store', signal: controller.signal });
+    if (response.status === 401) throw new Error('unauthorized');
+    if (response.status === 204 || response.status === 304) return { response };
+    if (!response.ok) throw new Error(`http_${response.status}`);
+    return { response, data: await response.json() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
-  const response = await fetch(path, { ...options, headers, cache: 'no-store' });
-  if (response.status === 401) throw new Error('unauthorized');
-  if (!response.ok) throw new Error(`http_${response.status}`);
-  return response.json();
+  return (await requestMobile(path, { ...options, headers })).data;
 }
 
 // 云端模式下，电脑每隔 heartbeatMs 至少上传一次（数据没变也传）。连续三次没等到，
@@ -922,91 +943,132 @@ function setConnection(connected) {
 
 // 用访问密钥换一个 HttpOnly Cookie。事件流（EventSource 不能带请求头）靠这个 Cookie 鉴权，
 // 密钥不进 URL，也就不会留在代理日志和浏览器历史里。
-async function ensureSession() {
-  if (!accessToken) return;
-  try {
-    await fetch('/api/session', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
-      cache: 'no-store'
-    });
-  } catch {
-    // 连不上时由调用方处理。
-  }
+let reconnecting = null;
+let lastStreamEvent = 0;
+
+function closeEvents() {
+  clearTimeout(reconnectTimer);
+  eventSource?.close();
+  eventSource = null;
+}
+
+function retryLocal() {
+  closeEvents();
+  if (!document.hidden) reconnectTimer = window.setTimeout(reconnectEvents, 5000);
 }
 
 function connectEvents() {
-  eventSource?.close();
-  clearTimeout(reconnectTimer);
-  eventSource = new EventSource('/api/events');
-  eventSource.addEventListener('state', (event) => {
+  closeEvents();
+  const stream = new EventSource('/api/events');
+  eventSource = stream;
+  lastStreamEvent = Date.now();
+  stream.addEventListener('heartbeat', () => {
+    if (stream === eventSource) lastStreamEvent = Date.now();
+  });
+  stream.addEventListener('state', (event) => {
+    if (stream !== eventSource) return;
     try {
       applyState(JSON.parse(event.data));
+      lastStreamEvent = Date.now();
       setConnection(true);
     } catch {
       setConnection(false);
+      retryLocal();
     }
   });
-  eventSource.onerror = () => {
+  stream.onerror = () => {
+    if (stream !== eventSource) return;
     setConnection(false);
-    eventSource?.close();
-    reconnectTimer = window.setTimeout(reconnectEvents, 5000);
+    retryLocal();
   };
 }
 
-// 事件流断了：先重新换 Cookie（可能被清掉了），再用访问密钥读一次状态。
-// 读到 401 说明电脑上换过访问密钥，停止重连并说明原因；以前会一直显示「Mac 已离线」、每 5 秒重试（2.1.0 修）。
-async function reconnectEvents() {
-  await ensureSession();
-  try {
-    applyState(await api('/api/state'));
-    setConnection(true);
-    connectEvents();
-  } catch (error) {
-    if (error.message === 'unauthorized') {
-      showAccessRevoked();
-      return;
+// iOS 从后台回来或 Tailscale 切换网络时，旧的 EventSource 可能仍显示 OPEN。
+function reconnectEvents() {
+  if (reconnecting) return reconnecting;
+  closeEvents();
+  reconnecting = (async () => {
+    try {
+      if (accessToken) {
+        await api('/api/session', { method: 'POST' });
+        const url = new URL(location.href);
+        url.searchParams.delete('token');
+        history.replaceState(null, '', url);
+      }
+      applyState(await api('/api/state'));
+      setConnection(true);
+      if (!document.hidden) connectEvents();
+    } catch (error) {
+      setConnection(false);
+      const revoked = error.message === 'unauthorized';
+      if (!currentState) {
+        const notice = empty(T(revoked ? 'unauthorized' : 'offline'));
+        for (const el of [els.quotaGrid, els.tokenCard, els.iqList, els.radarCard]) el.innerHTML = notice;
+      }
+      if (revoked) {
+        els.connectionLabel.textContent = T('keyInvalid');
+        showToast(T('unauthorized'));
+      } else retryLocal();
+    } finally {
+      reconnecting = null;
     }
-    setConnection(false);
-    reconnectTimer = window.setTimeout(reconnectEvents, 5000);
-  }
+  })();
+  return reconnecting;
 }
 
-function showAccessRevoked() {
-  setConnection(false);
-  els.connectionLabel.textContent = T('keyInvalid');
-  showToast(T('unauthorized'));
-}
-
-async function refreshCloudState() {
-  if (!syncCredentials) throw new Error('unpaired');
-  const { authToken } = await window.CMM_SYNC_CRYPTO.deriveMaterial(syncCredentials);
-  const headers = new Headers({ Authorization: `Bearer ${authToken}` });
-  if (syncEtag) headers.set('If-None-Match', syncEtag);
-  const response = await fetch(`/v1/snapshots/${encodeURIComponent(syncCredentials.accountId)}`, {
-    headers,
-    cache: 'no-store'
+let pendingSync = null;
+let persistPairing = false;
+function refreshCloudState() {
+  const credentials = syncCredentials;
+  if (!credentials) return Promise.reject(new Error('unpaired'));
+  if (pendingSync?.credentials === credentials) return pendingSync.promise;
+  const promise = fetchCloudState(credentials).finally(() => {
+    if (pendingSync?.promise === promise) pendingSync = null;
   });
-  if (response.status === 304) {
+  pendingSync = { credentials, promise };
+  return promise;
+}
+
+async function fetchCloudState(credentials, pairing = false) {
+  const { authToken } = await window.CMM_SYNC_CRYPTO.deriveMaterial(credentials);
+  const headers = new Headers({ Authorization: `Bearer ${authToken}` });
+  if (!pairing && syncEtag) headers.set('If-None-Match', syncEtag);
+  const { response, data: envelope } = await requestMobile(
+    `/v1/snapshots/${encodeURIComponent(credentials.accountId)}`, { headers }
+  );
+  if (!pairing && syncCredentials !== credentials) return null;
+  if (!pairing && response.status === 304) {
     setConnection(true);
     return currentState;
   }
-  if (response.status === 401) throw new Error('unauthorized');
-  if (!response.ok) throw new Error(`http_${response.status}`);
-  const envelope = await response.json();
-  const payload = await window.CMM_SYNC_CRYPTO.decryptPayload(envelope, syncCredentials);
+  const payload = await window.CMM_SYNC_CRYPTO.decryptPayload(envelope, credentials);
   if (Number(payload?.version) !== 1 || !payload?.providers) throw new Error('invalid_snapshot');
+  if (pairing) {
+    syncCredentials = credentials;
+    persistPairing = true;
+    syncUpdatedAt = null;
+  }
+  if (syncCredentials !== credentials || Number(envelope.updatedAt) < syncUpdatedAt) return null;
+  // 只有成功解密才能替换这台手机之前的配对。无法使用 IndexedDB 时仍显示本次读数。
+  if (persistPairing) {
+    try {
+      await writePrivateValue(SYNC_CREDENTIAL_KEY, credentials);
+      if (syncCredentials !== credentials) return null;
+      persistPairing = false;
+    } catch { showToast(T('pairingMemoryOnly')); }
+  }
+  if (syncCredentials !== credentials) return null;
   syncEtag = response.headers.get('etag') || '';
   syncUpdatedAt = Number(envelope.updatedAt) || null;
-  await writePrivateValue(SYNC_ENVELOPE_KEY, envelope);
   applyState(payload);
   hidePairingGate();
   setConnection(true);
+  if (!persistPairing) writePrivateValue(SYNC_ENVELOPE_KEY, envelope).catch(() => {});
   return payload;
 }
 
 async function applyCachedCloudState() {
-  const envelope = await readPrivateValue(SYNC_ENVELOPE_KEY);
+  const envelope = await readPrivateValue(SYNC_ENVELOPE_KEY).catch(() => null);
   if (!envelope || !syncCredentials) return false;
   try {
     const payload = await window.CMM_SYNC_CRYPTO.decryptPayload(envelope, syncCredentials);
@@ -1031,7 +1093,7 @@ async function loadCloudCredentials() {
   if (fragmentCode) {
     try {
       const credentials = window.CMM_SYNC_CRYPTO.parsePairingCode(fragmentCode);
-      await writePrivateValue(SYNC_CREDENTIAL_KEY, credentials);
+      persistPairing = true;
       clearPairingFragment();
       return credentials;
     } catch {
@@ -1040,7 +1102,7 @@ async function loadCloudCredentials() {
       return null;
     }
   }
-  return readPrivateValue(SYNC_CREDENTIAL_KEY);
+  return readPrivateValue(SYNC_CREDENTIAL_KEY).catch(() => null);
 }
 
 async function startCloudMode() {
@@ -1069,13 +1131,9 @@ async function submitPairingCode() {
   const value = els.pairingInput.value.trim();
   try {
     const credentials = window.CMM_SYNC_CRYPTO.parsePairingCode(value);
-    await writePrivateValue(SYNC_CREDENTIAL_KEY, credentials);
-    syncCredentials = credentials;
+    await fetchCloudState(credentials, true);
     els.pairingInput.value = '';
-    hidePairingGate();
-    els.connectionLabel.textContent = T('cloudConnecting');
     scheduleCloudPolling();
-    await refreshCloudState();
   } catch (error) {
     showPairingGate(
       error.message === 'invalid_pairing_code' ? 'pairingInvalid' : 'pairingFailed',
@@ -1089,11 +1147,17 @@ async function unpairCloudDevice() {
   clearInterval(syncPollTimer);
   syncPollTimer = null;
   syncCredentials = null;
+  persistPairing = false;
+  dismissTokenTip();
   syncEtag = '';
   syncUpdatedAt = null;
   currentState = null;
-  await clearPrivateValues();
-  showPairingGate();
+  try {
+    await clearPrivateValues();
+    showPairingGate();
+  } catch {
+    showPairingGate('unpairFailed', true);
+  }
 }
 
 function applyState(state) {
@@ -1159,6 +1223,7 @@ function renderProviders(providerIds) {
   els.providerSwitch.querySelectorAll('.provider-button').forEach((button) => {
     button.classList.toggle('active', button.dataset.provider === provider);
   });
+  CARDS.syncProviderStrip(els.providerSwitch, providerIds.length);
 }
 
 function render() {
@@ -1169,8 +1234,8 @@ function render() {
   // 附加平台（Kimi / GLM / Qwen）只有额度，没有本机 Token 记录和雷达：对应的区块收起来。
   const hasActivity = Boolean(providerData.activity);
   // 3.0.0 起视图是「用量 / 重置 / 雷达」（和桌面一致）：雷达只有 GPT 有，重置 GPT、Claude、Google 都有，附加平台只有用量。
-  const hasRadar = provider === 'codex' && Boolean(providerData.radar);
-  const hasReset = RESET_PROVIDERS.includes(provider) && Boolean(providerData.usage);
+  const hasRadar = (providerData.capabilities?.radar ?? (provider === 'codex')) && Boolean(providerData.radar);
+  const hasReset = (providerData.capabilities?.resetTab ?? hasActivity) && Boolean(providerData.usage);
   document.body.dataset.providerKind = hasActivity || hasRadar ? 'main' : 'extra';
   document.body.dataset.radar = hasRadar ? 'on' : 'off';
   document.body.dataset.reset = hasReset ? 'on' : 'off';
@@ -1190,7 +1255,7 @@ function render() {
     els.usageHeading.title = els.usageHeading.textContent;
     // 卡片上写的是「多久后重置」，所以分钟数也算进签名：数据没变，过一分钟也要重画。
     renderSection('usage', [providerData.usage, providerData.activity?.data?.windows, minuteStamp()], () => renderUsage(providerData.usage, providerData.activity));
-    renderServiceBanner(providerData.serviceStatus, provider === 'claude' ? 'Claude' : 'OpenAI');
+    renderServiceBanner(providerData.serviceStatus, provider === 'codex' ? 'OpenAI' : providerData.label);
     if (hasActivity) {
       renderSection('activity', [providerData.activity, selectedDayByProvider[provider], selectedBucketByProvider[provider]?.[tokenRange], isoDate(new Date()), tokenRange], () => renderActivity(providerData.activity));
     }
@@ -1216,7 +1281,7 @@ function formatPlanType(value) {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
 }
 
-const MAIN_PROVIDERS = ['codex', 'claude', 'antigravity'];
+
 
 const MOBILE_QUOTA_MODE_KEY = 'cmm.mobile.quotaCardMode';
 const mobileQuotaMode = (() => {
@@ -1314,6 +1379,7 @@ els.quotaGrid?.addEventListener('click', (event) => {
   renderUsage(providerData.usage, providerData.activity);
   const nextToggle = els.quotaGrid.querySelector(`[data-quota-toggle][data-quota-kind="${kind}"]`);
   nextToggle?.focus({ preventScroll: true });
+  fitPaceCard();
   enterContent(nextToggle?.closest('.quota-card'));
 });
 
@@ -1326,12 +1392,15 @@ function renderUsage(usageSlice, activitySlice) {
     : formatUpdated(usageSlice?.fetchedAt);
   els.usageUpdated.classList.toggle('stale', stale);
   const usage = usageSlice?.data;
+  if (['deepseek', 'qwen'].includes(provider) || (!usage && currentState?.providers?.[provider]?.capabilities && !['codex','claude','antigravity'].includes(provider))) {
+    updateHtml(els.quotaGrid, CARDS.localCards(provider, usage, activitySlice?.data?.windows, lang, usageSlice?.error));
+    return;
+  }
   if (!usage) {
     updateHtml(els.quotaGrid, empty(usageSlice?.error));
     return;
   }
   const activityWindows = activitySlice?.data?.windows || {};
-  const isExtra = !MAIN_PROVIDERS.includes(provider);
   const cards = [];
   const handledExtras = new Set();
   let attributionWindow = usage.secondaryWindow;
@@ -1342,7 +1411,7 @@ function renderUsage(usageSlice, activitySlice) {
   if (usage.fiveHourUnlimited) {
     cards.push(unlimitedTemplate(T('label5h'), activityWindows.fiveHour));
   } else if (usage.primaryWindow) {
-    const fiveOptions = isExtra ? [] : buildMobileQuotaOptions(usage, provider, 'five', activityWindows);
+    const fiveOptions = buildMobileQuotaOptions(usage, provider, 'five', activityWindows);
     fiveOptions.forEach((opt) => { if (opt.id !== 'main') handledExtras.add(opt.window); });
     const { option: activeFive, index: fiveIdx } = resolveMobileQuotaOption(fiveOptions, provider, 'five');
     cards.push(quotaTemplate(activeFive?.window || usage.primaryWindow, T('label5h'), {
@@ -1356,7 +1425,7 @@ function renderUsage(usageSlice, activitySlice) {
     }));
   }
   if (usage.secondaryWindow) {
-    const weekOptions = isExtra ? [] : buildMobileQuotaOptions(usage, provider, 'week', activityWindows);
+    const weekOptions = buildMobileQuotaOptions(usage, provider, 'week', activityWindows);
     weekOptions.forEach((opt) => { if (opt.id !== 'main') handledExtras.add(opt.window); });
     const { option: activeWeek, index: weekIdx } = resolveMobileQuotaOption(weekOptions, provider, 'week');
     if (activeWeek) {
@@ -1376,23 +1445,21 @@ function renderUsage(usageSlice, activitySlice) {
   }
 
   const extraWindows = usage.extraWindows || [];
-  const compact = !isExtra && extraWindows.length > 1;
+  const compact = extraWindows.length > 1;
   const slimRows = [];
   extraWindows.forEach((windowValue, index) => {
     const name = scopedWindowName(windowValue);
-    if (isExtra) {
-      cards.push(quotaTemplate(windowValue, name || T('labelWeek'), { kind: 'extra', detailKey: `extra-${index}` }));
-    } else if (!handledExtras.has(windowValue)) {
+    if (!handledExtras.has(windowValue)) {
       const prefix = windowValue.fold === 'five' ? T('label5h') : T('labelWeek');
       slimRows.push(quotaSlimRowTemplate(windowValue, name || T('labelWeek'), name && !compact ? prefix : ''));
     }
   });
   // 额度去向（2.0.0）：一整块接在额度卡下面，跟着标题行的「使用明细」按钮一起展开（渲染在 cards.js，和桌面同一份）。
-  const attribution = isExtra
-    ? ''
-    : CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity, { surfaces: attributionSurfaces }), { lang });
+  const attribution = CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity, { surfaces: attributionSurfaces }), { lang });
   // Claude 本周按入口拆分（3.0.2），和桌面同一份。
-  const surfaces = isExtra ? '' : CARDS.surfaceBreakdownHtml(usageSlice?.data?.surfaceBreakdown, { lang });
+  const surfaces = provider === 'codex'
+    ? CARDS.codexBreakdownHtml(activityWindows.week?.codexBreakdown, { lang })
+    : CARDS.surfaceBreakdownHtml(attributionSurfaces, { lang });
   const markup = cards.length || slimRows.length
     ? `${cards.join('')}${slimRows.length ? `<div class="quota-slim-rows${compact ? ' compact' : ''}">${slimRows.join('')}</div>` : ''}${attribution}${surfaces}`
     : '';
@@ -1516,7 +1583,7 @@ function extraPaceKey(windowValue) {
 }
 
 function windowPace(windowValue, key) {
-  if (!PACE || !windowValue || windowValue.inactive || !MAIN_PROVIDERS.includes(provider)) return null;
+  if (!PACE || !windowValue || windowValue.inactive || currentState?.providers?.[provider]?.capabilities?.usageHistory === false) return null;
   return PACE.computePace(windowValue, { durationMs: PACE.windowDurationMs(key, provider) });
 }
 
@@ -1698,7 +1765,7 @@ function renderPaceCard(usage, history) {
   const points = (Array.isArray(history?.day) ? history.day : []).filter((point) => Number.isFinite(Number(point?.t)));
   const now = Date.now();
   const start = now - MINI_TREND_SPAN_MS;
-  const series = usage && MAIN_PROVIDERS.includes(provider) ? miniTrendSeries(usage, points) : [];
+  const series = usage && currentState?.providers?.[provider]?.capabilities?.usageHistory !== false ? miniTrendSeries(usage, points) : [];
   const entries = usage && PACE ? PACE.listWindows(usage, { provider, now }) : [];
   const focus = PACE?.mostUrgent(entries) || null;
   const line = paceLineFor(focus);
@@ -1771,7 +1838,15 @@ function showMiniTrendReadout(event) {
   }
   const line = els.paceCard.querySelector('.pace-line');
   const cursor = chart.querySelector('.mini-cursor');
-  if (!nearest || nearest.distance > MINI_TREND_GAP_MS || !line || !cursor) return;
+  if (!line || !cursor) return;
+  if (event.type === 'pointerdown' && chart.hasPointerCapture && event.pointerId != null) {
+    try { chart.setPointerCapture(event.pointerId); } catch {}
+  }
+  if (!nearest || nearest.distance > MINI_TREND_GAP_MS) {
+    line.innerHTML = miniTrendModel.defaultHtml;
+    cursor.hidden = true;
+    return;
+  }
   const values = series
     .map((item) => {
       const value = finiteOrNull(item.read(nearest.point));
@@ -1784,6 +1859,7 @@ function showMiniTrendReadout(event) {
 }
 
 function hideMiniTrendReadout(event) {
+  if (event.type === 'pointerleave' && !event.target.matches('.mini-trend')) return;
   if (!event.target.closest?.('.mini-trend') || !miniTrendModel) return;
   clearTimeout(miniTrendRestoreTimer);
   const restore = () => {
@@ -1884,7 +1960,11 @@ function tokenValueHtml(value) {
 
 function renderActivity(activitySlice) {
   const activity = activitySlice?.data;
-  els.tokenUpdated.textContent = formatUpdated(activitySlice?.fetchedAt);
+  els.tokenUpdated.textContent = activitySlice?.fetchedAt ? formatClock(activitySlice.fetchedAt) : '';
+  if (activity?.scanProgress) {
+    const { done, total } = activity.scanProgress;
+    els.tokenUpdated.textContent = (lang === 'ja-JP' ? '読込中 ' : lang === 'en-US' ? 'Scanning ' : '扫描中 ') + Math.floor(done / total * 100) + '%';
+  }
   if (!activity) {
     els.tokenRange.hidden = true;
     dismissTokenTip();
@@ -1961,9 +2041,8 @@ function renderActivity(activitySlice) {
     }) : ''}
     </div>
     <details class="inline-details token-more" data-detail="token-metrics">
-      <summary>${totals.pendingCloudPoints > 0
-        ? escapeHtml(CARDS.text(lang, 'pendingCloudShort', { n: Number(totals.pendingCloudPoints.toFixed(3)) }))
-        : `<span id="selectedDayLabel">${escapeHtml(summaryText)}</span>`}</summary>
+      <summary><span id="selectedDayLabel">${escapeHtml(summaryText)}</span>${totals.pendingCloudPoints > 0
+        ? '<small>' + escapeHtml(CARDS.text(lang, 'pendingCloudShort', { n: Number(totals.pendingCloudPoints.toFixed(3)) })) + '</small>' : ''}</summary>
       <div class="disclosure-content">${CARDS.pendingCloudHtml(totals, lang)}${detailBody}
       </div>
     </details>
@@ -1994,8 +2073,7 @@ function renderTokenRangeToggle() {
   els.tokenRange.setAttribute('aria-label', T('tokenRangeAria'));
   // 选中底块是容器的伪元素，按 data-range 滑到对应按钮下面（1.1.1；2.0.0 起四段，按钮和桌面同一份）
   els.tokenRange.dataset.range = tokenRange;
-  const markup = CARDS.toggleHtml(tokenRange, lang, 'token-range-button');
-  if (els.tokenRange.innerHTML !== markup) els.tokenRange.innerHTML = markup;
+  CARDS.syncRange(els.tokenRange, tokenRange, lang, 'token-range-button');
 }
 
 // 所选那天的详情：会话数、成本、命中率，下面是按小时分布和 5 小时窗口（2.0.0，和桌面同一份）；
@@ -2011,7 +2089,7 @@ function tokenDetailHtml(day) {
     windows: currentTokenActivity?.fiveHourWindows,
     fiveHourUnlimited: currentTokenActivity?.fiveHourUnlimited
   });
-  return tokenDetailTemplate(day) + hours + models;
+  return tokenDetailTemplate(day) + hours + models + CARDS.codexDayHtml(currentTokenActivity?.codexDays?.[day.day], lang);
 }
 
 function normalizeDays(rawDays) {
@@ -2030,6 +2108,7 @@ function normalizeDays(rawDays) {
       && Number.isFinite(Number(source.cachedInputTokens));
     days.push({
       day: key,
+      chatWorkTokens: source.chatWorkTokens,
       cloudPoints: source.cloudPoints,
       tokens: Number(source.tokens ?? source.value ?? 0) || 0,
       ioTokens: Number(source.ioTokens || 0) || 0,
@@ -2515,12 +2594,12 @@ function radarTableTemplate(firstLabel, rows) {
 
 // 重置视图（3.0.0，和桌面 renderer.js 的 renderResetCards 同一套内容）：
 // 最上面是重置卡（Google 的接口还没开放，写明「暂未开放」），下面是各额度窗口自动重置的时间。
-const RESET_PROVIDERS = ['codex', 'claude', 'antigravity'];
+
 
 function renderResetView(usageSlice, manualCredits) {
   const usage = usageSlice?.data;
   els.resetTitle.textContent = T('viewReset');
-  els.resetSource.textContent = T(provider === 'claude' ? 'sourceClaudeOfficial' : provider === 'antigravity' ? 'sourceAntigravityOfficial' : 'sourceCodexOfficial');
+  els.resetSource.textContent = !['codex','claude','antigravity'].includes(provider) ? currentState.providers[provider].label : T(provider === 'claude' ? 'sourceClaudeOfficial' : provider === 'antigravity' ? 'sourceAntigravityOfficial' : 'sourceCodexOfficial');
   const blocks = [
     resetCreditsHtml(usage?.resetCredits),
     manualCreditsHtml(manualCredits),
@@ -2533,7 +2612,7 @@ function manualCreditsHtml(rows) {
   if (!Array.isArray(rows) || !rows.length) return '';
   const now = Date.now();
   const count = rows.reduce((sum, row) => sum + (row.expiresAt > now ? row.count : 0), 0);
-  const items = rows.map((row) => {
+  const items = [...rows].sort((a, b) => Number(a.expiresAt <= now) - Number(b.expiresAt <= now)).map((row) => {
     const status = row.expiresAt > now ? 'available' : 'expired';
     return resetTimelineItem(T('manualCreditCount', { n: row.count }), resetStatusLabel(status),
       resetCreditDetail(row), resetStatusClass(status));
@@ -2592,7 +2671,7 @@ function resetScheduleRows(usage) {
   const rows = [];
   if (usage.fiveHourUnlimited) rows.push({ title: T('label5h'), unlimited: true });
   else if (usage.primaryWindow) rows.push({ title: T('label5h'), window: usage.primaryWindow, tone: 'five' });
-  const weekTitle = usage.extraWindows?.length ? T('resetWindowWeekAll') : T('labelWeek');
+  const weekTitle = provider === 'deepseek' ? CARDS.budgetLabel(lang) : usage.extraWindows?.length ? T('resetWindowWeekAll') : T('labelWeek');
   if (usage.secondaryWindow) rows.push({ title: weekTitle, window: usage.secondaryWindow, tone: 'week' });
   (usage.extraWindows || []).forEach((windowValue) => {
     const name = scopedWindowName(windowValue);
@@ -2750,11 +2829,12 @@ function formatClock(value) {
 function formatDateTime(value) {
   const date = new Date(Number(value) || value);
   if (Number.isNaN(date.getTime())) return '--';
-  return new Intl.DateTimeFormat(lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
+  return new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
 }
 
 function formatDay(day) {
   const date = new Date(`${day}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return '--';
   return new Intl.DateTimeFormat(lang, { month: 'short', day: 'numeric' }).format(date);
 }
 
@@ -2925,25 +3005,13 @@ els.tokenRange.addEventListener('click', (event) => {
 // 不占图表的布局高度，也不会被卡片的 overflow 或切换动效裁掉。
 const tokenTip = document.getElementById('tokenTip');
 let tipTarget = null;
-let tipViewport = null;
+let tipScrollY = 0;
 const cellSelector = '.heat-cell, .week-col';
 
 function dismissTokenTip() {
   tipTarget?.removeAttribute('aria-describedby');
   tipTarget = null;
-  tipViewport = null;
   tokenTip.hidden = true;
-}
-
-function currentTipViewport() {
-  const viewport = window.visualViewport;
-  return [window.scrollX, window.scrollY, window.innerWidth, window.innerHeight,
-    viewport?.width, viewport?.height, viewport?.scale].join(',');
-}
-
-// 量曲线卡时滚动条可能短暂出现，浏览器随后才派发 resize。只在视口实际变化时收起。
-function checkTipViewport() {
-  if (tipTarget && tipViewport !== currentTipViewport()) dismissTokenTip();
 }
 
 function showTokenTip(cell, totals, models, monthly = false, animate = true) {
@@ -2961,6 +3029,16 @@ function showTokenTip(cell, totals, models, monthly = false, animate = true) {
     cache: T('cacheHit', { value: formatCacheHitRate(totals.cachedInputTokens, totals.inputTokens) }),
     tone: cacheHitTone(totals.cachedInputTokens, totals.inputTokens), models, meta
   });
+  tokenTip.hidden = false;
+  tokenTip.scrollTop = 0;
+  tipScrollY = window.scrollY;
+  positionTokenTip(animate);
+}
+
+// 优先让整个图表和范围控件都能继续点。横屏时明细可在浮层内滚动。
+function positionTokenTip(animate = false) {
+  const cell = tipTarget;
+  if (!cell?.isConnected || !cell.getClientRects().length) return dismissTokenTip();
   const dot = cell.querySelector('.line-dot');
   const anchor = (dot?.getClientRects().length ? dot : cell).getBoundingClientRect();
   const plot = cell.closest('.token-stage').getBoundingClientRect();
@@ -2970,75 +3048,126 @@ function showTokenTip(cell, totals, models, monthly = false, animate = true) {
   const top = (viewport?.offsetTop || 0) + margin;
   const width = (viewport?.width || window.innerWidth) - 2 * margin;
   const bottom = top + (viewport?.height || window.innerHeight) - 2 * margin;
-  const above = anchor.top - margin - top;
-  const below = bottom - anchor.bottom - margin;
-  tokenTip.hidden = false;
+  const heading = els.tokenHeading.getBoundingClientRect();
+  let before = Math.min(plot.top, heading.top) - margin;
+  let after = plot.bottom + margin;
+  if (Math.max(before - top, bottom - after) < 112) {
+    before = Math.min(plot.top - margin, anchor.top - margin);
+    after = anchor.bottom + margin;
+  }
+  const up = before - top >= bottom - after;
+  const available = up ? before - top : bottom - after;
   tokenTip.style.maxWidth = Math.max(0, width) + 'px';
-  tokenTip.style.maxHeight = Math.max(80, Math.max(above, below)) + 'px';
-  tokenTip.scrollTop = 0;
+  tokenTip.style.maxHeight = Math.max(64, available) + 'px';
   const w = tokenTip.offsetWidth;
   const h = tokenTip.offsetHeight;
-  const x = clamp(anchor.left + anchor.width / 2 - w / 2, left, left + width - w);
-  const up = above >= h || above >= below;
-  // 空间够时避开整张图，方便直接点下一个日期。横屏时至少避开选中项。
-  const edge = up
-    ? (plot.top - h - margin >= top ? plot.top : anchor.top)
-    : (plot.bottom + h + margin <= bottom ? plot.bottom : anchor.bottom);
-  const y = clamp(up ? edge - h - margin : edge + margin, top, bottom - h);
+  // 按图表内的相对位置分配浮层可移动的宽度。靠近屏幕边缘时，相邻几根柱也能逐根跟随。
+  const center = anchor.left + anchor.width / 2;
+  const axis = cell.parentElement.getBoundingClientRect();
+  const fraction = clamp((center - axis.left) / Math.max(1, axis.width), 0, 1);
+  const travel = Math.max(0, width - w);
+  const x = left + (travel - Math.min(travel, axis.width)) / 2 + fraction * Math.min(travel, axis.width);
+  const y = clamp(up ? before - h : after, top, bottom - h);
   tokenTip.style.left = Math.round(x) + 'px';
   tokenTip.style.top = Math.round(y) + 'px';
-  tokenTip.style.transformOrigin = clamp(anchor.left + anchor.width / 2 - x, 0, w) + 'px ' + (up ? 'bottom' : 'top');
-  tipViewport = currentTipViewport();
+  const offset = clamp(center - x, 16, w - 16);
+  tokenTip.style.setProperty('--mark-x', offset + 'px');
+  tokenTip.style.setProperty('--mark-y', up ? 'bottom' : 'top');
+  tokenTip.style.transformOrigin = offset + 'px ' + (up ? 'bottom' : 'top');
   if (animate) enterContent(tokenTip, up ? 3 : -3);
 }
 
-document.addEventListener('click', (event) => {
-  if (!tipTarget || event.target.closest(cellSelector) || tokenTip.contains(event.target)) return;
+// iOS 在标题、空白等不可点击元素上可能只派发 pointerdown，不会发 click。
+function dismissOutsideTip(event) {
+  if (!tipTarget || event.target.closest?.(cellSelector) || tokenTip.contains(event.target)) return;
   dismissTokenTip();
-}, true);
+}
+document.addEventListener('pointerdown', dismissOutsideTip, { capture: true, passive: true });
+document.addEventListener('click', dismissOutsideTip, true);
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') dismissTokenTip();
 });
-window.addEventListener('scroll', checkTipViewport, { passive: true });
-window.addEventListener('resize', checkTipViewport);
-window.visualViewport?.addEventListener('resize', checkTipViewport);
+window.addEventListener('scroll', () => {
+  if (tipTarget && Math.abs(window.scrollY - tipScrollY) > 5) dismissTokenTip();
+}, { passive: true });
+function realignTokenTip() {
+  if (tipTarget) requestAnimationFrame(() => { if (tipTarget) positionTokenTip(); });
+}
+window.addEventListener('resize', realignTokenTip);
+window.visualViewport?.addEventListener('resize', realignTokenTip);
 document.addEventListener('visibilitychange', () => { if (document.hidden) dismissTokenTip(); });
 
+// touchmove 的 target 一直是起点。按实时坐标命中下一项，松手保留读数，再点同一项收起。
+// 不在手指下面重建图表，尤其是 1 年折线，避免 WebKit 中途丢掉后续触摸事件。
+let chartTouch = null;
+els.tokenCard.addEventListener('touchstart', (event) => {
+  chartTouch = null;
+  const cell = event.target.closest(cellSelector);
+  if (event.touches.length !== 1 || !cell || cell.closest('[inert]')) return;
+  const t = event.touches[0];
+  chartTouch = { id: t.identifier, toggle: cell === tipTarget, range: tokenRange, provider };
+  if (!chartTouch.toggle) activateTokenCell(cell);
+}, { passive: true });
+
+function followChartTouch(t) {
+  if (!t || !chartTouch || t.identifier !== chartTouch.id
+    || chartTouch.range !== tokenRange || chartTouch.provider !== provider) return;
+  const cell = document.elementFromPoint(t.clientX, t.clientY)?.closest(cellSelector);
+  if (!cell || cell === tipTarget || !els.tokenCard.contains(cell) || cell.closest('[inert]')) return;
+  chartTouch.toggle = false;
+  activateTokenCell(cell);
+}
+
+els.tokenCard.addEventListener('touchmove', (event) => {
+  if (event.touches.length !== 1) chartTouch = null;
+  else followChartTouch(event.touches[0]);
+}, { passive: true });
+els.tokenCard.addEventListener('touchcancel', () => { chartTouch = null; }, { passive: true });
+els.tokenCard.addEventListener('touchend', (event) => {
+  if (!chartTouch) return;
+  if (event.cancelable) event.preventDefault();
+  if (!event.touches.length) {
+    followChartTouch(event.changedTouches[0]);
+    if (chartTouch.toggle) dismissTokenTip();
+  }
+  chartTouch = null;
+}, { passive: false });
 els.tokenCard.addEventListener('click', (event) => {
   const cell = event.target.closest(cellSelector);
+  if (cell && cell === tipTarget) dismissTokenTip();
+  else activateTokenCell(cell);
+});
+
+function activateTokenCell(cell) {
   if (!cell || cell.closest('[inert]') || !currentTokenView || !currentWeekSeries) return;
-  if (cell === tipTarget) {
-    dismissTokenTip();
-    return;
-  }
-  if (cell.dataset.bucket) {
-    const key = cell.dataset.bucket;
-    const bucket = currentTokenView.buckets.find((item) => item.key === key);
-    if (!bucket) return;
-    const keys = selectedBucketByProvider[provider] || (selectedBucketByProvider[provider] = {});
-    if (keys[tokenRange] !== key) {
-      keys[tokenRange] = key;
-      render();
-    }
-    // 月份切换会重建图表，不能使用旧节点的坐标。
-    const active = els.tokenCard.querySelector('.line-col.active');
-    if (event.detail === 0) active?.focus({ preventScroll: true });
-    showTokenTip(active, bucket.totals, CARDS.tooltipModels(bucket, currentWeekSeries), true);
-    return;
-  }
-  const day = normalizeDays(currentTokenActivity?.days || []).find((item) => item.day === cell.dataset.day);
-  if (!day) return;
-  selectedDayByProvider[provider] = day.day;
+  const animate = !tipTarget;
   const selectedLabel = document.getElementById('selectedDayLabel');
-  if (selectedLabel) selectedLabel.textContent = `${formatDay(day.day)} · ${formatTokens(day.tokens)}`;
-  els.tokenCard.querySelectorAll(cellSelector).forEach((node) => {
+  const marks = [...cell.parentElement.querySelectorAll(cellSelector)];
+  const bucket = cell.dataset.bucket && currentTokenView.buckets.find((item) => item.key === cell.dataset.bucket);
+  const day = !bucket && normalizeDays(currentTokenActivity?.days || []).find((item) => item.day === cell.dataset.day);
+  if (!bucket && !day) return;
+  const labels = bucket && CARDS.labelVisibility(marks.length, CARDS.YEAR_LABEL_EVERY, marks.indexOf(cell));
+  marks.forEach((node, i) => {
     node.classList.toggle('active', node === cell);
     node.setAttribute('aria-pressed', String(node === cell));
+    if (labels) node.querySelector('.week-day')?.classList.toggle('is-blank', !labels[i]);
   });
+  if (bucket) {
+    const keys = selectedBucketByProvider[provider] || (selectedBucketByProvider[provider] = {});
+    keys[tokenRange] = bucket.key;
+    if (selectedLabel) selectedLabel.textContent = CARDS.summaryText(bucket, lang, currentTokenView);
+    const detail = els.tokenCard.querySelector('.token-more .disclosure-content');
+    if (detail) detail.innerHTML = CARDS.pendingCloudHtml(currentTokenView.totals, lang)
+      + CARDS.bucketDetailHtml(currentTokenView, bucket, { lang, series: currentWeekSeries });
+    showTokenTip(cell, bucket.totals, CARDS.tooltipModels(bucket, currentWeekSeries), true, animate);
+    return;
+  }
+  selectedDayByProvider[provider] = day.day;
+  if (selectedLabel) selectedLabel.textContent = `${formatDay(day.day)} · ${formatTokens(day.tokens)}`;
   const detail = document.getElementById('tokenDetail');
   if (detail) detail.innerHTML = tokenDetailHtml(day);
-  showTokenTip(cell, day, CARDS.dayTooltipModels(day, currentWeekSeries));
-});
+  showTokenTip(cell, day, CARDS.dayTooltipModels(day, currentWeekSeries), false, animate);
+}
 
 els.refreshButton.addEventListener('click', async () => {
   if (els.refreshButton.disabled) return;
@@ -3048,7 +3177,11 @@ els.refreshButton.addEventListener('click', async () => {
   showToast(connectionMode === 'cloud' ? T('cloudConnecting') : T('refreshing'));
   try {
     if (connectionMode === 'cloud') await refreshCloudState();
-    else await api('/api/refresh', { method: 'POST' });
+    else {
+      if (!connectionAlive || !eventSource) await reconnectEvents();
+      if (!connectionAlive) return;
+      await api('/api/refresh', { method: 'POST' });
+    }
   } catch (error) {
     showToast(error.message === 'unauthorized' ? T('unauthorized') : T('refreshFailed'));
   } finally {
@@ -3069,13 +3202,30 @@ els.paceCard.addEventListener('pointerup', hideMiniTrendReadout);
 els.paceCard.addEventListener('pointercancel', hideMiniTrendReadout);
 els.paceCard.addEventListener('pointerleave', hideMiniTrendReadout, true);
 
+function resumeMobile() {
+  if (document.hidden) return;
+  if (connectionMode === 'cloud') {
+    if (syncCredentials) refreshCloudState().catch(() => setConnection(false));
+  } else reconnectEvents();
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
-  if (currentState) render();
-  if (connectionMode === 'cloud' && syncCredentials) {
-    refreshCloudState().catch(() => setConnection(false));
+  if (document.hidden) {
+    if (connectionMode === 'local') closeEvents();
+    return;
   }
+  if (currentState) render();
+  resumeMobile();
 });
+window.addEventListener('online', resumeMobile);
+window.addEventListener('pageshow', (event) => { if (event.persisted) resumeMobile(); });
+window.addEventListener('offline', () => {
+  if (connectionMode === 'local') closeEvents();
+  setConnection(false);
+});
+window.setInterval(() => {
+  if (!document.hidden && eventSource && Date.now() - lastStreamEvent > 65_000) reconnectEvents();
+}, 15_000);
 
 // 「多久后重置」要跟着时间走：数据没更新时也每半分钟检查一次，分钟数变了才会真的重画。
 window.setInterval(() => {
@@ -3100,19 +3250,7 @@ async function start() {
   accessToken = readAccessToken();
   els.connectionLabel.textContent = T('connecting');
   selectView(activeView);
-  try {
-    await ensureSession();
-    applyState(await api('/api/state'));
-    setConnection(true);
-    connectEvents();
-  } catch (error) {
-    setConnection(false);
-    els.quotaGrid.innerHTML = empty(error.message === 'unauthorized' ? T('unauthorized') : T('offline'));
-    els.tokenCard.innerHTML = empty(error.message === 'unauthorized' ? T('unauthorized') : T('offline'));
-    els.iqList.innerHTML = empty(error.message === 'unauthorized' ? T('unauthorized') : T('offline'));
-    els.radarCard.innerHTML = empty(error.message === 'unauthorized' ? T('unauthorized') : T('offline'));
-    if (error.message !== 'unauthorized') reconnectTimer = window.setTimeout(start, 5000);
-  }
+  await reconnectEvents();
 }
 
 start();

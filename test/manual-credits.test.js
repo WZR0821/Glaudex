@@ -14,7 +14,7 @@ test('manual batches merge by minute, retain expired records and strip unknown f
   };
   const normalized = normalizeManualCredits(raw);
   assert.deepEqual(normalized, {
-    codex: [{ count: 1, expiresAt: now }, { count: 3, expiresAt: later }], claude: [], antigravity: []
+    codex: [{ count: 1, expiresAt: now }, { count: 3, expiresAt: later }], claude: [], antigravity: [], kimi: [], deepseek: [], glm: [], qwen: [], minimax: []
   });
   assert.deepEqual(normalizeManualCredits(JSON.parse(JSON.stringify(normalized))), normalized);
 });
@@ -36,7 +36,7 @@ test('add, edit to an existing expiry, remove and reject stale edits without tou
 test('invalid count, timestamp, action or provider cannot mutate manual cards', () => {
   const state = changeManualCredits({}, add, now);
   for (const invalid of [
-    { provider: '__proto__' }, { provider: 'kimi' }, { action: 'redeem' }, { count: 0 }, { count: 1.5 },
+    { provider: '__proto__' }, { provider: 'unknown' }, { action: 'redeem' }, { count: 0 }, { count: 1.5 },
     { count: '2' }, { count: Number.MAX_SAFE_INTEGER }, { expiresAt: Infinity }, { expiresAt: now },
     { expiresAt: later + 1 }, { expiresAt: 253402300800000 }
   ]) assert.throws(() => changeManualCredits(state, { ...add, ...invalid }, now));

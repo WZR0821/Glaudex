@@ -1,88 +1,21 @@
 # Glaudex 3.0.2
 
-> [!IMPORTANT]
-> **最新版 3.0.2 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+Jerry Wong · Developed by Claude Opus 5.5
 
-开发者：**Jerry Wong** · 版本日期：**2026-12-02**
+This maintenance release addresses fourteen audit findings and includes Claude Cowork activity.
 
-3.0.2 是一次维护版本：按 3.0.1 的审查修复手册（14 项）修了迁移、历史统计、额度判读、费用精度、设置保存、手机数据和几处界面问题，并把 Claude 桌面端 Cowork 模式的用量计入 Token 活动。3.0.1 的内容见 [3.0.1 发布记录](RELEASE-3.0.1.md)。
+- Local Cowork sessions are read alongside Claude Code. Estimates for cloud activity are stored separately from local records.
+- Daily history tracks session sources, retains totals when old logs disappear and counts new sessions independently. Backfill can retry failed files.
+- Missing quota percentages retain the most recent valid value with its timestamp. Price changes and unknown models receive explicit treatment in cost displays.
+- The Details control stays visible. Equal daily totals share the same heat level. The busiest day uses the deepest shade and month boundaries have labels.
+- Settings use the Glaudex name. Migration checks on a copy of the maintainer’s archive found no reduction in recorded daily totals.
 
-## 主要更新
+The original release passed 202 automated tests.
 
-### Claude Cowork 的用量计入统计
+## Downloads
 
-Cowork 有两种跑法，3.0.2 都算进来了：
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v3.0.2/Glaudex-3.0.2-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v3.0.2/Glaudex-macOS26-AppleSilicon-3.0.2.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v3.0.2/Glaudex-macOS26-Intel-3.0.2.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v3.0.2/SHA256SUMS-3.0.2.txt)
 
-- **在本机虚拟机里跑的 Cowork**：会话记录在 `~/Library/Application Support/Claude/local-agent-mode-sessions/` 里，3.0.1 以前不读这里。3.0.2 起和 Claude Code 的会话一起统计，项目名显示为「Cowork」。
-- **在云端跑的 Cowork**：本机不留任何记录，以前完全看不到。官方额度接口里有一份「本周各入口用量」（Claude Code、对话、Cowork、其他各占周额度多少），3.0.2 把它放进 Claude 额度的「明细」里，标「官方」。
-- **Token 活动里也计入云端 Cowork**：每次读到官方额度时，记下 Cowork 占周额度的点数涨了多少，记在当天；再按本机 Claude Code 这一周「每 1% 周额度对应多少 token、多少美元」折算，作为「Cowork（云端·估算）」一段画进 7 天直方图，并计入当天合计、30 天格子和折算费用。这样 Token 活动和周额度大致对得上。这是估算：官方只给百分比，型号不同每 1% 对应的 token 也不同；从装上 3.0.2 起开始记，之前的日子补不回来；第一次读到某一周时，这一周之前几天的 Cowork 用量会记在当天。
-- 续接会话（resume / fork）时，Claude 会把旧会话的记录抄进新文件。3.0.2 认出这些抄来的记录，不再重复计数。
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-### Token 历史统计
-
-- **每日存档改成按来源记账（存档格式 v2）**：同一天里每个会话日志各记各的，源日志删掉了，已经统计过的用量照样保留；之后新的会话正常累加。例如会话 A 用了 100、删掉 A 的日志后会话 B 又用了 60，这一天显示 160、2 个会话（3.0.1 显示 100、1 个会话）。日志被移动、压缩成 `.jsonl.zst` 或恢复，只算一次。
-- **补扫迟到的旧日志**：按文件记录哪些日志已经扫过。Glaudex 关着的那些天里写下的日志、后来才放回来的归档，下次打开时会补进历史；读不了的文件不记成「已扫」，这时显示「待补全」，下次再试。
-- **升级时旧存档自动转换**，原文件另存为 `token-daily.json.v1.bak`。旧格式只有每天的合计，转换后把它当作基线保留：新扫到的记录不会让哪一天变少；某一天新旧两份数据有重叠、又拆不开时，标成「估算」。
-
-### 额度：区分「已用 0%」「读不到」和「无限制」
-
-- 接口返回的已用百分比缺失、为空或不是数字时，不再当成「已用 0%、剩余 100%」。这时沿用上一次读到的值并注明是几点的数据（没有上一次就显示读不到），也不拿它记额度曲线、发提醒或预估触顶时间。
-- GPT 的 5 小时「无限制」只在接口确实只返回一个周窗口时显示。
-
-### 费用
-
-- 费用在显示前不再四舍五入：七天各 $0.004，合计显示 $0.03（3.0.1 显示 $0.00）。
-- 按请求长度分档计价（如 64K 以上另价）的型号，存档按价格表里所有的分档边界记录请求长度，价格表更新后历史费用按新价重算；更早、无法拆分的日子显示为一个范围（如 $1.20–$1.35）并注明是估算。
-
-### 设置
-
-- 连续改几项设置时，后一项不会把前一项改回去；快速切换两个平台开关也一样。设置文件改为排队写入、先写临时文件再替换。
-- 保存失败时，状态栏显示「保存失败 · 点此重试」，界面回到已保存的值，点一下重试。
-- 设置窗口标题和版本行的软件名改为从应用信息读取（3.0.1 的版本行还写着旧名）。
-- 设置里还没跟上新名字的几处改了：「开机自启动」「退出程序」写 Glaudex（以前是「菜单栏工具」）；「跟随前台应用」写明 Codex、Claude 或 Antigravity 在前台时切到 GPT、Claude 或 Google；Google 一行去掉「额度要 Antigravity 开着才能读到」（2.2.0 起关着也能读）；「打开当前雷达」改成「打开 GPT 雷达」，只打开 Codex Radar（以前选着 Claude 时会打开已经改作他用的 Claude 雷达站）；「模型显示」改叫「平台显示」；英文通知里的 "the meter" 改成 Glaudex。
-
-### 手机页面
-
-- 手机快照保留所有型号的名字，7 天图和单日明细里各型号的用量和电脑一致（3.0.1 只保留前 24 个，其余算作「未知」）。云同步的加密快照接近 1 MiB 上限时，只把用量最小的几个型号合并成「其他型号（已折叠）」，和真正认不出的型号分开显示。
-- 小屏手机（如 375×667、320×568）放不下额度曲线时，曲线收进「额度曲线」按钮，按钮上写一行摘要，点开展开、再点收起；390×844 及以上照常显示整张曲线。
-
-### 电脑面板
-
-- **30 天格子**：用量并列的天在同一档，用量最多的天一定是最深的一档（3.0.1 里 [10, 20, 20] 被分成 1、3、3 档，全部相等时都是最浅）。月初那一格标出月份（如「12/1」），格子的说明写明「按本期用量排名」。
-- **键盘操作**：30 天格子只占一个 Tab 停靠点，方向键按实际的行列移动，Home / End 到第一天 / 最后一天，Enter 或空格选中；选中后、数据刷新后焦点留在原来那一天。
-- **额度「明细」入口常显**：额度标题右边一直显示「明细 ⌄」，不用先把鼠标移过去才看得到。
-- **来源标注**：GPT 重置页标「来源 · Codex 官方用量」；第三方的 Codex Radar 链接移到雷达页的「筛选与数据说明」里，写明是第三方评测。
-
-### 开发工具
-
-- 截图脚本（`qa:render`、`qa:settings`、`qa:mobile`、`qa:cloud`）的输出路径统一解析：只写 `.png`、不会覆盖源码，默认写到新建的临时目录。
-- 手机 QA 按平台实际有的页签走（GPT：用量 / 重置 / 雷达，Claude 和 Google：用量 / 重置），失败时写明是哪一步、哪个控件；短流程接进了 macOS CI。
-
-## 下载与安装
-
-- Intel：`Glaudex-macOS26-Intel-3.0.2.dmg`
-- Apple Silicon（M 系列）：`Glaudex-macOS26-AppleSilicon-3.0.2.dmg`
-
-从 3.0.x 升级：退出旧版，把 DMG 里的 Glaudex 拖进「应用程序」文件夹替换即可。第一次启动时每日存档自动转成新格式，原文件留在 `~/Library/Application Support/glaudex/token-daily.json.v1.bak`；随后在后台补扫一遍旧日志（含 Cowork），几分钟内完成。
-
-**哪些日期是精确的、哪些是估算**：升级后新扫到的日子按来源精确记账；旧存档里有、但对应日志已经删掉的日子保留原来的合计；同一天新旧两份数据有重叠又拆不开时，这一天标「估算」，费用显示为范围。
-
-**如何退回**：退出 3.0.2，装回 3.0.1，把 `token-daily.json.v1.bak` 改名覆盖 `token-daily.json` 即可。3.0.1 读不了 v2 格式的存档，会从头补扫。
-
-从 Codex Menu Meter（2.2.0 及以前）升级：设置、额度历史、Token 存档和手机配对会自动搬到新目录。3.0.2 起迁移可以中断后继续：旧版还开着时先登记、等它退出再搬；两边都有数据时设置以新目录为准（补上旧目录的云同步配对），Token 存档和额度历史合并且不重复，合并前的新目录文件另存一份。
-
-安装包使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时，可能需要在 macOS「隐私与安全性」里允许打开。
-
-## 验证情况
-
-- 202 项单元测试全部通过，JavaScript 语法检查通过。新增和改写的测试覆盖：Cowork 估算（按份额乘精确百分比折点数、换算比例要有足够的本机用量、同一周的点数增长记到当天、接口给的周期开始时间小数秒抖动不当成新一周、并进日汇总不翻倍、只有 Cowork 的天也补出来）、官方各入口拆分的解析和手机转发；迁移只有历史的旧目录、两边都有数据时的合并、旧版没退出时登记待迁移、六个步骤各中断一次后重启两次都能完成且结果一样、读不了的 JSON；存档 A 删掉后 B 新增得 160 和 2 个会话、连续刷新仍是 160、日志移动或压缩后只算一次、跨型号、先空扫后放入 60 天前 100 token 能补进来、读失败显示待补全、v1 存档转换不变少；额度百分比缺失、null、空串、非数字、负数不当 0%，真实 0% 显示剩余 100%，只回周窗口时 5 小时无限制；七天 $0.004 合计显示 $0.03，64K 分档前一个、恰好、后一个 token 的计价和价格表更新后重算；热力图 [10,20,20] 为 [1,5,5]、全部相等为 5；手机快照 25 个型号两端合计和归属一致、接近 1 MiB 的加密快照只折叠最小的型号。
-- 设置窗口脚本：第一笔保存延迟时接着改另一项，两项都留下、界面不跳回；快速切两个平台开关不互相改回；模拟写盘失败时界面回到已保存值、显示「保存失败 · 点此重试」，点了以后才写上；版本行写「Glaudex · v3.0.2」。
-- 电脑面板：GPT 用量、重置、雷达和 Claude 用量页截图（中文浅色、英文深色、日文浅色），「明细」常显，重置页标「来源 · Codex 官方用量」，雷达页有「打开 Codex Radar（第三方评测）」；30 天格子只有一个 Tab 停靠点，方向键按行列移动、越界不动，Enter 选中后焦点留在原格。
-- 手机页面：中文浅色、英文深色、日文浅色各 45 张截图，GPT、Claude、Google 按各自的页签走完；390×844 显示整张额度曲线，375×667 和 320×568 收成「额度曲线」按钮，点开能展开、再点能收起，整页仍一屏放完，没有横向溢出。
-- 截图脚本跑完后仓库里没有多出或改动任何文件。
-- 用开发者本机真实数据的副本跑新版（关掉云同步、手机、通知）：存档转成 v2，原文件留了 `.v1.bak`；补扫 Codex 100 个日志、Claude 35 个，Codex 73 天、Google 6 天和旧存档逐天一致，Claude 没有哪一天变少，7 月 9 日到 8 月 5 日多出约 5,000 万 token，是 7 个 Cowork 会话日志（7 个都进了扫描索引）；11 月 24 日到 26 日三天旧存档比日志现算的多，保留旧数并标估算。存档文件从 37 KB 变成 121 KB。
-- 云端 Cowork：12 月 2 日晚的官方拆分是 Claude Code 59%、Cowork 41%（周已用 13.8%），本机副本上跑新版后，当天 Claude 直方图多出「Cowork（云端·估算）」一段约 2.1 亿 token（约 $80），和本机 Claude Code 当天约 3.0 亿 token 的比例与官方拆分一致。核对时发现接口每次给的周期开始时间小数秒都不一样，最初的版本把它当成新一周、重复记了一次，已修并加了测试。
-- 打包：两个 DMG 通过 `codesign --verify --deep --strict` 和 `hdiutil verify`，安装包里的 `src/` 和仓库逐文件一致；装到本机后启动正常。
-- 没有验证的：iPhone 真机、Apple Silicon 实机、Touch Bar 实机、GitHub 上的 CI、生产环境的云同步上传（只在本地按真实加密算过请求体大小）、Codex 个人额度接口的异常响应（用构造的样例测）。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-3.0.2.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

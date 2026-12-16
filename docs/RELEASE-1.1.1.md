@@ -1,41 +1,19 @@
 # Codex Menu Meter 1.1.1
 
-> [!IMPORTANT]
-> **本 APP 由 Claude Fable 5.2 及 GPT6 Astra 开发完成。**
+Jerry Wong · Developed by Claude Fable 5.2 and GPT6 Astra
 
-开发者：**Jerry Wong** · 版本日期：**2026-11-21**
+This release includes the seven-day view from 1.1.0 and refinements to quota cards on desktop and mobile.
 
-本次在 1.1.0 的基础上调整额度卡和 Token 活动的细节。桌面面板和手机页面同步更新，样子一致。1.1.0 的新功能见 [1.1.0 发布记录](RELEASE-1.1.0.md)。
+- Switch between seven days of stacked bars and thirty days of calendar cells. The selected range persists. Model labels use readable names such as GPT-6.2 Sol.
+- Claude’s weekly card includes the Fable allowance and a second progress track. All cards use a consistent track thickness. One Details button expands both windows together.
+- Range changes animate in place. The chart legend and stacked bars use consistent colors, and the two Claude cards line up on a 375 × 667 screen.
 
-## 主要更新
+Mobile layouts were checked at 390 × 844, 375 × 667 and 320 × 568. The Intel build ran on hardware and both application bundles passed signature verification.
 
-- **进度条加粗**：所有额度卡的进度条和 Claude「一周」卡的双道条（一周 + Fable）一样粗，并排的两张卡上下对齐。进度条上方的间距相应收窄，卡片高度不变。
-- **明细按钮合并**：5 小时卡和一周卡不再各有一个展开箭头。改为额度标题行右侧一个按钮，点一下两张卡的明细一起展开、一起收起，不会再出现一张展开、旁边那张空出一截的情况。两张卡的明细内容仍各自显示。
-- **7 天 / 30 天切换动效**：
-  - 切换按钮的选中底块会滑到另一边，两个按钮改成等宽。
-  - 切到 7 天时，柱子从基线依次长出来；切到 30 天时，日历格子淡入。
-  - 只在点击切换时播放，后台刷新不会重播。系统开启「减少动态效果」时不播放。
-- **直方图**：
-  - 柱顶去掉圆角，改成方头。
-  - 图例、日期和柱子间距收紧，整张图往上提，柱子更高。7 天和 30 天两种视图仍占同一块区域，切换时卡片尺寸不变。
-- **手机小屏修正**：375×667 这一档里，Claude「一周」卡的进度条比 5 小时卡高 3px，现已对齐。
+## Downloads
 
-## 下载与安装
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v1.1.1/Codex-Menu-Meter-1.1.1-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v1.1.1/Codex-Menu-Meter-macOS26-AppleSilicon-1.1.1.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v1.1.1/Codex-Menu-Meter-macOS26-Intel-1.1.1.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v1.1.1/SHA256SUMS-1.1.1.txt)
 
-- Intel：`Codex-Menu-Meter-macOS26-Intel-1.1.1.dmg`
-- Apple Silicon（M 系列）：`Codex-Menu-Meter-macOS26-AppleSilicon-1.1.1.dmg`
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-退出旧版后，把 DMG 里的应用拖进 Applications 覆盖安装，再重新打开。本机设置会保留。
-
-安装包使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时，可能需要在 macOS「隐私与安全性」里放行。
-
-## 验证情况
-
-- 108 项自动测试通过，JavaScript 语法检查通过。
-- 桌面面板用合成数据截图核对，覆盖浅色和深色、GPT 和 Claude、7 天和 30 天，以及明细展开。四种组合的面板高度和 1.1.0 相同。
-- 手机页面在 390×844、375×667、320×568 三档屏高下检查过：7 天和 30 天都在一屏内，两种视图一样高。与 1.1.0 的截图逐像素对比，额度卡以下的区域完全一致，卡片高度没有变化。
-- 两端都在不关动画的情况下读取了切换后约 0.1 秒时柱子的缩放比例，确认柱子依次长出、底块在滑动。截图工具默认关闭动画，所以动效本身没有截图。
-- 打包了 Intel 和 Apple Silicon 两个 DMG：两个应用都通过 `codesign --verify --deep --strict`，主程序分别是 x86_64 和 arm64，Touch Bar helper 和面板原生模块都含两种架构。安装包里的界面代码和仓库逐文件一致。
-- 只在 Intel Mac 上安装运行过，Apple Silicon 版没有上实机。Fable 并进「一周」卡的样子仍只用合成数据核对过。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-1.1.1.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

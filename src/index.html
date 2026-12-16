@@ -24,6 +24,10 @@
             <span class="provider-thumb" aria-hidden="true"></span>
             <button class="provider-option active" type="button" data-provider="codex" aria-pressed="true">GPT</button>
           </div>
+          <button class="icon-button" id="settingsShortcut" type="button"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+            <path d="m9 3 .7-1h4.6l.7 2.6 1.6 1 2.6-.7 2.3 4-1.9 1.9v2.4l1.9 1.9-2.3 4-2.6-.7-1.6 1-.7 2.6H9.7L9 19.4l-1.6-1-2.6.7-2.3-4 1.9-1.9v-2.4L2.5 9l2.3-4 2.6.7 1.6-1Z"/>
+            <circle cx="12" cy="12" r="3.4"/>
+          </svg></button>
           <button class="icon-button" id="refresh" type="button" title="刷新" aria-label="刷新">
             <span>↻</span>
           </button>
@@ -31,15 +35,15 @@
         <!-- 页签和同步状态共用一行：状态摘要靠右，展开后的明细排在这一行下面 -->
         <div class="tabs-row">
           <nav class="tabs" role="tablist" aria-label="views">
-            <button class="tab-button active" type="button" role="tab" aria-selected="true" data-tab="usage">
+            <button class="tab-button active" type="button" role="tab" aria-selected="true" id="usageTab" aria-controls="usagePanel" data-tab="usage">
               <span>▥</span>
               <strong id="tabUsageLabel">用量</strong>
             </button>
-            <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="reset">
+            <button class="tab-button" type="button" role="tab" aria-selected="false" id="resetTab" aria-controls="resetPanel" data-tab="reset">
               <span>↻</span>
               <strong id="tabResetLabel">重置</strong>
             </button>
-            <button class="tab-button" type="button" role="tab" aria-selected="false" data-tab="radar">
+            <button class="tab-button" type="button" role="tab" aria-selected="false" id="radarTab" aria-controls="radarPanel" data-tab="radar">
               <span>⌁</span>
               <strong id="tabRadarLabel">雷达</strong>
             </button>
@@ -48,7 +52,7 @@
         </div>
       </header>
 
-      <section class="tab-panel active" id="usagePanel">
+      <section class="tab-panel active" id="usagePanel" role="tabpanel" aria-labelledby="usageTab">
         <section class="section">
           <div class="section-head usage-head">
             <h2 id="usageTitle">GPT 额度</h2>
@@ -79,7 +83,7 @@
 
       </section>
 
-      <section class="tab-panel" id="radarPanel">
+      <section class="tab-panel" id="radarPanel" role="tabpanel" aria-labelledby="radarTab">
         <nav class="radar-subtabs" id="radarSubtabs" role="tablist" aria-label="雷达内容">
           <button class="radar-subtab active" type="button" role="tab" aria-selected="true" data-radar-view="intelligence">
             <span>◈</span>
@@ -159,7 +163,7 @@
       </section>
 
       <!-- 3.0.0：重置从雷达里拆出来成为顶层页签。GPT、Claude、Google 都有，雷达只有 GPT 有。 -->
-      <section class="tab-panel" id="resetPanel">
+      <section class="tab-panel" id="resetPanel" role="tabpanel" aria-labelledby="resetTab">
         <section class="section">
           <div class="section-head">
             <h2 id="resetTitle">重置</h2>

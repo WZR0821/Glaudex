@@ -1,87 +1,17 @@
 # Glaudex 3.0.3
 
-> [!IMPORTANT]
-> **最新版 3.0.3 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+Jerry Wong · Developed by Claude Opus 5.5
 
-开发者：**Jerry Wong** · 版本日期：**2026-12-03**
+Cloud Cowork estimates now distinguish Fable and Opus using weekly quota samples and local model conversion rates. Estimated cloud activity remains separate from measured local usage.
 
-3.0.3 把云端 Cowork 的估算改成按型号换算，30 天视图的型号颜色和 7 天对齐，设置改成两级展开，并修了复查 3.0.2 时找到的几处统计和保存问题。3.0.2 的内容见 [3.0.2 发布记录](RELEASE-3.0.2.md)。
+Model colors match across seven-day charts, calendar tooltips and daily details. Settings start with seven collapsed groups and status summaries, with less frequently used options in nested sections. Claude history is reread to remove messages copied into continued or forked sessions. Additional fixes cover saving settings and activity totals.
 
-## 主要更新
+The original release passed 212 automated tests.
 
-### 云端 Cowork 按型号估算
+## Downloads
 
-在云端跑的 Cowork 本机没有记录，官方只给百分比，所以只能估算。3.0.2 按 Claude Code 的比例（主要是 Opus）把 Cowork 用掉的额度折成 token。可 Cowork 可以用 Fable，Fable 扣额度和每个 token 的费用都和 Opus 差很多。3.0.3 改成：
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v3.0.3/Glaudex-3.0.3-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v3.0.3/Glaudex-macOS26-AppleSilicon-3.0.3.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v3.0.3/Glaudex-macOS26-Intel-3.0.3.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v3.0.3/SHA256SUMS-3.0.3.txt)
 
-- **分出 Fable 和 Opus**：官方接口还给了 Fable 的周限额，以及它占周额度多少（目前一半）。把它折成周额度的点数，减去本机用掉的 Fable，剩下的就是云端用的 Fable，据此分出 Cowork 里 Fable 和 Opus 各占多少。
-- **各按自己的比例折成等价费用**：用本机 Claude Code 这一周的用量解出两种型号每 1% 周额度各合多少美元。开发者本机三次读数里，Opus 都是约 14 美元一点；同样的等价费用，Fable 扣的额度约是 Opus 的 1.9～2.0 倍。解出来的倍数会记住，下一周云端混用两种型号时也能用。
-- **再折成 token**：按本机近 30 天同一型号每个 token 的平均费用。Fable 每个 token 约是 Opus 的 2.6 倍。
-- **直方图分两段**：「Cowork · Fable（云端·估算）」和「Cowork · Opus（云端·估算）」。只用一种型号时只有一段；读不到 Fable 限额时照旧写「Cowork（云端·估算）」。
-- **本机虚拟机里跑的 Cowork 不再算两次**：它已经在本机日志里，会从官方给 Cowork 的点数里扣掉。
-- **结果**（开发者本机）：12 月 2 日从约 2.19 亿 token、82 美元，变成约 3,570 万 token、42 美元。Cowork 占了 4 成多的周额度，直方图里却比 Claude Code 短得多。这是对的：Fable 每个 token 扣的额度约是 Opus 的 5 倍。
-- **从 3.0.2 升级**：3.0.2 已记下的天先算作「型号未定」，读到 Fable 限额后按那时的占比分开。
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-### 30 天视图的型号颜色和 7 天一致
-
-- 30 天格子的悬停提示以前按顺序轮换四个固定颜色（蓝、琥珀、紫、灰），和 7 天直方图对不上。现在两边用同一张配色登记表，同一个型号在 7 天、30 天、1 年里都是同一个颜色。
-- Cowork 的几段也进了配色登记表，固定用紫色，不再每张图临时挑。
-- 7 天、30 天视图里选中某一天，「统计详情」里多了按型号的拆分，圆点颜色和柱子一致（电脑和手机都有）。
-
-### 设置改成两级展开
-
-- **一级分组**：通用、提醒、平台显示、手机联动、加密云同步、更新、工具。默认全部收起，一屏放完。
-- **标题右边写着当前状态**：例如「已开启 · 剩余 20% / 5%」「GPT、Claude、Google」「v3.0.3」。
-- **二级**：不常用的项收在组里的「面板与快捷键」「更多提醒」「手机推送」「其他平台」。
-- 展开了哪些会记住，下次打开设置还是这样。「退出程序」单独放在最下面，不折叠。
-
-### 修复
-
-- **价格表多一道分档门槛时，当天用量翻倍**：LiteLLM 价格表新增一档、或关掉自动更新回到内置价格时，同一批记录会按新旧两套分档各记一遍。现在分档方式变了就整份替换。
-- **Claude 历史里的重复计数**：续接、分叉出来的会话会把旧记录整段抄进新文件。补扫历史时以前只在单个文件里去重，整份都是抄来的文件会再算一遍。开发者本机 7 月 9 日因此多了约 320 万 token。现在按文件创建先后跨文件去重；升级后第一次启动会把 Claude 的历史重读一遍。
-- **Cowork 和 3.0.1 的旧汇总**：3.0.1 没统计 Cowork。判断新记录有没有盖过 3.0.1 的旧汇总时，以前把 Cowork 也算进去，日志删了的天可能丢掉 Claude Code 的旧数。现在比较时不算 Cowork，Cowork 叠在上面。
-- **设置保存失败后的重试**：
-  - 以前别的状态一刷新，「保存失败 · 点此重试」就被改回「已同步」。
-  - 以前之后再重试，可能把用户后来改过的值写回旧的。
-  - 现在失败状态会一直留着，直到没存上的改动都存好；已经存好的字段也不会再重试。
-- **改名迁移和重复启动**：已经开着 Glaudex 时再启动一次，第二个进程以前会先动正在使用的数据目录，再退出。现在先确认只有一个实例，再迁移。
-- **GPT 额度读不到时**：以前沿用上一次的值时不看周期，重置后还会显示上一个周期的用量。现在只在同一个周期里沿用。
-
-## 下载与安装
-
-- Intel：`Glaudex-macOS26-Intel-3.0.3.dmg`
-- Apple Silicon（M 系列）：`Glaudex-macOS26-AppleSilicon-3.0.3.dmg`
-
-从 3.0.x 升级：退出旧版，把 DMG 里的 Glaudex 拖进「应用程序」文件夹替换即可。
-
-- 第一次启动会在后台重读一遍 Claude 的历史日志，几分钟内完成，期间 1 年视图可能显示「待补全」。
-- `cowork-estimate.json` 自动转成新格式。
-
-退回 3.0.2 时，`cowork-estimate.json` 会被当成空的，从头开始记；每日存档两版通用。
-
-安装包使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时，可能需要在 macOS「隐私与安全性」里允许打开。
-
-## 验证情况
-
-- **单元测试**：212 项全部通过，JavaScript 语法检查通过。新增和改写的测试覆盖：
-  - 按开发者本机 12-03 的真实读数，解出 Opus 每点约 13.94 美元、Fable 倍数约 1.89。
-  - 早期读数本机没用过 Fable 时，不学倍数、沿用学到的。
-  - 云端混用两种型号时按 Fable 限额分开；Fable 限额是另一个周期或不知道占比时不分。
-  - 本机 Cowork 从云端点数里扣掉。
-  - 3.0.2 的存档转换后按下一次读数分型号。
-  - 每天按当天的比例折算；并进日汇总不翻倍。
-  - 30 天和 7 天同一型号同一个颜色。
-  - 价格表新增 150K 门槛前后同一条记录合计不变（旧代码 151,010 → 302,020）。
-  - 跨文件去重的重读把整份抄本清掉；Cowork 不算盖过旧汇总。
-  - GPT 窗口只在同一周期沿用；Fable 占周额度比例的解析。
-- **设置窗口脚本**：
-  - 刚打开全部收起、一屏放完，每组都有状态行，展开状态重新载入后还在。
-  - 延迟保存、平台开关、写盘失败重试照旧通过。
-  - 新增：失败后又改了同一项并存好、另一项再失败、重试，不会把旧值写回去。
-- **电脑面板截图和手机页面**：电脑面板三家 30 天和深色 7 天截图正常；手机页面中文浅色、英文深色、日文浅色共 45 张截图都过。
-- **开发者本机真实数据的副本**：
-  - 新版学到 Fable 倍数 1.95，云端 Cowork 两天都记成 Fable，各约 3,600 万 token、42 美元。
-  - Claude 历史重读后只有 7 月 9 日（919 万 → 598 万）和 7 月 10 日（少 50 万）变少；GPT 73 天、Google 7 天逐天不变。
-  - 30 天悬停提示里 Opus 5.5 和 Cowork · Fable 的颜色和 7 天相同。
-- **没有验证的**：iPhone 真机、Apple Silicon 实机、Touch Bar 实机、生产环境的云同步上传。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-3.0.3.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

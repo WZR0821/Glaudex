@@ -1,31 +1,23 @@
 # Glaudex 3.2.0
 
-Jerry Wong · 2026-12-13
+Jerry Wong · Developed by Codex
 
-## 本版更新
+The desktop and phone show Codex plan names, including Pro 100, Pro 200 and Pro 500. Google prefers the paid Antigravity plan when available.
 
-- **套餐名称**　桌面与手机的额度标题显示 Codex 套餐。按 [OpenAI Codex 的显示规则](https://github.com/openai/codex/blob/main/codex-rs/tui/src/subscription.rs) 区分 Pro 100、Pro 200、Pro 500。Antigravity 优先显示付费套餐，例如 Google AI Pro。本机有额度、缺套餐名时，另行查询套餐，查询失败仍保留额度。
-- **手动重置卡**　在 GPT、Claude 或 Google 的「重置」页点「添加」，填写张数和本地到期时间。相同平台、同一分钟到期的记录自动合并。可以修改和删除，已过期的卡单独标记并从可用数中扣除。启用到期提醒后会在到期前 3 天和 1 天提醒。手动记录与官方卡分开，不会兑换、购买或更改账号额度。手机和加密同步页可以查看这些记录。
-- **手机图表**　点 7 天柱子、30 天格子或 1 年折线节点查看与桌面相同的日期、用量、缓存和模型明细。再次点同一处、点空白或滚动页面可收起。小屏弹窗会避开选中项，长列表可在弹窗内滚动。
-- **动效**　平台与页签切换有方向提示，剩余百分比与进度条同步变化。缩短图表的入场时间，优化面板开合、明细展开和设置页过渡，跟随系统的「减少动态效果」。
+- Add, edit and remove manual reset reminders for GPT, Claude and Google. Choose a quantity and local expiration time. Official credits remain separate.
+- Tap a seven-day bar, calendar cell or annual chart point on the phone for daily totals, cache use and model details. Provider transitions and progress indicators respect reduced motion.
+- Claude details combine cloud surfaces and deduct local overlap only from Cowork. Local projects divide only the Claude Code share, incorporating the fix from 3.1.1.
 
-## Claude 对话与 Cowork 如何估算
+## How Claude estimates work
 
-一个点等于周额度的 1%。Claude 提供各入口使用的额度，但没有提供每次云端对话的实际 token 明细。Glaudex 将对话、Cowork、Claude Duet 等入口合并显示，并从 Cowork 一行扣除与本机日志重复的用量。本版也合入了 3.1.1 的额度去向修复，本机项目只分摊 Claude Code 对应的额度。
+One point represents one percent of the weekly allowance. Fine-grained readings are preferred. For rounded shares, the app narrows the range using weekly totals and local activity. With comparable observations no more than six hours apart, the estimator can use weekly growth minus local usage. New weeks and confirmed resets start a fresh calculation. Delayed reports are matched with nearby quota samples where possible.
 
-1. 先取入口的精细读数。只提供整数份额时，按每行的取整范围估算，再用同期周总量减去 Claude Code 的结果缩小范围。延迟返回的明细会尽量匹配同一时间的周额度采样。
-2. 已有记录后，只有区间下界确认增长才追加。同一周期内相隔不超过 6 小时且本机日志完整时，用周额度涨幅减去本机估算消耗，在上述范围内取值。换周、检测到用卡归零或可比数据不足时重新计算。
-3. 用同期本机 Claude Code 每点对应的 token 数折算，明细同时显示额度点数。小额变化可能延后显示。模型、缓存和上下文差异都会影响折算，带「≈」的用量只适合观察趋势。已有历史估值保留。
+Existing estimates are retained. Token equivalents are approximate because models, cache behavior and context vary. The historical sync feature in this release required updating the existing Worker for self-hosted deployments. Version 4 uses Tailscale for remote viewing.
 
-## 安装与同步
+## Downloads
 
-| 处理器 | 安装包 |
-| --- | --- |
-| Apple Silicon | `Glaudex-macOS26-AppleSilicon-3.2.0.dmg` |
-| Intel | `Glaudex-macOS26-Intel-3.2.0.dmg` |
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v3.2.0/Glaudex-3.2.0-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v3.2.0/Glaudex-macOS26-AppleSilicon-3.2.0.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v3.2.0/Glaudex-macOS26-Intel-3.2.0.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v3.2.0/SHA256SUMS-3.2.0.txt)
 
-退出旧版后将应用拖入「应用程序」替换，设置和历史记录沿用。两个安装包均使用 ad-hoc 签名，未经 Apple 公证。可用 `SHA256SUMS-3.2.0.txt` 核对安装包和源码包。
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-局域网页面随 Mac 应用更新。自建加密同步服务需用原 Cloudflare 账号在原 Worker 上运行 `npm run sync:deploy`，然后刷新手机页面。同步协议和原配对凭据保持兼容。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-3.2.0.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

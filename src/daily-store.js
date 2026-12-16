@@ -19,7 +19,8 @@ const { createHash } = require('node:crypto');
 const DAILY_STORE_VERSION = 2;
 // 存两年多一点；界面目前最多用到近一年和它的前一段。
 const DAILY_STORE_MAX_DAYS = 800;
-const PROVIDERS = ['codex', 'claude', 'antigravity'];
+const { normalizeModel, resolveModelProvider } = require('./core/harness-router');
+const { HARNESS_IDS, ACTIVITY_PROVIDER_IDS: PROVIDERS } = require('./provider-config');
 const LEGACY_CLASSES = [0, 100_000, 128_000, 200_000, 272_000];
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const TIER_KEY = /^[sf](\d+(~\d*)?)$/;
@@ -27,6 +28,7 @@ const TIER_KEY = /^[sf](\d+(~\d*)?)$/;
 // 各平台的加权系数（未缓存输入、5 分钟缓存写、1 小时缓存写、缓存读、输出），和各自解析器里 entry.weighted 的算法一致：
 // Codex 见 codex-token-activity.js，Claude 见 claude-token-activity.js，Antigravity 见 antigravity.js。
 const WEIGHT_COEFFICIENTS = Object.freeze({
+  ...Object.fromEntries(PROVIDERS.map(id => [id, [1, 1, 1, 0.1, 5]])),
   codex: [1, 1, 1, 0.1, 6],
   claude: [1, 1.25, 1.25, 0.1, 5],
   antigravity: [1, 1, 1, 0.1, 6]
@@ -265,6 +267,7 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
       source = { i: shortHash(entry.sessionId || sourceName), m: dict() };
       // Claude 桌面端 Cowork 的会话（3.0.2 起才统计），见 recomputeDay。
       if (entry.cowork === true) source.c = 1;
+      if (entry.chatWork === true) source.chatWork = true;
       dayBatch.set(sourceKey, source);
     }
     const model = String(entry.model || '?').slice(0, 200);
@@ -290,6 +293,10 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
         record.src[sourceKey] = incoming;
         dayChanged = true;
         continue;
+      }
+      if (incoming.chatWork && !stored.chatWork) {
+        stored.chatWork = true;
+        dayChanged = true;
       }
       if (incoming.c && !stored.c) {
         stored.c = 1;
@@ -356,7 +363,7 @@ function normalizeSource(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const models = cleanModels(raw.m);
   if (!Object.keys(models).length) return null;
-  return { i: typeof raw.i === 'string' ? raw.i.slice(0, 64) : '', m: models, ...(raw.c === 1 ? { c: 1 } : {}) };
+  return { i: typeof raw.i === 'string' ? raw.i.slice(0, 64) : '', m: models, ...(raw.chatWork === true ? { chatWork: true } : {}), ...(raw.c === 1 ? { c: 1 } : {}) };
 }
 
 /**
@@ -420,7 +427,43 @@ function normalizeStore(raw) {
     }
     store.providers[provider] = next;
   }
+  migrateHarnessHistory(store);
   return store;
+}
+
+// 旧版归到启动工具下的国内模型，按原来源键迁移。日志已删除时也保留用量。
+function migrateHarnessHistory(store) {
+  const moved = { providers: {} };
+  for (const id of ['claude', 'codex']) {
+    const provider = store.providers[id];
+    for (const [day, record] of Object.entries(provider.days)) {
+      let changed = false;
+      for (const [key, source] of [...Object.entries(record.src), [null, record.lb]]) {
+        if (!source) continue;
+        for (const [name, tiers] of Object.entries(source.m)) {
+          const owner = resolveModelProvider(name);
+          if (!HARNESS_IDS.includes(owner)) continue;
+          const dest = moved.providers[owner] ||= emptyProviderStore();
+          const target = dest.days[day] ||= emptyDay();
+          const copy = key === null ? (target.lb ||= { s: source.s, m: dict() })
+            : (target.src[key] ||= { ...source, m: dict() });
+          const partsByTier = copy.m[normalizeModel(name)] ||= dict();
+          for (const [tier, parts] of Object.entries(tiers)) {
+            const totals = partsByTier[tier] ||= [0, 0, 0, 0, 0, 0];
+            parts.forEach((n, i) => { totals[i] += n; });
+          }
+          delete source.m[name];
+          changed = true;
+        }
+        if (!Object.keys(source.m).length) {
+          if (key === null) delete record.lb;
+          else delete record.src[key];
+        }
+      }
+      if (changed && !recomputeDay(record, id).t) delete provider.days[day];
+    }
+  }
+  if (Object.keys(moved.providers).length) mergeStores(store, moved);
 }
 
 // 两份存储合并（改名迁移时新旧两个目录都有历史）：同一天同一来源逐分量取大，旧版基线也逐分量取大。
@@ -444,12 +487,23 @@ function mergeStores(target, incoming) {
           dayChanged = true;
           continue;
         }
+        if (source.chatWork && !existing.chatWork) {
+          existing.chatWork = true;
+          dayChanged = true;
+        }
         if (source.c && !existing.c) {
           existing.c = 1;
           dayChanged = true;
         }
         for (const [model, tiers] of Object.entries(source.m || {})) {
           const targetTiers = existing.m[model] || (existing.m[model] = dict());
+          if (tierKeysOverlap(targetTiers) || tierSchemeChanged(targetTiers, tiers)) {
+            if (!tierKeysOverlap(tiers) && (tierKeysOverlap(targetTiers) || tierTotal(tiers) >= tierTotal(targetTiers))) {
+              existing.m[model] = cleanModels({ [model]: tiers })[model];
+              dayChanged = true;
+            }
+            continue;
+          }
           for (const [tierKey, parts] of Object.entries(tiers)) {
             const current = targetTiers[tierKey] || (targetTiers[tierKey] = [0, 0, 0, 0, 0, 0]);
             for (let index = 0; index < 6; index += 1) {
@@ -469,6 +523,13 @@ function mergeStores(target, incoming) {
         }
         for (const [model, tiers] of Object.entries(record.lb.m || {})) {
           const targetTiers = stored.lb.m[model] || (stored.lb.m[model] = dict());
+          if (tierKeysOverlap(targetTiers) || tierSchemeChanged(targetTiers, tiers)) {
+            if (!tierKeysOverlap(tiers) && (tierKeysOverlap(targetTiers) || tierTotal(tiers) >= tierTotal(targetTiers))) {
+              stored.lb.m[model] = cleanModels({ [model]: tiers })[model];
+              dayChanged = true;
+            }
+            continue;
+          }
           for (const [tierKey, parts] of Object.entries(tiers)) {
             const current = targetTiers[tierKey] || (targetTiers[tierKey] = [0, 0, 0, 0, 0, 0]);
             for (let index = 0; index < 6; index += 1) {
@@ -503,6 +564,7 @@ function pruneStore(store, now = Date.now()) {
     for (const day of Object.keys(days)) {
       if (day < cutoffDay) delete days[day];
     }
+    if (store.providers[provider]) store.providers[provider].coverageStart = Object.keys(days).sort()[0] || null;
   }
   return store;
 }
@@ -555,6 +617,23 @@ function summarizeDayRecord(day, record) {
   let unpricedTokens = 0;
   const unpricedModels = new Set();
   const models = [];
+  // Preserve the original model for repricing and source deduplication. Only regroup the display rows.
+  const work = new Map();
+  for (const source of Object.values(record.src || {})) {
+    if (!source.chatWork) continue;
+    for (const [model, tiers] of Object.entries(source.m || {})) {
+      const row = work.get(model) || { value: 0, low: 0, high: 0, priced: true };
+      for (const [key, parts] of Object.entries(tiers)) {
+        row.value += partsTokens(parts);
+        const cost = tierCost(model, key, parts);
+        if (cost) {
+          row.low += cost.low;
+          row.high += cost.high;
+        } else row.priced = false;
+      }
+      work.set(model, row);
+    }
+  }
   for (const [model, tiers] of Object.entries(record.m || {})) {
     let tokens = 0;
     let low = 0;
@@ -580,14 +659,29 @@ function summarizeDayRecord(day, record) {
       unpricedTokens += tokens;
       unpricedModels.add(model);
     }
-    if (model !== '?') {
+    const localWork = work.get(model);
+    if (localWork) {
+      tokens -= localWork.value;
+      low = Math.max(0, low - localWork.low);
+      high = Math.max(0, high - localWork.high);
+    }
+    if (model !== '?' && tokens > 0) {
       models.push({
         model,
         value: tokens,
         costUsd: priced ? low : null,
-        ...(modelEstimated ? { costUsdHigh: high, costEstimated: true } : {})
+        ...(priced && high - low > 1e-12 ? { costUsdHigh: high, costEstimated: true } : {})
       });
     }
+  }
+  if (work.size) {
+    const parts = [...work.values()];
+    const priced = parts.every(r => r.priced);
+    const low = parts.reduce((n, r) => n + r.low, 0);
+    const high = parts.reduce((n, r) => n + r.high, 0);
+    models.push({ model: 'glaudex:chat-work', value: parts.reduce((n, r) => n + r.value, 0),
+      costUsd: priced ? low : null,
+      ...(priced && high - low > 1e-12 ? { costUsdHigh: high, costEstimated: true } : {}) });
   }
   models.sort((a, b) => b.value - a.value);
   return {

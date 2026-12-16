@@ -5,16 +5,17 @@ cd "$(dirname "$0")/.."
 ARCH="${1:-}"
 VERSION="$(node -p "require('./package.json').version")"
 
+ARTIFACT_DIR="${GLAUDEX_ARTIFACT_DIR:-dist}"
 case "$ARCH" in
   x64)
     APP_SUBDIR="mac"
-    FINAL_APP_DIR="dist/mac/Glaudex.app"
-    OUTPUT="dist/Glaudex-macOS26-Intel-${VERSION}.dmg"
+    FINAL_APP_DIR="$ARTIFACT_DIR/mac/Glaudex.app"
+    OUTPUT="$ARTIFACT_DIR/Glaudex-macOS26-Intel-${VERSION}.dmg"
     ;;
   arm64)
     APP_SUBDIR="mac-arm64"
-    FINAL_APP_DIR="dist/mac-arm64/Glaudex.app"
-    OUTPUT="dist/Glaudex-macOS26-AppleSilicon-${VERSION}.dmg"
+    FINAL_APP_DIR="$ARTIFACT_DIR/mac-arm64/Glaudex.app"
+    OUTPUT="$ARTIFACT_DIR/Glaudex-macOS26-AppleSilicon-${VERSION}.dmg"
     ;;
   *)
     echo "usage: $0 x64|arm64" >&2
@@ -59,4 +60,4 @@ hdiutil create \
 rm -f "$OUTPUT"
 ditto --norsrc "$TEMP_DMG" "$OUTPUT"
 
-rm -f dist/*.blockmap
+rm -f "$ARTIFACT_DIR"/*.blockmap

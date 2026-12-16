@@ -152,3 +152,16 @@ test('identical request sizes without cumulative totals remain distinct calls', 
   const record = tokenCount({ input: 1000, cached: 500, output: 100 });
   assert.equal(parseCodexRolloutLines(jsonl(record, record)).length, 2);
 });
+
+test('Work desktop session origin survives incremental reads without replacing the billing model', () => {
+  const meta = sessionMeta();
+  meta.payload.originator = 'codex_work_desktop';
+  const state = {};
+  parseCodexRolloutLines(jsonl(meta, turnContext('gpt-6.3-astra')), state);
+  const call = tokenCount({ input: 1000, cached: 900, output: 50 });
+  const [work] = parseCodexRolloutLines(jsonl(call), state);
+  assert.equal(work.chatWork, true);
+  assert.equal(work.model, 'gpt-6.3-astra');
+  meta.payload.originator = 'Codex Desktop';
+  assert.equal(parseCodexRolloutLines(jsonl(meta, call))[0].chatWork, undefined);
+});

@@ -44,7 +44,7 @@ function topRows(map, makeRow) {
   if (rest.length) {
     const priced = rest.every((item) => item.priced !== false);
     rows.push({
-      ...makeRow({ name: null, model: null, tokens: 0, costUsd: 0, sessions: new Set() }),
+      ...makeRow({ name: null, model: null, tokens: 0, costUsd: 0, priced, sessions: new Set(rest.flatMap(item => [...(item.sessions || [])])) }),
       other: rest.length,
       tokens: rest.reduce((sum, item) => sum + item.tokens, 0),
       costUsd: priced ? roundCents(rest.reduce((sum, item) => sum + item.costUsd, 0)) : null
@@ -86,17 +86,19 @@ function buildWeeklyReport(entries, { now = Date.now(), costOf = () => null, cre
     days.set(day, (days.get(day) || 0) + tokens);
     hours[date.getHours()] += tokens;
     if (entry.sessionId) sessions.add(entry.sessionId);
-    if (entry.model) {
-      const model = models.get(entry.model) || { model: entry.model, tokens: 0, costUsd: 0, priced: true };
+    const name = entry.chatWork ? 'glaudex:chat-work' : entry.model;
+    if (name) {
+      const model = models.get(name) || { model: name, tokens: 0, costUsd: 0, priced: true };
       model.tokens += tokens;
       if (priced) model.costUsd += Number(cost);
       else model.priced = false;
-      models.set(entry.model, model);
+      models.set(name, model);
     }
     const project = resolve(entry.cwd);
-    const projectTotals = projects.get(project.key) || { name: project.name, tokens: 0, costUsd: 0, sessions: new Set() };
+    const projectTotals = projects.get(project.key) || { name: project.name, tokens: 0, costUsd: 0, priced: true, sessions: new Set() };
     projectTotals.tokens += tokens;
     if (priced) projectTotals.costUsd += Number(cost);
+    else projectTotals.priced = false;
     if (entry.sessionId) projectTotals.sessions.add(entry.sessionId);
     projects.set(project.key, projectTotals);
   }
@@ -137,7 +139,7 @@ function buildWeeklyReport(entries, { now = Date.now(), costOf = () => null, cre
     busiestDay,
     busiestHour,
     models: topRows(models, (item) => ({ model: item.model, tokens: item.tokens, costUsd: item.priced ? roundCents(item.costUsd) : null })),
-    projects: topRows(projects, (item) => ({ name: item.name, tokens: item.tokens, costUsd: roundCents(item.costUsd), sessions: item.sessions.size })),
+    projects: topRows(projects, (item) => ({ name: item.name, tokens: item.tokens, costUsd: item.priced ? roundCents(item.costUsd) : null, sessions: item.sessions.size })),
     previousTokens,
     quotaLow
   };

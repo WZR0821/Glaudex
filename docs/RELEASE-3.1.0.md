@@ -1,39 +1,21 @@
 # Glaudex 3.1.0
 
-> [!IMPORTANT]
-> **GitHub 最新版 3.1.0 由 GPT-Astra 完成发布。**
+Jerry Wong · Developed by GPT-Astra
 
-开发者 Jerry Wong · 2026-12-11
+Glaudex accounts for Claude cloud activity across desktop and mobile. One point represents one percent of the full weekly allowance. If 80% has been used and Chats account for 10% of that usage, Chats contributed eight points.
 
-从 GitHub 上一版 3.0.6 升级后，在 Claude「对话」里用掉的周额度也能在 Token 活动里看到。桌面和手机用同一份统计。3.0.7 和 3.0.8 的改动已并入本版。
+- Cloud estimates combine Chats, Cowork, Claude Duet and other reported surfaces. Local Cowork is deducted only from the Cowork row. Chat activity stays independent.
+- The app tracks increases conservatively because surface shares are often rounded. Small changes may appear later. Delayed breakdowns are assigned using observation dates.
+- Token equivalents use comparable local Claude Code activity and vary with model mix, caching and context. Values marked ≈ are suitable for trends.
 
-## Claude 云端用量怎么算
+Tests included replaying a delayed sample against a copy of ten days of data and checking 47 mobile screenshots. Both macOS packages were inspected.
 
-- **哪些用量会计入？** Claude 官方按入口提供本周已用额度的份额。Glaudex 把对话（Chats）、Cowork、Claude Duet 和其他非 Claude Code 入口合成「对话 · Cowork」一项。即使 Cowork 为零，只要对话用过额度，也能计入。旧存档里的 Fable、Opus 两段合并显示，保留原有的历史估值和配色。
-- **一个点是多少？** 一个点相当于周额度总量的 1%。例如本周用了 80%，其中对话占 10%，对话就用了约 8 个点。Glaudex 用同期本机 Claude Code 日志估算每点相当于多少 token 和费用。还算不出 token 时，桌面和手机活动页先显示已记录的点数，之后有了换算依据再显示 token。
-- **本机 Cowork 怎么扣重？** Mac 上有 Cowork 日志时，只从官方 Cowork 那一行扣掉与本机重合的用量。暂时估不出重合量时，先留待以后计算 Cowork 那一行，对话和其他入口照常计入。
-- **小额用量何时出现？** 官方的入口份额通常取整。本机 Claude Code 活动也会推高周总量，即使对话的真实用量没有增加。已有云端记录后，只有新读数的增量超出取整误差才追加。少量对话可能要等后续采样才能看见。
+The original release passed 229 automated tests.
 
-## 跨天和补记
+## Downloads
 
-云端明细按官方统计的时刻归入本地日期，同时只取截至该时刻的本机日志。明细延迟到达时，优先用其中给出的额度点数。缺少可匹配的历史读数时，等待后续数据，避免把昨天的份额乘上今天的总量。
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v3.1.0/Glaudex-3.1.0-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v3.1.0/Glaudex-macOS26-AppleSilicon-3.1.0.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v3.1.0/Glaudex-macOS26-Intel-3.1.0.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v3.1.0/SHA256SUMS-3.1.0.txt)
 
-升级或重新打开应用后，当前周期里漏记的云端用量，会参考各天的周额度涨幅和本机日志分摊。采样优先保留官方的小数读数，旧数据只有整数时，按整数跳变的时间估算涨幅。历史样本不足的情况下，跨天分配可能不准。官方只提供当前周期的入口明细，更早周期漏掉的对话无法追回。
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-## 下载与安装
-
-| Mac 处理器 | 安装包 |
-| --- | --- |
-| Apple Silicon（M 系列） | `Glaudex-macOS26-AppleSilicon-3.1.0.dmg` |
-| Intel | `Glaudex-macOS26-Intel-3.1.0.dmg` |
-
-退出旧版，把 DMG 里的 Glaudex 拖到「应用程序」替换，已有数据会自动沿用。手机端继续使用原来的网页入口。安装包采用 ad-hoc 签名，未经 Apple 公证，首次打开时可能需要在 macOS「隐私与安全性」里允许打开。
-
-## 验证情况
-
-- **自动化测试**　229 项测试全部通过，JavaScript 语法检查通过。
-- **历史数据回放**　在真实本机日志和 10 天存档的副本上追加一条模拟的官方读数，前 9 天的数值保持原值。重复处理同一条读数，总量没有增加。
-- **手机页面**　在 Electron 中用手机尺寸的视口完成 47 张截图的布局检查，覆盖 320 × 568 的小屏。另用只有云端点数、还不能换算 token 的数据验证了提示。加密配对、解密和重新加载均在本地 Worker 上验证。
-- **macOS 安装包**　分别核对了 Intel 与 Apple Silicon 两份应用的处理器架构和版本号，两份应用均通过严格代码签名校验。Apple Silicon Mac 和 iPhone 的真机运行尚未验证。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-3.1.0.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

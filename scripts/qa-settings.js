@@ -4,11 +4,11 @@ const qrcode = require('qrcode-generator');
 const { exitUsage, freshOutputDir, parseArgs, planOutputs, QaUsageError, writePng } = require('./qa-output');
 
 // 用法：npm run qa:settings -- [--output <settings.png>]（旧写法：直接给一个 .png 路径也行）。
-// 除了这张，还在同一目录写 <名字>-cloud / -top / -alerts / -updates / -keys / -collapsed 六张；没给输出时放进新建的临时目录。
+// 除了这张，还在同一目录写 <名字>-top / -alerts / -updates / -keys / -collapsed 五张；没给输出时放进新建的临时目录。
 // -collapsed 是刚打开时的样子（3.0.3 起分组折叠，默认全部收起、一屏放完）；其余几张先把所有分组展开再截。
 // 所有输出在开窗口之前一起核对（见 qa-output.js）：只能是 .png，不能落进源码目录，不覆盖已有的非 PNG 文件。
 const USAGE = 'usage: npm run qa:settings -- [--output <settings.png>]';
-const SECTION_SUFFIXES = ['cloud', 'top', 'alerts', 'updates', 'keys', 'collapsed'];
+const SECTION_SUFFIXES = ['top', 'alerts', 'updates', 'keys', 'collapsed'];
 let outputs;
 try {
   const { options, positional } = parseArgs(__filename, { values: ['output'] });
@@ -38,35 +38,27 @@ let settings = {
   hotkeyEnabled: true,
   mobileEnabled: true,
   mobileAccessToken: 'qa-mobile-token-20260723',
-  cloudSyncEnabled: true,
-  cloudSyncServerUrl: 'https://codex-meter-sync.example.workers.dev',
-  cloudSyncAccountId: 'qaCloudSyncAccount123456',
-  cloudSyncRuntime: {
-    status: 'ready',
-    configured: true,
-    serverUrl: 'https://codex-meter-sync.example.workers.dev',
-    accountId: 'qaCloudSyncAccount123456',
-    lastSyncedAt: 1785300000000,
-    lastAttemptAt: 1785300000000,
-    error: null
-  },
+  mobileListenScope: 'tailscale',
+  cloudSyncAvailable: false,
+  cloudSyncEnabled: false,
   mobileRuntime: {
     running: true,
     localBaseUrl: 'http://127.0.0.1:43821',
-    lanBaseUrl: 'http://192.168.0.23:43821',
     remoteBaseUrl: null,
     tailscaleInstalled: false,
     tailscaleState: 'not-installed',
     error: null,
     localAccessUrl: 'http://127.0.0.1:43821/mobile/?token=qa-mobile-token-20260723',
-    lanAccessUrl: 'http://192.168.0.23:43821/mobile/?token=qa-mobile-token-20260723',
     remoteAccessUrl: null,
-    preferredAccessUrl: 'http://192.168.0.23:43821/mobile/?token=qa-mobile-token-20260723'
+    preferredAccessUrl: 'http://127.0.0.1:43821/mobile/?token=qa-mobile-token-20260723'
   },
   provider: 'codex',
   providerSettings: {
     claude: { enabled: true, apiKeyStored: false },
     kimi: { enabled: true, apiKeyStored: true },
+    antigravity: { enabled: true },
+    deepseek: { enabled: true, apiKeyStored: false },
+    minimax: { enabled: true, apiKeyStored: false },
     glm: { enabled: true, apiKeyStored: false },
     qwen: { enabled: true, apiKeyStored: false }
   },
@@ -81,6 +73,15 @@ let settings = {
     ? { enabled: true, current: require('../package.json').version, status: 'ready', error: null, checkedAt: 1795400000000, latest: { version: '9.9.9', url: 'https://github.com/WZR0821/Glaudex/releases/latest' }, available: true }
     : { enabled: true, current: require('../package.json').version, status: 'ready', error: null, checkedAt: 1795400000000, latest: { version: require('../package.json').version, url: 'https://github.com/WZR0821/Glaudex/releases/latest' }, available: false }
 };
+
+if (process.env.CMM_QA_ROUTES === '1') {
+  const remote = 'https://mac.example.ts.net';
+  const link = remote + '/mobile/?token=' + settings.mobileAccessToken;
+  Object.assign(settings.mobileRuntime, {
+    remoteBaseUrl: remote, remoteAccessUrl: link, preferredAccessUrl: link,
+    tailscaleInstalled: true, tailscaleState: 'ready'
+  });
+}
 
 app.disableHardwareAcceleration();
 // 截图窗口的 localStorage（分组展开状态）放进一次性的目录，不碰装好的 Glaudex 的数据目录。
@@ -115,9 +116,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('app:version', () => require('../package.json').version);
   ipcMain.handle('app:name', () => 'Glaudex');
   ipcMain.handle('state:refresh', () => ({}));
-  ipcMain.handle('mobile:get-qr', () => {
+  ipcMain.handle('mobile:get-qr', (_event, mode) => {
     const qr = qrcode(0, 'M');
-    qr.addData(settings.mobileRuntime.preferredAccessUrl);
+    if (mode !== 'tailscale') throw new Error('Expected a Tailscale QR');
+    qr.addData(settings.mobileRuntime.remoteAccessUrl);
     qr.make();
     return qr.createDataURL(5, 4);
   });
@@ -127,18 +129,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('mobile:tailscale-status', () => settings);
   ipcMain.handle('mobile:tailscale-configure', () => ({ ok: false }));
   ipcMain.handle('mobile:tailscale-install', () => true);
-  ipcMain.handle('cloud-sync:configure', () => settings);
-  ipcMain.handle('cloud-sync:push', () => settings);
-  ipcMain.handle('cloud-sync:get-qr', () => {
-    const qr = qrcode(0, 'M');
-    qr.addData('https://codex-meter-sync.example.workers.dev/mobile/#pair=qa-encrypted-pairing-code');
-    qr.make();
-    return qr.createDataURL(5, 4);
-  });
-  ipcMain.handle('cloud-sync:copy-link', () => true);
-  ipcMain.handle('cloud-sync:copy-recovery', () => true);
-  ipcMain.handle('cloud-sync:open', () => true);
-  ipcMain.handle('cloud-sync:reset', () => settings);
   ipcMain.handle('provider:set-key', () => ({ ok: true, settings }));
   ipcMain.handle('update:check', () => settings);
   ipcMain.handle('update:open', () => true);
@@ -160,6 +150,17 @@ app.whenReady().then(async () => {
 
   await window.loadFile(path.join(__dirname, '..', 'src', 'settings.html'));
   await checkGroups(window);
+  const routes = await window.webContents.executeJavaScript(`({
+    cloud: Boolean(document.querySelector('.cloud-sync-section')?.getClientRects().length),
+    scopes: [...document.getElementById('mobileListenScope').options].map(o => o.value),
+    remote: document.getElementById('mobileLink').value.startsWith('https://mac.example.ts.net/'),
+    qr: !document.getElementById('mobileQr').hidden,
+    copy: !document.getElementById('copyMobileLink').disabled
+  })`);
+  const ready = process.env.CMM_QA_ROUTES === '1';
+  if (routes.cloud || routes.scopes.join(',') !== 'tailscale,local' || [routes.remote, routes.qr, routes.copy].some(v => v !== ready)) {
+    throw new Error('Tailscale-only route check failed ' + JSON.stringify(routes));
+  }
   await window.webContents.executeJavaScript(`new Promise((resolve) => {
     document.querySelector('[data-i18n="mobileSection"]').scrollIntoView({ block: 'start' });
     requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -181,20 +182,16 @@ app.whenReady().then(async () => {
   window.showInactive();
   window.webContents.invalidate();
   await new Promise((resolve) => setTimeout(resolve, 120));
+  await require('./qa-dom')(window.webContents);
   const image = await window.webContents.capturePage();
   writePng(outputPath, image);
-  await window.webContents.executeJavaScript(`new Promise((resolve) => {
-    document.querySelector('.cloud-sync-section').scrollIntoView({ block: 'start' });
-    requestAnimationFrame(() => requestAnimationFrame(resolve));
-  })`);
-  const cloudImage = await window.webContents.capturePage();
-  writePng(sectionOutput.cloud, cloudImage);
   // 顶部（外观、菜单栏样式、提醒）也截一张。
   await window.webContents.executeJavaScript(`new Promise((resolve) => {
     document.querySelector('.settings-scroll')?.scrollTo(0, 0);
     window.scrollTo(0, 0);
     requestAnimationFrame(() => requestAnimationFrame(resolve));
   })`);
+  await require('./qa-dom')(window.webContents);
   const topImage = await window.webContents.capturePage();
   writePng(sectionOutput.top, topImage);
   for (const [selector, suffix] of [['.alerts-section', 'alerts'], ['.update-section', 'updates'], ['#kimiKeyRow', 'keys']]) {
@@ -203,6 +200,7 @@ app.whenReady().then(async () => {
       document.querySelector('.settings-scroll')?.scrollBy(0, -30);
       requestAnimationFrame(() => requestAnimationFrame(resolve));
     })`);
+    await require('./qa-dom')(window.webContents);
     const sectionImage = await window.webContents.capturePage();
     writePng(sectionOutput[suffix], sectionImage);
   }

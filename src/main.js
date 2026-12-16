@@ -1,3 +1,10 @@
+const { normalizeBalance, monthlyBudget, normalizeMiniMax, normalizeGlmUsage, normalizeKimiUsage } = require('./providers/usage');
+const { discoverKey, detectLocal, claudeGlmKey } = require('./providers/credentials');
+const { createScanner } = require('./providers/local-activity');
+const { routeEntries } = require('./core/harness-router');
+const { writeFileAtomic, writeFileAtomicSync } = require('./core/storage');
+const { toFiniteNumber, stableUser } = require('./core/utils');
+const { writeKeychainSecret } = require('./core/keychain');
 const { app, BrowserWindow, Tray, ipcMain, nativeImage, nativeTheme, screen, shell, globalShortcut, Notification, clipboard, systemPreferences, net, session, powerMonitor } = require('electron');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs/promises');
@@ -7,14 +14,17 @@ const { promisify } = require('util');
 const { readModelCatalog, mergeCatalogItems, latestFamilyItem, compareModelVersions } = require('./model-catalog');
 const { createCodexFourReader } = require('./codex-four-results');
 const qrcode = require('qrcode-generator');
+const { mobileRoute } = require('./tailscale');
 const i18n = require('./i18n');
 const { normalizeManualCredits, changeManualCredits } = require('./manual-credits');
+const { createHash } = require('node:crypto');
+const { CHAT_WORK, createReportReader, weeklyBreakdown, estimateChatWork, mergeChatWorkDays } = require('./codex-breakdown');
 const { parseCodexRolloutLines } = require('./codex-token-activity');
 const { parseClaudeTranscriptLines } = require('./claude-token-activity');
 const { readAntigravityUsage, createAntigravityActivityReader } = require('./antigravity');
 const { isCredentialUsable, isRefreshTokenExpired, mergeRefreshedOAuth } = require('./claude-credentials');
 const { parseClaudeTimestamp, normalizeClaudeOfficialUsage, resolveClaudePlan } = require('./claude-usage');
-const { backfillFiles, settleDedupe } = require('./history-backfill');
+const { backfillFiles, settleDedupe, fileSignature, historyScanNeeded } = require('./history-backfill');
 const {
   cloudObservation,
   cloudUsageByDay: coworkCloudUsageByDay,
@@ -38,7 +48,7 @@ const {
   pricingInfo
 } = require('./model-pricing');
 const {
-  ingestEntries,
+  ingestEntries, sourceKeyOf,
   mergeStores: mergeDailyStores,
   DAILY_STORE_MAX_DAYS,
   DAILY_STORE_VERSION,
@@ -68,7 +78,6 @@ const {
   createAccessToken,
   createMobilePayload,
   createMobileServer,
-  findPreferredLanAddress,
   mobilePayloadSignature,
   foldPayloadModels
 } = require('./mobile-server');
@@ -85,7 +94,7 @@ const {
   PROVIDER_BY_ID,
   PROVIDER_IDS,
   OPTIONAL_PROVIDER_IDS,
-  USAGE_ONLY_PROVIDER_IDS,
+  HARNESS_IDS, ACTIVITY_PROVIDER_IDS, hasCapability, sliceFor,
   defaultProviderSettings,
   enabledProviderIds,
   isProviderEnabled,
@@ -195,8 +204,7 @@ const GLM_QUOTA_URLS = [
   'https://open.bigmodel.cn/api/monitor/usage/quota/limit',
   'https://api.z.ai/api/monitor/usage/quota/limit'
 ];
-const EXTRA_PROVIDER_IDS = USAGE_ONLY_PROVIDER_IDS;
-const EXTRA_PROVIDER_META = Object.fromEntries(EXTRA_PROVIDER_IDS.map((id) => [id, {
+const EXTRA_PROVIDER_META = Object.fromEntries(HARNESS_IDS.map((id) => [id, {
   name: PROVIDER_BY_ID[id].label,
   tag: PROVIDER_BY_ID[id].tag,
   envKeys: PROVIDER_BY_ID[id].envKeys || []
@@ -219,14 +227,14 @@ const ALERT_THRESHOLD_PRESETS = ['20,5', '30,10', '50,20,5', '0'];
 const ALERT_SAME_WINDOW_MS = 10 * 60_000;
 // standard：5h + 最紧的周限额；full：全部窗口；compact：只有数字；tightest：只显示最紧的一个；icon：只显示图标。
 const APPEARANCES = ['light', 'system', 'dark'];
-// lan：局域网 + Tailscale（0.0.0.0）；tailscale：只听 Tailscale 地址和本机；local：只听本机。
-const MOBILE_LISTEN_SCOPES = ['lan', 'tailscale', 'local'];
+// 暂停公网同步。旧设置保留配对信息，禁止自动恢复上传。手机只通过 Tailscale Serve 访问。
+const CLOUD_SYNC_AVAILABLE = false;
+const MOBILE_LISTEN_SCOPES = ['tailscale', 'local'];
 const ALERT_STATE_PATH = path.join(app.getPath('userData'), 'alert-state.json');
 const WEBHOOK_TIMEOUT_MS = 8_000;
 const TOUCHBAR_STATE_PATH = path.join(app.getPath('userData'), 'touchbar-state.json');
 const TOUCHBAR_LOG_PATH = path.join(app.getPath('userData'), 'touchbar-helper.log');
 const MOBILE_ASSETS_DIR = path.join(__dirname, 'mobile');
-const MOBILE_HOST = '0.0.0.0';
 const MOBILE_LOOPBACK_HOST = '127.0.0.1';
 const MOBILE_PORT = 43821;
 const TAILSCALE_DOWNLOAD_URL = 'https://tailscale.com/download/mac';
@@ -322,9 +330,7 @@ const state = {
   claudeStatus: idleSlice(),
   antigravityUsage: idleSlice(),
   antigravityActivity: idleSlice(),
-  kimiUsage: idleSlice(),
-  glmUsage: idleSlice(),
-  qwenUsage: idleSlice()
+  ...Object.fromEntries(HARNESS_IDS.flatMap(id => ['Usage', 'Activity', 'Status'].map(kind => [id + kind, idleSlice()])))
 };
 
 const defaultSettings = {
@@ -343,7 +349,7 @@ const defaultSettings = {
   appearance: 'light',
   hotkeyEnabled: true,
   mobileEnabled: false,
-  mobileListenScope: 'lan',
+  mobileListenScope: 'tailscale',
   mobileAccessToken: createAccessToken(),
   cloudSyncEnabled: false,
   cloudSyncServerUrl: process.env.CMM_SYNC_SERVER_URL || DEFAULT_CLOUD_SYNC_SERVER_URL,
@@ -496,11 +502,13 @@ function scheduleWakeRefresh(reason) {
     // 唤醒后只有过了 resetAt 的窗口还在显示旧数据，先刷一遍界面再去取新数据。
     updateTrayTitle();
     sendState();
+    refreshMobileRoute();
     refreshAll().catch(() => {});
     scheduleResetRefresh();
     wakeRetryTimer = setTimeout(() => {
       wakeRetryTimer = null;
       retryFailedUsageSlices();
+      if (!mobileRuntime.remoteBaseUrl) refreshMobileRoute();
     }, WAKE_RETRY_DELAY_MS);
     wakeRetryTimer.unref?.();
   }, WAKE_REFRESH_DELAY_MS);
@@ -547,16 +555,14 @@ function scheduleResetRefresh() {
 }
 
 function usageSliceFor(provider) {
-  if (provider === 'codex') return state.usage;
-  if (provider === 'claude') return state.claudeUsage;
-  return state[`${provider}Usage`] || null;
+  return sliceFor(state, provider, 'usage');
 }
 
 function refreshUsageFor(provider) {
   if (provider === 'codex') return refreshUsage();
   if (provider === 'claude') return refreshClaudeUsage();
   if (provider === 'antigravity') return refreshAntigravityUsage();
-  if (EXTRA_PROVIDER_IDS.includes(provider)) return refreshExtraUsage(provider);
+  if (HARNESS_IDS.includes(provider)) return refreshExtraUsage(provider);
   return Promise.resolve(null);
 }
 
@@ -977,7 +983,7 @@ function createSettingsWindow() {
     minimizable: false,
     maximizable: false,
     title: tr('settingsTitle', { name: app.getName() }),
-    backgroundColor: '#f2f2f5',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#f2f2f5',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -994,6 +1000,7 @@ function createSettingsWindow() {
     skipTransformProcessType: true
   });
   settingsWindow.loadFile(path.join(__dirname, 'settings.html'));
+  settingsWindow.on('show', refreshMobileRoute);
   settingsWindow.on('closed', () => {
     settingsWindow = null;
     handFrontmostBack();
@@ -1037,6 +1044,9 @@ async function loadSettings() {
     const raw = await fs.readFile(SETTINGS_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     settings = normalizeSettings(parsed);
+    if (parsed.cloudSyncEnabled !== settings.cloudSyncEnabled || parsed.mobileListenScope !== settings.mobileListenScope) {
+      await writeSettingsFile().catch(() => {});
+    }
     // 旧版本写出的设置文件是 644，启动时顺手收紧。
     fs.chmod(SETTINGS_PATH, 0o600).catch(() => {});
   } catch (error) {
@@ -1109,7 +1119,12 @@ async function commitSettings(nextSettings) {
   for (const id of OPTIONAL_PROVIDER_IDS) {
     const wasEnabled = Boolean(previous.providerSettings?.[id]?.enabled);
     const nowEnabled = Boolean(settings.providerSettings[id]?.enabled);
-    if (nowEnabled && !wasEnabled) {
+    if (nowEnabled && id === 'deepseek' && (previous.monthlyBudget !== settings.monthlyBudget || previous.budgetCurrency !== settings.budgetCurrency)) {
+      applyBudget(id);
+      if (previous.budgetCurrency !== settings.budgetCurrency) refreshExtraUsage(id).catch(() => {});
+      else recordUsageSample(id);
+    }
+    if (nowEnabled && (!wasEnabled || previous.harnessDirs?.[id] !== settings.harnessDirs?.[id])) {
       refreshProvider(id).catch(() => {});
     } else if (!nowEnabled && wasEnabled) {
       clearProviderState(id);
@@ -1129,6 +1144,9 @@ function normalizeSettings(value) {
   const allowedLanguages = new Set(['zh-CN', 'en-US', 'ja-JP']);
   const providerSettings = normalizeProviderSettings(value);
   return {
+    monthlyBudget: Math.max(0, toFiniteNumber(value?.monthlyBudget) || 0),
+    budgetCurrency: value?.budgetCurrency === 'USD' ? 'USD' : 'CNY',
+    harnessDirs: Object.fromEntries(HARNESS_IDS.map(id => [id, typeof value?.harnessDirs?.[id] === 'string' ? value.harnessDirs[id].trim() : ''])),
     language: allowedLanguages.has(value?.language) ? value.language : defaultSettings.language,
     openAtLogin: Boolean(value?.openAtLogin),
     autoHideWithMenuBar: value?.autoHideWithMenuBar === undefined
@@ -1173,9 +1191,7 @@ function normalizeSettings(value) {
     mobileAccessToken: /^[A-Za-z0-9_-]{24,128}$/.test(String(value?.mobileAccessToken || ''))
       ? String(value.mobileAccessToken)
       : defaultSettings.mobileAccessToken,
-    cloudSyncEnabled: value?.cloudSyncEnabled === undefined
-      ? defaultSettings.cloudSyncEnabled
-      : Boolean(value.cloudSyncEnabled),
+    cloudSyncEnabled: CLOUD_SYNC_AVAILABLE && Boolean(value?.cloudSyncEnabled),
     cloudSyncServerUrl: typeof value?.cloudSyncServerUrl === 'string'
       ? value.cloudSyncServerUrl.trim().slice(0, 2048)
       : defaultSettings.cloudSyncServerUrl,
@@ -1200,7 +1216,7 @@ function clearProviderState(provider) {
     state.antigravityActivity = idleSlice();
     return;
   }
-  if (EXTRA_PROVIDER_IDS.includes(provider)) state[`${provider}Usage`] = idleSlice();
+  if (HARNESS_IDS.includes(provider)) for (const key of ['Usage', 'Activity', 'Status']) state[provider + key] = idleSlice();
 }
 
 function applySystemSettings() {
@@ -1211,15 +1227,12 @@ function applySystemSettings() {
   });
 }
 
+let localDetection = {};
 function getSettingsSnapshot() {
-  const lanBaseUrl = getMobileLanBaseUrl();
   const localAccessUrl = mobileRuntime.localBaseUrl
     ? createMobileAccessUrl(mobileRuntime.localBaseUrl)
     : null;
-  const lanAccessUrl = lanBaseUrl
-    ? createMobileAccessUrl(lanBaseUrl)
-    : null;
-  const remoteAccessUrl = mobileRuntime.remoteBaseUrl && settings.mobileListenScope !== 'local'
+  const remoteAccessUrl = mobileRuntime.running && mobileRuntime.remoteBaseUrl && settings.mobileListenScope !== 'local'
     ? createMobileAccessUrl(mobileRuntime.remoteBaseUrl)
     : null;
   return {
@@ -1227,6 +1240,7 @@ function getSettingsSnapshot() {
     // 密钥只在主进程里用：设置页只知道存没存，不拿明文。
     providerSettings: Object.fromEntries(Object.entries(settings.providerSettings || {}).map(([id, entry]) => [id, {
       enabled: Boolean(entry?.enabled),
+      detected: localDetection[id] || {},
       apiKeyStored: Boolean(extraKeyStore.get(id) || entry?.apiKey)
     }])),
     priceTable: priceTableSnapshot(),
@@ -1234,12 +1248,11 @@ function getSettingsSnapshot() {
     loginItemOpenAtLogin: app.getLoginItemSettings().openAtLogin,
     mobileRuntime: {
       ...mobileRuntime,
-      lanBaseUrl,
       localAccessUrl,
-      lanAccessUrl,
       remoteAccessUrl,
-      preferredAccessUrl: remoteAccessUrl || lanAccessUrl || localAccessUrl
+      preferredAccessUrl: remoteAccessUrl || localAccessUrl
     },
+    cloudSyncAvailable: CLOUD_SYNC_AVAILABLE,
     cloudSyncRuntime: {
       ...cloudSyncRuntime,
       configured: Boolean(settings.cloudSyncServerUrl && settings.cloudSyncAccountId),
@@ -1260,34 +1273,16 @@ function createMobileAccessUrl(baseUrl) {
   return `${String(baseUrl).replace(/\/+$/, '')}/mobile/?token=${encodeURIComponent(settings.mobileAccessToken)}`;
 }
 
-function getMobileLanBaseUrl() {
-  if (!mobileRuntime.running || !mobileRuntime.port) return null;
-  if ((settings.mobileListenScope || 'lan') !== 'lan') return null;
-  const address = findPreferredLanAddress(os.networkInterfaces());
-  return address ? `http://${address}:${mobileRuntime.port}` : null;
+function getPreferredMobileAccessUrl(mode) {
+  if (!mobileRuntime.running || mode === 'lan') return null;
+  const remote = settings.mobileListenScope === 'tailscale' && mobileRuntime.remoteBaseUrl;
+  return createMobileAccessUrl(mode === 'local' ? mobileRuntime.localBaseUrl : remote || (mode !== 'tailscale' && mobileRuntime.localBaseUrl));
 }
 
-function getPreferredMobileAccessUrl() {
-  const remoteUrl = mobileRuntime.remoteBaseUrl && settings.mobileListenScope !== 'local'
-    ? createMobileAccessUrl(mobileRuntime.remoteBaseUrl)
-    : null;
-  const lanBaseUrl = getMobileLanBaseUrl();
-  const lanUrl = lanBaseUrl ? createMobileAccessUrl(lanBaseUrl) : null;
-  return remoteUrl || lanUrl || createMobileAccessUrl(mobileRuntime.localBaseUrl);
-}
-
-// 访问范围：lan = 监听所有网卡；tailscale = 只听回环地址（Tailscale Serve 就是转发到回环地址）；
-// local = 只听回环地址，并拒绝经代理转来的请求。改范围要换监听地址，所以重建服务。
 let mobileServerScope = null;
 
-function mobileListenOptions(scope) {
-  if (scope === 'local') return { host: MOBILE_LOOPBACK_HOST, rejectProxied: true };
-  if (scope === 'tailscale') return { host: MOBILE_LOOPBACK_HOST, rejectProxied: false };
-  return { host: MOBILE_HOST, rejectProxied: false };
-}
-
 async function syncMobileServer({ restart = false } = {}) {
-  const scope = settings.mobileListenScope || 'lan';
+  const scope = settings.mobileListenScope;
   if (mobileServer && (restart || mobileServerScope !== scope)) {
     await mobileServer.stop();
     mobileServer = null;
@@ -1295,9 +1290,12 @@ async function syncMobileServer({ restart = false } = {}) {
   }
   if (!settings.mobileEnabled) {
     if (mobileServer) await mobileServer.stop();
+    routeGeneration++;
+    mobileServer = mobileServerScope = null;
     mobileRuntime = {
       ...mobileRuntime,
       running: false,
+      remoteBaseUrl: null, tailscaleState: 'stopped',
       port: null,
       localBaseUrl: null,
       error: null
@@ -1312,7 +1310,8 @@ async function syncMobileServer({ restart = false } = {}) {
       getAccessToken: () => settings.mobileAccessToken,
       getState: () => state,
       onRefresh: refreshAllForRemote,
-      ...mobileListenOptions(scope),
+      host: MOBILE_LOOPBACK_HOST,
+      rejectProxied: scope === 'local',
       port: MOBILE_PORT
     });
     mobileServerScope = scope;
@@ -1330,9 +1329,11 @@ async function syncMobileServer({ restart = false } = {}) {
     };
     refreshAllForRemote().catch(() => {});
   } catch (error) {
+    mobileServer = mobileServerScope = null;
     mobileRuntime = {
       ...mobileRuntime,
       running: false,
+      remoteBaseUrl: null, tailscaleState: 'stopped',
       port: null,
       localBaseUrl: null,
       error: error.code === 'EADDRINUSE'
@@ -1340,7 +1341,8 @@ async function syncMobileServer({ restart = false } = {}) {
         : error.message
     };
   }
-  await refreshTailscaleRuntime();
+  mobileRuntime.remoteBaseUrl = null;
+  refreshMobileRoute();
   sendSettings();
   return mobileRuntime;
 }
@@ -1370,61 +1372,50 @@ async function findTailscaleBinary() {
   return null;
 }
 
+let routeGeneration = 0;
+
+async function readMobileRoute(binary) {
+  const run = async (args) => {
+    const { stdout } = await execFileAsync(binary, args, { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+    return JSON.parse(stdout);
+  };
+  const status = await run(['status', '--json']);
+  if (status.BackendState !== 'Running' || status.Self?.Online === false) return { state: 'disconnected' };
+  return mobileRoute(status, await run(['serve', 'status', '--json']) ?? {}, MOBILE_PORT);
+}
+
 async function refreshTailscaleRuntime() {
+  const generation = ++routeGeneration;
   const binary = await findTailscaleBinary();
-  if (!binary) {
-    mobileRuntime = {
-      ...mobileRuntime,
-      remoteBaseUrl: null,
-      tailscaleInstalled: false,
-      tailscaleState: 'not-installed'
-    };
-    return mobileRuntime;
-  }
-
-  try {
-    const { stdout } = await execFileAsync(binary, ['status', '--json'], { timeout: 5000 });
-    const status = JSON.parse(stdout);
-    const dnsName = String(status?.Self?.DNSName || '').replace(/\.$/, '');
-    if (status?.BackendState !== 'Running' || !dnsName) {
-      mobileRuntime = {
-        ...mobileRuntime,
-        remoteBaseUrl: null,
-        tailscaleInstalled: true,
-        tailscaleState: 'disconnected'
-      };
-      return mobileRuntime;
-    }
-
-    let configured = false;
+  let route = { state: !mobileRuntime.running ? 'stopped' : settings.mobileListenScope === 'local' ? 'local' : 'not-installed' };
+  if (binary && settings.mobileListenScope !== 'local' && mobileRuntime.running) {
     try {
-      const result = await execFileAsync(binary, ['serve', 'status', '--json'], { timeout: 5000 });
-      const raw = String(result.stdout || '');
-      configured = raw.includes(`127.0.0.1:${MOBILE_PORT}`)
-        || raw.includes(`localhost:${MOBILE_PORT}`);
+      route = await readMobileRoute(binary);
+      if (route.url) {
+        // 仅检查无密钥的健康端点，避免把错误地址写进二维码。
+        const response = await net.fetch(route.url + '/health', {
+          credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
+        });
+        const health = response.ok && await response.json();
+        if (!health?.ok || health.service !== 'Glaudex Mobile') route = { state: 'unreachable' };
+      }
     } catch {
-      configured = false;
+      route = { state: route.url ? 'unreachable' : 'error' };
     }
-    mobileRuntime = {
-      ...mobileRuntime,
-      remoteBaseUrl: configured ? `https://${dnsName}` : null,
-      tailscaleInstalled: true,
-      tailscaleState: configured ? 'ready' : 'not-configured'
-    };
-  } catch (error) {
-    mobileRuntime = {
-      ...mobileRuntime,
-      remoteBaseUrl: null,
-      tailscaleInstalled: true,
-      tailscaleState: 'error',
-      error: mobileRuntime.error || error.message
-    };
+  }
+  if (generation === routeGeneration) {
+    mobileRuntime = { ...mobileRuntime, remoteBaseUrl: route.url || null,
+      tailscaleInstalled: Boolean(binary), tailscaleState: route.state };
   }
   return mobileRuntime;
 }
 
+function refreshMobileRoute() {
+  if (settings.mobileEnabled) refreshTailscaleRuntime().then(sendSettings).catch(() => {});
+}
+
 async function configureTailscaleServe() {
-  if (!settings.mobileEnabled || !mobileRuntime.running) {
+  if (!settings.mobileEnabled || !mobileRuntime.running || settings.mobileListenScope === 'local') {
     return { ok: false, error: '请先启用手机联动' };
   }
   const binary = await findTailscaleBinary();
@@ -1434,11 +1425,14 @@ async function configureTailscaleServe() {
   }
 
   try {
-    await execFileAsync(
-      binary,
-      ['serve', '--bg', '--yes', `http://${MOBILE_LOOPBACK_HOST}:${MOBILE_PORT}`],
-      { timeout: 30_000 }
-    );
+    const route = await readMobileRoute(binary);
+    if (route.freePort) {
+      await execFileAsync(
+        binary,
+        ['serve', '--bg', '--yes', `--https=${route.freePort}`, `http://${MOBILE_LOOPBACK_HOST}:${MOBILE_PORT}`],
+        { timeout: 30_000 }
+      );
+    }
     await refreshTailscaleRuntime();
     sendSettings();
     return {
@@ -1448,21 +1442,23 @@ async function configureTailscaleServe() {
     };
   } catch (error) {
     const output = [error.stdout, error.stderr, error.message].filter(Boolean).join('\n');
-    const consentUrl = output.match(/https:\/\/[^\s]+/)?.[0];
+    const consentUrl = output.match(/https:\/\/login\.tailscale\.com\/[^\s]+/)?.[0]?.replace(/[.,);]+$/, '');
+    routeGeneration++;
     if (consentUrl) shell.openExternal(consentUrl);
     mobileRuntime = {
       ...mobileRuntime,
       tailscaleInstalled: true,
       tailscaleState: consentUrl ? 'needs-consent' : 'error',
-      error: consentUrl ? '请在浏览器完成 Tailscale HTTPS 授权' : error.message
+      remoteBaseUrl: null
     };
     sendSettings();
-    return { ok: false, error: mobileRuntime.error, openedConsent: Boolean(consentUrl) };
+    return { ok: false, settings: getSettingsSnapshot(), openedConsent: Boolean(consentUrl) };
   }
 }
 
-function createMobileQrDataUrl() {
-  const accessUrl = getPreferredMobileAccessUrl();
+function createMobileQrDataUrl(mode) {
+  const accessUrl = getPreferredMobileAccessUrl(mode);
+  if (accessUrl && accessUrl === createMobileAccessUrl(mobileRuntime.localBaseUrl)) return null;
   if (!accessUrl) return null;
   const qr = qrcode(0, 'M');
   qr.addData(accessUrl);
@@ -1520,13 +1516,7 @@ async function readCloudSyncSecret(accountId) {
 
 async function writeCloudSyncSecret(credentials) {
   validateCloudSyncCredentials(credentials);
-  await execFileAsync('/usr/bin/security', [
-    'add-generic-password',
-    '-U',
-    '-s', CLOUD_SYNC_KEYCHAIN_SERVICE,
-    '-a', credentials.accountId,
-    '-w', credentials.secret
-  ], { timeout: 5000, maxBuffer: 1024 * 1024 });
+  await writeKeychainSecret(CLOUD_SYNC_KEYCHAIN_SERVICE, credentials.accountId, credentials.secret);
   cloudSyncSecretCache = {
     accountId: credentials.accountId,
     secret: credentials.secret
@@ -1831,6 +1821,29 @@ function requestErrorMessage(error, provider) {
   return error?.message || tr('errFetch', { provider });
 }
 
+// 独立的日报可能比共享额度晚到。先更新额度，日报就绪后再刷新活动，不阻塞刷新与提醒。
+const readCodexReport = createReportReader((query, headers) =>
+  fetchJson(`${CODEX_USAGE_URL}/daily-token-usage-breakdown?${query}`, { headers, cache: 'no-store' }));
+let codexReport = null;
+
+function requestCodexReport(raw, headers) {
+  const account = createHash('sha256').update(JSON.stringify([
+    raw.account_id || headers['ChatGPT-Account-Id'], raw.user_id || stableUser(headers.Authorization)
+  ])).digest('hex').slice(0, 24);
+  const request = readCodexReport(account, headers);
+  if (codexReport?.request === request) return;
+  const previous = codexReport?.account === account ? codexReport : null;
+  const report = { account, request, days: previous?.days, estimates: previous?.estimates };
+  codexReport = report;
+  request.then(async days => {
+    if (codexReport !== report) return;
+    report.stale = days == null;
+    report.days = days ?? previous?.days;
+    await refreshJobs.get('codex-activity');
+    if (codexReport === report) await refreshTokenActivity();
+  }).catch(() => {});
+}
+
 function refreshUsage() {
   return refreshStateSlice('codex-usage', 'usage', async () => {
     const headers = await getCodexRequestHeaders();
@@ -1839,13 +1852,15 @@ function refreshUsage() {
       fetchJson(RESET_CREDITS_URL, { headers })
         .catch((error) => ({ error: requestErrorMessage(error, 'Codex') }))
     ]);
-    return normalizeUsage(usage, resetCredits, state.usage?.data);
+    const normalized = normalizeUsage(usage, resetCredits, state.usage?.data);
+    requestCodexReport(usage, headers);
+    return normalized;
   }, {
     formatError: (error) => requestErrorMessage(error, 'Codex'),
     onSettled: () => {
+      recordUsageSample('codex');
       syncActivityWindows('codex');
       updateTrayTitle();
-      recordUsageSample('codex');
       scheduleResetRefresh();
     }
   });
@@ -1888,7 +1903,7 @@ let radarCacheWrite = Promise.resolve();
 function cacheRadarData(provider, data) {
   radarCache[provider] = { data, fetchedAt: Date.now() };
   const serialized = JSON.stringify({ version: 1, providers: radarCache });
-  radarCacheWrite = radarCacheWrite.then(() => fs.writeFile(RADAR_CACHE_PATH, serialized, 'utf8')).catch(() => {});
+  radarCacheWrite = radarCacheWrite.then(() => writeFileAtomic(RADAR_CACHE_PATH, serialized)).catch(() => {});
   return radarCacheWrite;
 }
 
@@ -1922,7 +1937,46 @@ async function readTokenActivity() {
 async function readCodexLocalActivity() {
   const entries = await collectCodexEntries();
   const activity = await attachHistory('codex', buildLocalActivity(entries, 'codex_local', state.usage?.data), entries);
+  await attachChatWork(activity, entries);
+  activity.windows = buildWindowsWithAttribution(entries, state.usage?.data, 'codex');
   return attachRecap('codex', activity, entries, state.usage?.data);
+}
+
+// 与 Claude 一样，估算单独保存，绝不写回本机日志汇总。每次用同一份日报替换对应日期。
+async function attachChatWork(activity, entries) {
+  const report = codexReport;
+  if (!report) return;
+  const file = path.join(app.getPath('userData'), `codex-chat-work-${report.account}.json`);
+  if (!report.estimates) {
+    try {
+      const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (saved?.version === 1 && saved.days && typeof saved.days === 'object') report.estimates = saved.days;
+    } catch { /* First run or invalid cache. */ }
+    report.estimates ||= {};
+  }
+  if (codexReport !== report) return;
+  const now = Date.now();
+  const cutoff = activityWindowStartTs();
+  const recent = estimateChatWork(report.days, entries, entryCostUsd, cutoff, now);
+  const view = new Date();
+  view.setDate(view.getDate() - (HISTORY_VIEW_DAYS - 1));
+  const fromDay = formatLocalIsoDate(view);
+  activity.codexDays = Object.fromEntries(Object.entries(report.days || {}).map(([day, value]) => [day, value.rows]));
+  const estimates = { ...report.estimates, ...recent };
+  for (const date of Object.keys(estimates)) {
+    if (date < fromDay || !(estimates[date]?.tokens > 0) || (report.days?.[date] && !report.days[date].work)) delete estimates[date];
+  }
+  if (JSON.stringify(estimates) !== JSON.stringify(report.estimates)) {
+    await writeFileAtomic(file, JSON.stringify({ version: 1, days: estimates })).catch(() => {});
+    report.estimates = estimates;
+  }
+  if (!Object.keys(estimates).length) return;
+  const split = formatLocalIsoDate(new Date(cutoff));
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  activity.days = mergeChatWorkDays(activity.days, estimates, split, formatLocalIsoDate(tomorrow));
+  activity.history.days = mergeChatWorkDays(activity.history.days, estimates, fromDay, split);
+  attachModelColors(activity, { days: {} }, activity.history.days);
 }
 
 // 周报（第 27 条）和单日明细里的 5 小时窗口（第 28 条）：会话记录来自本机日志，额度最低点和窗口来自额度采样。
@@ -2213,56 +2267,41 @@ async function writeClaudeCredentialsFile(oauth) {
   } else {
     container = { ...container, ...oauth };
   }
-  await fs.writeFile(CLAUDE_CREDS_PATH, JSON.stringify(container), 'utf8');
+  await writeFileAtomic(CLAUDE_CREDS_PATH, JSON.stringify(container));
+}
+
+async function claudeKeychainItem() {
+  const run = (...args) => execFileAsync('/usr/bin/security',
+    ['find-generic-password', '-s', CLAUDE_KEYCHAIN_SERVICE, ...args], { timeout: 5000 });
+  const metadata = await run();
+  const account = /"acct"<blob>="([^"]+)"/.exec(metadata.stdout + metadata.stderr)?.[1];
+  if (!account) throw new Error('Missing Claude account');
+  const { stdout } = await run('-a', account, '-w');
+  return { account, container: JSON.parse(stdout.trim()) };
 }
 
 async function readClaudeCredentialsKeychain() {
   if (process.platform !== 'darwin') return null;
-  const { stdout } = await execFileAsync(
-    'security',
-    ['find-generic-password', '-s', CLAUDE_KEYCHAIN_SERVICE, '-w'],
-    { timeout: 5000 }
-  );
-  const parsed = JSON.parse(stdout.trim());
-  return parsed?.claudeAiOauth || parsed;
+  const { container } = await claudeKeychainItem();
+  return container?.claudeAiOauth || container;
 }
 
 async function writeClaudeCredentialsKeychain(oauth) {
   if (process.platform !== 'darwin') return;
-  let container = null;
-  try {
-    const { stdout } = await execFileAsync(
-      'security',
-      ['find-generic-password', '-s', CLAUDE_KEYCHAIN_SERVICE, '-w'],
-      { timeout: 5000 }
-    );
-    container = JSON.parse(stdout.trim());
-  } catch {
-    container = null;
-  }
-  const payload = container && typeof container === 'object' && container.claudeAiOauth
+  const { account, container } = await claudeKeychainItem();
+  const payload = container.claudeAiOauth
     ? { ...container, claudeAiOauth: { ...container.claudeAiOauth, ...oauth } }
-    : { claudeAiOauth: oauth };
-  await execFileAsync(
-    'security',
-    [
-      'add-generic-password',
-      '-U',
-      '-a', os.userInfo().username,
-      '-s', CLAUDE_KEYCHAIN_SERVICE,
-      '-w', JSON.stringify(payload)
-    ],
-    { timeout: 5000 }
-  );
+    : { ...container, ...oauth };
+  await writeKeychainSecret(CLAUDE_KEYCHAIN_SERVICE, account, JSON.stringify(payload));
 }
 
 function refreshClaudeUsage() {
   return refreshStateSlice('claude-usage', 'claudeUsage', readClaudeUsage, {
     formatError: claudeUsageErrorMessage,
     onSettled: () => {
+      recordUsageSample('claude');
       syncActivityWindows('claude');
       updateTrayTitle();
-      recordUsageSample('claude');
       syncClaudeReconnectWatch();
       scheduleResetRefresh();
       return noteCoworkUsage().catch((error) => console.warn('[cowork-estimate]', error.message));
@@ -2287,6 +2326,10 @@ function ensureCoworkEstimate() {
         return 'null';
       })
       .then((raw) => (coworkEstimateStore = normalizeCoworkStore(JSON.parse(raw))))
+      .catch(async () => {
+        await fs.rename(COWORK_ESTIMATE_PATH, COWORK_ESTIMATE_PATH + '.unreadable-' + Date.now()).catch(() => {});
+        return (coworkEstimateStore = normalizeCoworkStore(null));
+      })
       .finally(() => { coworkEstimateLoad = null; });
   }
   return coworkEstimateLoad;
@@ -2569,7 +2612,8 @@ async function collectClaudeEntriesNow() {
       entries.push(entry);
     }
   }
-  return { entries, complete };
+  const buckets = routeEntries(entries, 'claude', 'claude-code');
+  return { entries: buckets.get('claude') || [], buckets, complete };
 }
 
 function claudeBirthMs(stat) {
@@ -2686,6 +2730,9 @@ function invalidateClaudeEntrySnapshot() {
   claudeEntriesSnapshot.scannedAt = 0;
 }
 
+const { warmCodexCache } = require('./core/codex-scan');
+const codexHistoryCache = new Map();
+let preparingCodexHistory = null;
 const codexTranscriptCache = new Map();
 let codexEntriesSnapshot = { entries: null, scannedAt: 0 };
 let codexEntriesInflight = null;
@@ -2696,11 +2743,13 @@ async function collectCodexEntries({ force = false } = {}) {
   }
   if (codexEntriesInflight) return codexEntriesInflight;
 
-  codexEntriesInflight = collectCodexEntriesNow();
+  codexEntriesInflight = collectCodexEntriesNow().then(entries => {
+    const buckets = routeEntries(entries, 'codex', 'codex');
+    codexEntriesSnapshot = { entries: buckets.get('codex') || [], buckets, scannedAt: Date.now() };
+    return codexEntriesSnapshot.entries;
+  });
   try {
-    const entries = await codexEntriesInflight;
-    codexEntriesSnapshot = { entries, scannedAt: Date.now() };
-    return entries;
+    return await codexEntriesInflight;
   } finally {
     codexEntriesInflight = null;
   }
@@ -2710,6 +2759,40 @@ async function collectCodexEntriesNow() {
   const cutoffTs = activityWindowStartTs();
   await loadCodexArchiveCache();
   const files = await listCodexTranscripts();
+  let nextPreview = Date.now() + 400;
+  const prepareCold = () => {
+    if (preparingCodexHistory || historyScanAt.has('codex')) return;
+    preparingCodexHistory = (async () => {
+      const { providers } = await ensureDailyStore();
+      const cutoffDay = formatLocalIsoDate(new Date(cutoffTs));
+      const cold = [];
+      for (const file of files) {
+        const key = sourceKeyOf('codex:' + transcriptBaseName(file));
+        const info = await fs.stat(file).catch(() => null);
+        if (info && info.mtimeMs < cutoffTs && historyScanNeeded(providers.codex.scanned[key], fileSignature(info), cutoffDay)) cold.push(file);
+      }
+      await warmCodexCache(cold, codexTranscriptCache, codexHistoryCache, cutoffTs, { historyOnly: true, maxWorkers: 2 });
+    })().catch(() => {});
+  };
+  const initial = !state.tokenActivity.data;
+  const warmed = await warmCodexCache(files, codexTranscriptCache, codexHistoryCache, cutoffTs, {
+    onProgress(done, total) {
+      if (initial && done >= total / 3) prepareCold();
+      if (!initial || done === total || Date.now() < nextPreview) return;
+      nextPreview = Date.now() + 3000;
+      const recent = [];
+      for (const record of codexTranscriptCache.values()) {
+        for (const entry of record.entries) if (entry.ts >= cutoffTs) recent.push(entry);
+      }
+      const own = routeEntries(recent, 'codex', 'codex').get('codex');
+      if (!own?.length) return;
+      const data = buildLocalActivity(own, 'codex_local', state.usage?.data);
+      data.history = { status: 'pending', days: [] };
+      data.scanProgress = { done, total };
+      state.tokenActivity = { ...state.tokenActivity, status: 'ok', data, fetchedAt: Date.now() };
+      sendState();
+    }
+  });
 
   const fileSet = new Set(files);
   for (const cachedFile of codexTranscriptCache.keys()) {
@@ -2717,7 +2800,7 @@ async function collectCodexEntriesNow() {
   }
 
   const entries = [];
-  let archiveChanged = false;
+  let archiveChanged = warmed;
   for (const file of files) {
     let stat;
     try {
@@ -2748,25 +2831,9 @@ async function collectCodexEntriesNow() {
   return entries;
 }
 
-let atomicWriteSerial = 0;
-
-// 先写临时文件再改名：写到一半退出也不会留下半截 JSON。
-async function writeFileAtomic(file, contents) {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  atomicWriteSerial += 1;
-  const temp = `${file}.${process.pid}-${atomicWriteSerial}.tmp`;
-  try {
-    await fs.writeFile(temp, contents, { encoding: 'utf8', mode: 0o600 });
-    await fs.rename(temp, file);
-  } catch (error) {
-    await fs.rm(temp, { force: true }).catch(() => {});
-    throw error;
-  }
-}
-
 // 压缩档解压一次要几秒到几十秒（近 30 天约 0.5 GB），解析结果落盘，重启后按文件身份直接复用。
 const CODEX_ARCHIVE_CACHE_PATH = path.join(app.getPath('userData'), 'codex-archive-cache.json');
-const CODEX_ARCHIVE_CACHE_VERSION = 1;
+const CODEX_ARCHIVE_CACHE_VERSION = 2;
 let codexArchiveCacheLoaded = false;
 let codexArchiveCacheStale = false;
 
@@ -2835,9 +2902,9 @@ function refreshAntigravityUsage() {
   return refreshStateSlice('antigravity-usage', 'antigravityUsage', () => readAntigravityUsage(), {
     formatError: antigravityErrorMessage,
     onSettled: () => {
+      recordUsageSample('antigravity');
       syncActivityWindows('antigravity');
       updateTrayTitle();
-      recordUsageSample('antigravity');
       scheduleResetRefresh();
     }
   });
@@ -2857,7 +2924,7 @@ async function collectAntigravityEntries({ force = false } = {}) {
     return antigravityEntriesSnapshot.entries;
   }
   if (antigravityEntriesInflight) return antigravityEntriesInflight;
-  antigravityEntriesInflight = antigravityReader.collect();
+  antigravityEntriesInflight = antigravityReader.collect({ sinceTs: activityWindowStartTs() });
   try {
     const entries = await antigravityEntriesInflight;
     antigravityEntriesSnapshot = { entries, scannedAt: Date.now() };
@@ -2875,9 +2942,10 @@ function refreshAntigravityActivity() {
 
 async function readAntigravityActivity() {
   const entries = await collectAntigravityEntries();
-  if (!entries.length) throw new Error(tr('errNoLocalAntigravity'));
+
   const usage = state.antigravityUsage?.data;
   const activity = await attachHistory('antigravity', buildLocalActivity(entries, 'antigravity_local', usage), entries);
+  if (!entries.length && !activity.history?.days?.length) throw new Error(tr('errNoLocalAntigravity'));
   return attachRecap('antigravity', activity, entries, usage);
 }
 
@@ -2951,12 +3019,14 @@ function buildLocalActivity(entries, source, usage) {
       bucket.costUsd += cost;
     }
     if (entry.sessionId) bucket.sessions.add(entry.sessionId);
-    if (entry.model) {
-      const model = bucket.models.get(entry.model) || { weighted: 0, tokens: 0, costUsd: 0, priced: cost !== null };
+    const displayModel = entry.chatWork ? CHAT_WORK : entry.model;
+    if (displayModel) {
+      const model = bucket.models.get(displayModel) || { weighted: 0, tokens: 0, costUsd: 0, priced: true };
       model.weighted += entry.weighted;
       model.tokens += entry.tokens;
       if (cost !== null) model.costUsd += cost;
-      bucket.models.set(entry.model, model);
+      else model.priced = false;
+      bucket.models.set(displayModel, model);
     }
     const project = projectOf(entry.cwd);
     const projectTotals = bucket.projects.get(project.key) || {
@@ -3005,7 +3075,7 @@ function buildLocalActivity(entries, source, usage) {
     windowDays: ACTIVITY_WINDOW_DAYS,
     pricingAsOf: pricing.asOf,
     pricingSource: pricing.source,
-    windows: buildWindowsWithAttribution(entries, usage, source === 'antigravity_local' ? 'antigravity' : source === 'claude_local' ? 'claude' : null),
+    windows: source === 'codex_local' ? null : buildWindowsWithAttribution(entries, usage, source.replace(/_local$/, '')),
     days
   };
 }
@@ -3038,8 +3108,13 @@ function buildWindowsWithAttribution(entries, usage, provider = null) {
     if (Object.keys(extras).length) result.extras = extras;
     return result;
   }
-  const windows = buildActivityWindows(entries, usage);
-  if (windows.week) windows.week.attribution = attributeWindow(entries, windows.week);
+  const windows = buildActivityWindows(entries, provider === 'deepseek' ? null : usage);
+  if (provider === 'codex') {
+    windows.week.codexBreakdown = weeklyBreakdown(entries, windows.week, usage?.secondaryWindow, usageHistory.codex, codexReport?.days);
+    const startAt = windows.week.codexBreakdown?.startAt || windows.week.startAt;
+    if (startAt > windows.week.startAt) Object.assign(windows.week, buildActivityWindows(entries.filter(e => e.ts >= startAt), usage).week, { startAt });
+    windows.week.attribution = attributeWindow(entries.filter(entry => !entry.chatWork), { ...windows.week, startAt });
+  } else if (windows.week) windows.week.attribution = attributeWindow(entries, windows.week);
   if (provider === 'claude') {
     const extras = {};
     for (const extra of usage?.extraWindows || []) {
@@ -3113,7 +3188,7 @@ const DAILY_STORE_PATH = path.join(app.getPath('userData'), 'token-daily.json');
 // 界面最多看近一年：一年视图从 11 个月前的 1 号起，366 天足够。
 const HISTORY_VIEW_DAYS = 366;
 // 回填（把窗口之前的全部日志过一遍）放在启动后一会儿、后台慢慢做，先让当前数据出来。
-const HISTORY_BACKFILL_DELAY_MS = 20_000;
+const HISTORY_BACKFILL_DELAY_MS = 800;
 let dailyStore = null;
 let dailyStoreLoading = null;
 // 型号配色登记表（3.0.1，方案 C）：每个型号一个固定的配色号，三家面板共用，细节见 src/model-colors.js。
@@ -3169,18 +3244,12 @@ function queueDailyStoreSave(delayMs = 30_000) {
 }
 
 function flushDailyStoreSync() {
-  if (!dailyStoreSaveTimer || !dailyStore) return;
+  if (!dailyStore) return;
   clearTimeout(dailyStoreSaveTimer);
   dailyStoreSaveTimer = null;
-  const fsSync = require('fs');
-  const temp = `${DAILY_STORE_PATH}.${process.pid}-exit.tmp`;
   try {
-    fsSync.writeFileSync(temp, serializeDailyStore(pruneDailyStore(dailyStore)), { encoding: 'utf8', mode: 0o600 });
-    fsSync.renameSync(temp, DAILY_STORE_PATH);
-  } catch {
-    // 退出时写不进去就算了，下次启动会从日志重算窗口内的天。
-    try { fsSync.rmSync(temp, { force: true }); } catch {}
-  }
+    writeFileAtomicSync(DAILY_STORE_PATH, serializeDailyStore(pruneDailyStore(dailyStore)));
+  } catch { /* 保留上一次完整存档 */ }
 }
 
 // 近 30 天里，存档比现扫多的天（源日志或会话已被删掉）用存档的数：
@@ -3226,6 +3295,10 @@ async function attachHistory(provider, activity, entries) {
       .map((day) => summarizeDayRecord(day, providerStore.days[day]))
   };
   attachModelColors(activity, providerStore);
+  if (HARNESS_IDS.includes(provider)) {
+    scheduleHistoryBackfill('claude');
+    scheduleHistoryBackfill('codex');
+  }
   scheduleHistoryBackfill(provider);
   return activity;
 }
@@ -3245,7 +3318,7 @@ function attachModelColors(activity, providerStore, extraDays = null) {
   }
   activity.modelColors = result.book;
   if (!result.changed) return;
-  for (const slice of [state.tokenActivity, state.claudeActivity, state.antigravityActivity]) {
+  for (const slice of ACTIVITY_PROVIDER_IDS.map(id => sliceFor(state, id, 'activity'))) {
     if (slice?.data && slice.data !== activity) slice.data.modelColors = result.book;
   }
 }
@@ -3282,9 +3355,7 @@ async function runHistoryBackfills() {
       historyBackfill.running = null;
       // 新增用量或补扫状态变化都要通知界面，包括空日志完成首次扫描。
       if (!changed) continue;
-      if (provider === 'claude') refreshClaudeActivity().catch(() => {});
-      else if (provider === 'antigravity') refreshAntigravityActivity().catch(() => {});
-      else refreshTokenActivity().catch(() => {});
+      refreshActivity(provider).catch(() => {});
     }
   } finally {
     historyBackfill.active = false;
@@ -3329,7 +3400,11 @@ async function backfillProviderHistory(provider) {
   let complete = true;
   let changed = false;
   let progressed = false;
-  if (provider === 'antigravity') {
+  if (HARNESS_IDS.includes(provider)) {
+    const buckets = await scanHarnessHistory(enabledExtraIds(), options.fromTs, settings.harnessDirs);
+    complete = !buckets.failures?.has(provider);
+    changed = ingestEntries(providerStore, buckets.get(provider) || [], options);
+  } else if (provider === 'antigravity') {
     // 会话库本身就是全部记录，读取器按文件签名缓存，没变的库不会重读。
     const entries = await antigravityReader.collect({ onReadError: () => { complete = false; } });
     changed = ingestEntries(providerStore, entries, options);
@@ -3348,20 +3423,41 @@ async function backfillProviderHistory(provider) {
     // Claude：续接、分叉出来的会话会把旧记录整段抄进新文件，现扫按消息 id 跨文件去重（先读创建得早的），
     // 补扫也要这样，不然整份都是抄来的文件会再算一遍（3.0.2 的存档里 7 月 9 日因此多了约 320 万 token）。
     // 3.0.2 存下的 Claude 历史没这样去过重：整份重读一遍，读到的文件先清掉它以前记的再记（dedupe 记下版本，只做一次）。
-    const rebuild = isClaude && providerStore.dedupe !== CLAUDE_HISTORY_DEDUPE;
+    const rebuild = isClaude && providerStore.dedupe !== CLAUDE_HISTORY_DEDUPE && Object.keys(providerStore.days).length > 0;
     if (rebuild) providerStore.scanned = {};
     if (isClaude) files = await sortByBirth(files);
+    if (!isClaude) {
+      await preparingCodexHistory;
+      preparingCodexHistory = null;
+      const coldFiles = [];
+      for (const file of files) {
+        if (codexRolloutStartTs(file) >= cutoffTs) continue;
+        const info = await fs.stat(file).catch(() => null);
+        const prior = providerStore.scanned[sourceKeyOf(sourceOf(file))];
+        if (info && historyScanNeeded(prior, fileSignature(info), cutoffDay)) coldFiles.push(file);
+      }
+      await warmCodexCache(coldFiles, codexTranscriptCache, codexHistoryCache, cutoffTs, { historyOnly: true });
+    }
+    const routed = new Set();
     const seenIds = new Set();
+    let scanned = 0;
     const result = await backfillFiles(providerStore, files, {
       rebuild,
       cutoffDay,
       ingest: options,
       listComplete,
       stat: (file) => fs.stat(file),
-      read: (file) => readTranscriptOnce(file, parser, { strict: true }),
+      read: async (file, info) => {
+        const cold = codexHistoryCache.get(file);
+        if (cold && cold.fileSize === info.size && cold.mtimeMs === info.mtimeMs) return cold.entries;
+        const recent = (isClaude ? claudeTranscriptCache : codexTranscriptCache).get(file);
+        const start = isClaude ? null : codexRolloutStartTs(file);
+        if (recent && start && start >= cutoffTs) return recent.entries;
+        return readTranscriptOnce(file, parser, { strict: true });
+      },
       sourceOf,
       // 整个文件都在窗口内的，交给现扫：Codex 看文件名里的创建时间，Claude 看文件的创建时间。
-      inWindow: (file, info) => (isClaude ? claudeBirthMs(info) >= cutoffTs : (codexRolloutStartTs(file) ?? 0) >= cutoffTs),
+      inWindow: (file, info) => !rebuild && (isClaude ? claudeBirthMs(info) >= cutoffTs : (codexRolloutStartTs(file) ?? 0) >= cutoffTs),
       prepare: (raw, file, info) => {
         if (isClaude) labelClaudeEntries(raw, file, claudeBirthMs(info));
         const seen = isClaude ? seenIds : new Set();
@@ -3378,15 +3474,28 @@ async function backfillProviderHistory(provider) {
           }
           entries.push(entry);
         }
-        return entries;
+        const buckets = routeEntries(entries, provider, isClaude ? 'claude-code' : 'codex');
+        for (const [id, rows] of buckets) {
+          if (id === provider) continue;
+          if (ingestEntries(store.providers[id], rows, { ...options, provider: id })) {
+            queueDailyStoreSave();
+            routed.add(id);
+          }
+        }
+        return buckets.get(provider) || [];
       },
-      tick: () => new Promise((resolve) => setImmediate(resolve))
+      tick: () => {
+        if (++scanned % 10 === 0) queueDailyStoreSave(1000);
+        return new Promise((resolve) => setImmediate(resolve));
+      }
     });
+    if (!isClaude) codexHistoryCache.clear();
+    for (const id of routed) if (enabledExtraIds().includes(id)) refreshActivity(id).catch(() => {});
     complete = result.complete;
     changed = result.changed;
     progressed = result.progressed;
     // 整轮都读成了才算去完重（3.0.5，见 history-backfill.js 的 settleDedupe）。
-    if (rebuild) {
+    if (isClaude && providerStore.dedupe !== CLAUDE_HISTORY_DEDUPE) {
       settleDedupe(providerStore, { complete, version: CLAUDE_HISTORY_DEDUPE });
       progressed = true;
     }
@@ -3475,8 +3584,7 @@ async function refreshPriceTable({ force = false } = {}) {
 
 // 价格变了：重建两边的活动数据，费用（包括存下来的旧日子）按新价重算。
 function rebuildActivityCosts() {
-  refreshTokenActivity().catch(() => {});
-  if (isProviderEnabled('claude', settings.providerSettings)) refreshClaudeActivity().catch(() => {});
+  for (const id of enabledProviderIds(settings.providerSettings)) refreshActivity(id).catch(() => {});
 }
 
 function applyPriceTableSetting() {
@@ -3565,11 +3673,12 @@ function syncActivityWindows(provider) {
     claude: () => [claudeEntriesSnapshot.entries, state.claudeActivity, state.claudeUsage?.data],
     antigravity: () => [antigravityEntriesSnapshot.entries, state.antigravityActivity, state.antigravityUsage?.data]
   };
-  const [entries, activity, usage] = (sources[provider] || sources.codex)();
+  const [entries, activity, usage] = sources[provider]?.() || [harnessEntries.get(provider), sliceFor(state, provider, 'activity'), usageSliceFor(provider)?.data];
   if (!Array.isArray(entries) || !activity?.data) return;
   activity.data = {
     ...activity.data,
-    windows: buildWindowsWithAttribution(entries, usage, provider === 'antigravity' || provider === 'claude' ? provider : null)
+    fiveHourUnlimited: Boolean(usage?.fiveHourUnlimited),
+    windows: buildWindowsWithAttribution(entries, usage, provider)
   };
 }
 
@@ -3608,14 +3717,13 @@ function refreshServiceStatus(provider) {
     if (!summary) throw new Error(tr('errStatusInvalid'));
     return summary;
   }, {
-    formatError: (error) => requestErrorMessage(error, provider === 'claude' ? 'Claude Status' : 'OpenAI Status'),
+    formatError: (error) => requestErrorMessage(error, PROVIDER_BY_ID[provider].label + ' Status'),
     onSettled: () => checkServiceStatusAlert(provider)
   });
 }
 
 function refreshServiceStatuses() {
-  const jobs = [refreshServiceStatus('codex')];
-  if (isProviderEnabled('claude', settings.providerSettings)) jobs.push(refreshServiceStatus('claude'));
+  const jobs = enabledProviderIds(settings.providerSettings).filter(id => hasCapability(id, 'serviceStatus')).map(refreshServiceStatus);
   return Promise.all(jobs);
 }
 
@@ -3804,7 +3912,7 @@ function queueUsageHistorySave() {
   if (usageHistorySaveTimer) return;
   usageHistorySaveTimer = setTimeout(() => {
     usageHistorySaveTimer = null;
-    fs.writeFile(USAGE_HISTORY_PATH, JSON.stringify(usageHistory), 'utf8').catch(() => {});
+    writeFileAtomic(USAGE_HISTORY_PATH, JSON.stringify(usageHistory)).catch(() => {});
   }, 30_000);
 }
 
@@ -3850,6 +3958,7 @@ function recordUsageSample(provider) {
   checkCredentialAlerts(provider, slice);
   if (slice.status !== 'ok' || !slice.data) return;
   const usage = slice.data;
+  if (!hasCapability(provider, 'usageHistory') || (provider === 'deepseek' && !usage.secondaryWindow)) return;
   const now = Date.now();
   const week = Number.isFinite(usage.secondaryWindow?.usedPercent) && !usage.secondaryWindow.stale ? usage.secondaryWindow.usedPercent : null;
   // 周额度的小数另存在 wp（3.0.7）：week 仍是官方的整数，曲线、节奏、提醒都照旧用它；Cowork 按天分型号时用小数。
@@ -3866,7 +3975,7 @@ function recordUsageSample(provider) {
   const list = usageHistory[provider];
   const prev = list[list.length - 1];
   // 防止短时间连续刷新（如重启/手动连点）塞入大量重复点，导致 24h 曲线抽稀步长被拉大而误断线。
-  const sameAntigravitySample = provider === 'antigravity'
+  const sameSample = ['antigravity', 'deepseek'].includes(provider)
     && prev
     && now - Number(prev.t) < 30_000
     && prev.five === sample.five
@@ -3877,7 +3986,7 @@ function recordUsageSample(provider) {
     && JSON.stringify(prev.ex || null) === JSON.stringify(sample.ex || null)
     && JSON.stringify(prev.exr || null) === JSON.stringify(sample.exr || null)
     && JSON.stringify(prev.exp || null) === JSON.stringify(sample.exp || null);
-  if (!sameAntigravitySample) {
+  if (!sameSample) {
     list.push(sample);
   }
   const cutoff = now - USAGE_HISTORY_RETENTION_MS;
@@ -3885,7 +3994,7 @@ function recordUsageSample(provider) {
   if (now - usageHistoryCompactedAt > 3600_000) compactUsageHistory(now);
   refreshUsageHistoryView(provider);
   checkUsageAlerts(provider, usage);
-  checkScheduleReminders(provider, usage);
+  if (provider !== 'deepseek') checkScheduleReminders(provider, usage);
   queueUsageHistorySave();
 }
 
@@ -3935,7 +4044,7 @@ function queueAlertStateSave() {
   if (alertStateSaveTimer) return;
   alertStateSaveTimer = setTimeout(() => {
     alertStateSaveTimer = null;
-    fs.writeFile(ALERT_STATE_PATH, JSON.stringify(alertState), 'utf8').catch(() => {});
+    writeFileAtomic(ALERT_STATE_PATH, JSON.stringify(alertState)).catch(() => {});
   }, 2_000);
 }
 
@@ -3972,7 +4081,7 @@ function checkUsageAlerts(provider, usage) {
     const used = Number(entry.window.usedPercent);
     if (!Number.isFinite(used)) continue;
     const resetAt = Number(entry.window.resetAt) || null;
-    const label = alertWindowLabel(entry);
+    const label = provider === 'deepseek' ? tr('budgetLabel') : alertWindowLabel(entry);
 
     // 新窗口：resetAt 明显往后挪了，或用量大幅回落。
     const movedOn = tracker.resetAt && resetAt && resetAt - tracker.resetAt > ALERT_SAME_WINDOW_MS;
@@ -4203,6 +4312,7 @@ async function sendWebhook(rawUrl, title, body) {
       credentials: 'omit',
       signal: controller.signal,
       headers: {
+        ...request.headers,
         'Content-Type': 'application/json; charset=utf-8',
         'User-Agent': `Glaudex/${app.getVersion()}`
       },
@@ -4242,7 +4352,7 @@ function applyPanelHotkey() {
 }
 
 function enabledExtraIds() {
-  return EXTRA_PROVIDER_IDS.filter((id) => settings.providerSettings[id]?.enabled);
+  return HARNESS_IDS.filter((id) => settings.providerSettings[id]?.enabled);
 }
 
 // ---- Kimi / GLM 的 API Key 存钥匙串（2.0.0，第 35 条） ----
@@ -4264,14 +4374,8 @@ async function readExtraKeychain(id) {
   }
 }
 
-async function writeExtraKeychain(id, key) {
-  await execFileAsync('/usr/bin/security', [
-    'add-generic-password', '-U',
-    '-s', API_KEY_KEYCHAIN_SERVICE,
-    '-a', id,
-    '-l', `${API_KEY_KEYCHAIN_SERVICE} (${PROVIDER_BY_ID[id]?.label || id})`,
-    '-w', key
-  ], { timeout: 5000, maxBuffer: 1024 * 1024 });
+function writeExtraKeychain(id, key) {
+  return writeKeychainSecret(API_KEY_KEYCHAIN_SERVICE, id, key);
 }
 
 async function deleteExtraKeychain(id) {
@@ -4364,7 +4468,7 @@ function openReleasePage() {
 }
 
 async function checkForUpdate({ force = false } = {}) {
-  if (!settings.updateCheckEnabled || updateRuntime.status === 'checking') return;
+  if ((!force && !settings.updateCheckEnabled) || updateRuntime.status === 'checking') return;
   const record = alertState.update || (alertState.update = {});
   const now = Date.now();
   const waitMs = updateRuntime.status === 'error' ? UPDATE_RETRY_MS : UPDATE_CHECK_MS;
@@ -4436,7 +4540,7 @@ const DIAGNOSTIC_SLICES = [
   'usage', 'tokenActivity', 'radar', 'codexStatus',
   'claudeUsage', 'claudeActivity', 'claudeRadar', 'claudeStatus',
   'antigravityUsage', 'antigravityActivity',
-  'kimiUsage', 'glmUsage', 'qwenUsage'
+  ...HARNESS_IDS.flatMap(id => [id + 'Usage', id + 'Activity', id + 'Status'])
 ];
 
 function redactDiagnostic(value) {
@@ -4489,7 +4593,7 @@ async function buildDiagnostics() {
     push('  Antigravity conversations: none');
   }
   const store = dailyStore;
-  for (const provider of ['codex', 'claude', 'antigravity']) {
+  for (const provider of ACTIVITY_PROVIDER_IDS) {
     const providerStore = store?.providers?.[provider];
     if (!providerStore) continue;
     push(`  History ${provider}: ${Object.keys(providerStore.days).length} days from ${providerStore.coverageStart || '-'} · backfilled ${providerStore.backfilled ? 'yes' : 'no'}${historyBackfill.running === provider ? ' (running)' : ''}`);
@@ -4506,12 +4610,7 @@ async function buildDiagnostics() {
 }
 
 function extraApiKey(id) {
-  const configured = extraKeyStore.get(id) || settings.providerSettings[id]?.apiKey;
-  if (configured) return configured;
-  for (const envKey of EXTRA_PROVIDER_META[id].envKeys) {
-    if (process.env[envKey]) return process.env[envKey];
-  }
-  return null;
+  return extraKeyStore.get(id) || settings.providerSettings[id]?.apiKey || discoverKey(id);
 }
 
 function extraError(code) {
@@ -4520,26 +4619,93 @@ function extraError(code) {
   return error;
 }
 
+const scanHarnesses = createScanner();
+const scanHarnessHistory = createScanner();
+const harnessEntries = new Map();
+
+function applyBudget(id) {
+  if (id !== 'deepseek') return;
+  const usage = state.deepseekUsage.data;
+  const activity = state.deepseekActivity.data;
+  if (!usage || !activity) return;
+  if (activity.history?.status !== 'ready' && new Date().getDate() > ACTIVITY_WINDOW_DAYS) {
+    usage.secondaryWindow = null;
+    return;
+  }
+  usage.secondaryWindow = monthlyBudget([...(activity.history?.days || []), ...activity.days],
+    settings.monthlyBudget, settings.budgetCurrency);
+}
+
+function refreshActivity(id) {
+  if (id === 'codex') return refreshTokenActivity();
+  if (id === 'claude') return refreshClaudeActivity();
+  if (id === 'antigravity') return refreshAntigravityActivity();
+  return refreshStateSlice(id + '-activity', id + 'Activity', async () => {
+    const [native] = await Promise.all([
+      scanHarnesses(enabledExtraIds(), activityWindowStartTs(), settings.harnessDirs),
+      collectClaudeEntries(), collectCodexEntries()
+    ]);
+    const entries = [native, claudeEntriesSnapshot.buckets, codexEntriesSnapshot.buckets]
+      .flatMap(buckets => buckets?.get(id) || []);
+    harnessEntries.set(id, entries);
+    const usage = usageSliceFor(id)?.data;
+    const activity = await attachHistory(id, buildLocalActivity(entries, id + '_local', usage), entries);
+    activity.harnesses = [...new Set(entries.map(entry => entry.harness))];
+    if (native.failures?.has(id)) activity.history.status = 'pending';
+    return attachRecap(id, activity, entries, usage);
+  }, {
+    onSettled() {
+      applyBudget(id);
+      if (id === 'deepseek') recordUsageSample(id);
+      updateTrayTitle();
+    },
+    formatError: () => tr('errLocalHarness')
+  });
+}
+
 function refreshExtraUsage(id) {
   return refreshStateSlice(`extra-${id}`, `${id}Usage`, () => readExtraUsage(id), {
     formatError: (error) => extraUsageErrorMessage(id, error),
     onSettled: () => {
-      updateTrayTitle();
+      applyBudget(id);
       recordUsageSample(id);
+      syncActivityWindows(id);
+      updateTrayTitle();
       scheduleResetRefresh();
     }
   });
 }
 
 function refreshEnabledExtras() {
-  return Promise.all(enabledExtraIds().map((id) => refreshExtraUsage(id)));
+  return Promise.all(enabledExtraIds().map(id => refreshProvider(id)));
 }
 
 async function readExtraUsage(id) {
   if (id === 'kimi') return readKimiUsage();
   if (id === 'glm') return readGlmUsage();
-  // Qwen Coding Plan 官方只提供控制台页面，没有额度查询接口。
-  throw extraError('qwen-no-api');
+  if (id === 'qwen') return { localOnly: true, extraWindows: [] };
+  const key = await extraApiKey(id);
+  if (!key && id === 'deepseek') return { localOnly: true, extraWindows: [] };
+  if (!key) throw extraError('no-api-key');
+  const headers = { Authorization: 'Bearer ' + key };
+  if (id === 'deepseek') {
+    const raw = await fetchJson('https://api.deepseek.com/user/balance', { headers });
+    const usage = normalizeBalance(raw, settings.budgetCurrency);
+    if (!usage) throw extraError('bad-data');
+    return usage;
+  }
+  if (id === 'minimax') {
+    let lastError;
+    for (const host of ['api.minimax.io', 'api.minimaxi.com']) {
+      try {
+        const usage = normalizeMiniMax(await fetchJson('https://' + host + '/v1/token_plan/remains', { headers }));
+        if (usage) return usage;
+        lastError = extraError('bad-data');
+      } catch (error) { lastError = error; }
+    }
+    throw lastError;
+  }
+  throw extraError('bad-data');
 }
 
 function extraUsageErrorMessage(id, error) {
@@ -4549,7 +4715,7 @@ function extraUsageErrorMessage(id, error) {
 }
 
 async function readKimiUsage() {
-  const apiKey = extraApiKey('kimi');
+  const apiKey = await extraApiKey('kimi');
   if (!apiKey) throw extraError('no-api-key');
   const headers = { Authorization: `Bearer ${apiKey}`, 'User-Agent': 'KimiCLI/1.6' };
   let raw;
@@ -4564,94 +4730,10 @@ async function readKimiUsage() {
   return usage;
 }
 
-function normalizeKimiUsage(raw) {
-  let summary = null;
-  const limitEntries = [];
-  if (Array.isArray(raw?.data)) {
-    for (const item of raw.data) {
-      if (!item || typeof item !== 'object') continue;
-      if (item.model_name === 'all') summary = summary || item;
-      else limitEntries.push({ detail: item, window: item.window || {} });
-    }
-  } else {
-    if (raw?.usage && typeof raw.usage === 'object') summary = raw.usage;
-    if (Array.isArray(raw?.limits)) {
-      for (const item of raw.limits) {
-        if (!item || typeof item !== 'object') continue;
-        limitEntries.push({
-          detail: item.detail && typeof item.detail === 'object' ? item.detail : item,
-          window: item.window && typeof item.window === 'object' ? item.window : {}
-        });
-      }
-    }
-  }
-
-  // Kimi 的汇总（model_name=all）是周用量，映射到周卡；5 小时类窗口映射到 5h 卡。
-  const secondaryWindow = countBasedWindow(summary);
-  let primaryWindow = null;
-  const extraWindows = [];
-  for (const { detail, window } of limitEntries) {
-    const normalized = countBasedWindow(detail);
-    if (!normalized) continue;
-    if (!primaryWindow && isFiveHourWindow(window)) primaryWindow = normalized;
-    else extraWindows.push({ ...normalized, name: kimiWindowName(window, detail) });
-  }
-
-  if (!primaryWindow && !secondaryWindow && !extraWindows.length) return null;
-  return {
-    planType: null,
-    limitReached: [primaryWindow, secondaryWindow, ...extraWindows].some((item) => item && item.usedPercent >= 100),
-    primaryWindow,
-    secondaryWindow,
-    extraWindows
-  };
-}
-
-function countBasedWindow(detail) {
-  if (!detail || typeof detail !== 'object') return null;
-  const limit = Number(detail.limit ?? detail.limit_amount);
-  let used = Number(detail.used ?? detail.used_amount);
-  const remaining = Number(detail.remaining);
-  if (!Number.isFinite(used) && Number.isFinite(remaining) && Number.isFinite(limit)) used = limit - remaining;
-  if (!Number.isFinite(limit) || limit <= 0 || !Number.isFinite(used)) return null;
-  const usedPercent = clamp(Math.round((used / limit) * 100), 0, 100);
-  let resetAt = parseClaudeTimestamp(detail.resetTime ?? detail.reset_at ?? detail.reset_time);
-  if (!resetAt && Number.isFinite(Number(detail.reset_in))) {
-    resetAt = Date.now() + Number(detail.reset_in) * 1000;
-  }
-  return { usedPercent, remainingPercent: clamp(100 - usedPercent, 0, 100), resetAt };
-}
-
-function windowSpanMinutes(window) {
-  const duration = Number(window?.duration);
-  if (!Number.isFinite(duration) || duration <= 0) return null;
-  const unit = String(window?.timeUnit || window?.time_unit || '').toUpperCase();
-  if (unit.includes('MINUTE')) return duration;
-  if (unit.includes('HOUR')) return duration * 60;
-  if (unit.includes('DAY')) return duration * 1440;
-  if (unit.includes('MONTH')) return duration * 43_200;
-  return null;
-}
-
-function isFiveHourWindow(window) {
-  return windowSpanMinutes(window) === 300;
-}
-
-function kimiWindowName(window, detail) {
-  const named = String(detail?.name || detail?.title || '').trim();
-  if (named) return named;
-  const minutes = windowSpanMinutes(window);
-  if (!minutes) return 'Limit';
-  if (minutes % 43_200 === 0) return `${minutes / 43_200}mo`;
-  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
-  if (minutes % 60 === 0) return `${minutes / 60}h`;
-  return `${minutes}m`;
-}
-
 let glmQuotaUrlIndex = 0;
 
 async function readGlmUsage() {
-  const apiKey = extraApiKey('glm');
+  const apiKey = await extraApiKey('glm');
   if (!apiKey) throw extraError('no-api-key');
   // 智谱的额度接口直接把 API Key 放 Authorization（无 Bearer 前缀），国内/国际站路径相同。
   const headers = { Authorization: apiKey };
@@ -4673,82 +4755,20 @@ async function readGlmUsage() {
   return usage;
 }
 
-function normalizeGlmUsage(raw) {
-  const limits = Array.isArray(raw?.data?.limits)
-    ? raw.data.limits
-    : Array.isArray(raw?.limits)
-      ? raw.limits
-      : [];
-  const tokenLimits = limits.filter((item) => item?.type === 'TOKENS_LIMIT');
-  // number=5 的 TOKENS_LIMIT 是 5 小时窗，另一个是周窗，与 Codex/Claude 的双窗结构一致。
-  const fiveHour = tokenLimits.find((item) => Number(item?.number) === 5) || null;
-  const weekly = tokenLimits.find((item) => item !== fiveHour) || null;
-  const mcp = limits.find((item) => item?.type === 'MCP_LIMIT' || item?.type === 'TIME_LIMIT') || null;
-
-  const primaryWindow = glmWindow(fiveHour);
-  const secondaryWindow = glmWindow(weekly);
-  const extraWindows = [];
-  const mcpWindow = glmWindow(mcp);
-  if (mcpWindow) extraWindows.push({ ...mcpWindow, name: 'MCP' });
-
-  if (!primaryWindow && !secondaryWindow && !extraWindows.length) return null;
-  return {
-    planType: null,
-    limitReached: [primaryWindow, secondaryWindow, ...extraWindows].some((item) => item && item.usedPercent >= 100),
-    primaryWindow,
-    secondaryWindow,
-    extraWindows
-  };
-}
-
-function glmWindow(limit) {
-  if (!limit || typeof limit !== 'object') return null;
-  const usedPercent = glmUsedPercent(limit);
-  if (usedPercent === null) return null;
-  return {
-    usedPercent,
-    remainingPercent: clamp(100 - usedPercent, 0, 100),
-    resetAt: parseClaudeTimestamp(limit.nextResetTime)
-  };
-}
-
-function glmUsedPercent(limit) {
-  const remaining = toFiniteNumber(limit.remaining);
-  const current = toFiniteNumber(limit.currentValue);
-  const usage = toFiniteNumber(limit.usage);
-  const totalFromParts = remaining !== null && current !== null ? remaining + current : null;
-  const total = totalFromParts !== null && totalFromParts > 0
-    ? totalFromParts
-    : usage !== null && usage > 0
-      ? usage
-      : null;
-  if (total !== null) {
-    if (remaining !== null && remaining >= 0 && remaining <= total) {
-      return clamp(Math.round(100 - (remaining / total) * 100), 0, 100);
-    }
-    if (current !== null && current >= 0 && current <= total) {
-      return clamp(Math.round((current / total) * 100), 0, 100);
-    }
-  }
-  const percentage = toFiniteNumber(limit.percentage);
-  return percentage === null ? null : clamp(Math.round(percentage), 0, 100);
-}
-
-function toFiniteNumber(value) {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
 function updateTrayTitle() {
   if (!tray) return;
-  if (EXTRA_PROVIDER_IDS.includes(state.provider)) {
+  if (HARNESS_IDS.includes(state.provider)) {
     const meta = EXTRA_PROVIDER_META[state.provider];
     const usage = state[`${state.provider}Usage`].data;
     const parts = [];
+    const balance = usage?.balance;
+    if (balance) parts.push((balance.currency === 'USD' ? '$' : '¥') + balance.total.toFixed(2));
     const primary = usage?.primaryWindow?.remainingPercent;
     const secondary = usage?.secondaryWindow?.remainingPercent;
     if (Number.isFinite(primary)) parts.push(tr('trayFive', { p: `${primary}%` }));
-    if (Number.isFinite(secondary)) parts.push(tr('trayWeek', { p: `${secondary}%` }));
+    if (Number.isFinite(secondary)) parts.push(tr(state.provider === 'deepseek' ? 'trayBudget' : 'trayWeek', { p: `${secondary}%` }));
+    const today = sliceFor(state, state.provider, 'activity')?.data?.days?.find(day => day.day === formatLocalIsoDate(new Date()));
+    if (!parts.length && today) parts.push(Intl.NumberFormat('en', { notation: 'compact' }).format(today.tokens) + ' tok');
     const title = parts.length ? `${meta.tag} ${parts.join('  ')}` : `${meta.tag} --`;
     tray.setTitle(title);
     tray.setToolTip(title);
@@ -4927,6 +4947,10 @@ function queueTouchBarStateWrite() {
 function touchBarLog(message) {
   const line = `${new Date().toISOString()} ${message}\n`;
   fs.mkdir(path.dirname(TOUCHBAR_LOG_PATH), { recursive: true })
+    .then(async () => {
+      const stat = await fs.stat(TOUCHBAR_LOG_PATH).catch(() => null);
+      if (stat?.size > 1024 * 1024) await fs.rename(TOUCHBAR_LOG_PATH, TOUCHBAR_LOG_PATH + '.1');
+    })
     .then(() => fs.appendFile(TOUCHBAR_LOG_PATH, line, 'utf8'))
     .catch(() => {});
 }
@@ -4979,6 +5003,7 @@ function createTouchBarPayload() {
     updatedAt: Date.now(),
     preferredProvider: state.provider,
     providerOrder: state.enabledProviders,
+    providerColors: Object.fromEntries(state.enabledProviders.map(id => [id, PROVIDER_BY_ID[id].accentDark])),
     providers
   };
 }
@@ -5037,6 +5062,14 @@ function createTouchBarProviderPayload(label, usage, iqItems, provider) {
     ? [...firstPage, ...secondPage]
     : iqItems.slice().sort((a, b) => compareModelVersions(a.modelLabel, b.modelLabel)).slice(0, 6);
 
+  if (provider === 'qwen' || provider === 'deepseek') {
+    const windows = sliceFor(state, provider, 'activity')?.data?.windows;
+    const tokenBlock = (name, w) => ({ label: name, display: w ? Intl.NumberFormat('en', { notation: 'compact' }).format(w.tokens) + ' tok' : '--' });
+    return { label, iq: [], usage: {
+      five: usage?.balance ? { label: 'DS', display: (usage.balance.currency === 'USD' ? '$' : '¥') + usage.balance.total.toFixed(2) } : tokenBlock('5h', windows?.fiveHour),
+      week: usage?.secondaryWindow ? touchBarQuota('1m', usage.secondaryWindow, { key: 'week', provider }) : tokenBlock('7d', windows?.week)
+    } };
+  }
   if (provider === 'antigravity') {
     return {
       label,
@@ -5077,7 +5110,7 @@ function touchBarQuota(label, windowValue, { key = null, provider = '' } = {}) {
     remainingPercent: Number.isFinite(remaining) ? clamp(Math.round(remaining), 0, 100) : null,
     resetAt: Number.isFinite(Number(windowValue?.resetAt)) ? Number(windowValue.resetAt) : null
   };
-  if (key && windowValue && !windowValue.inactive && (provider === 'codex' || provider === 'claude' || provider === 'antigravity')) {
+  if (key && windowValue && !windowValue.inactive && hasCapability(provider, 'usageHistory')) {
     const windowMs = pace.windowDurationMs(key, provider);
     const info = pace.computePace(windowValue, { durationMs: windowMs });
     if (info) {
@@ -5144,7 +5177,7 @@ function flushState() {
     sendStateTimer = null;
   }
   queueTouchBarStateWrite();
-  queueCloudSyncPush();
+  if (settings.cloudSyncEnabled) queueCloudSyncPush();
   mobileServer?.broadcast(state);
   if (panel && !panel.isDestroyed()) {
     panel.webContents.send('state:update', state);
@@ -5152,8 +5185,8 @@ function flushState() {
 }
 
 function refreshProvider(provider) {
-  if (EXTRA_PROVIDER_IDS.includes(provider)) {
-    return refreshExtraUsage(provider);
+  if (HARNESS_IDS.includes(provider)) {
+    return Promise.all([refreshExtraUsage(provider), refreshActivity(provider)]);
   }
   if (provider === 'claude') {
     // 3.0.0 起雷达只有 GPT 有：Claude 雷达站已停更，不再请求（refreshClaudeRadar 留着，站点恢复时可以接回来）。
@@ -5193,7 +5226,7 @@ function refreshActivities() {
   if (isProviderEnabled('antigravity', settings.providerSettings) && (mirrorAll || state.provider === 'antigravity')) {
     jobs.push(refreshAntigravityActivity());
   }
-  // 附加平台（Kimi/GLM/Qwen）没有本地 Token 记录，只有远端快照需要时才连带刷 Codex。
+  for (const id of enabledExtraIds()) if (mirrorAll || state.provider === id) jobs.push(refreshActivity(id));
   if (mirrorAll || state.provider === 'codex') {
     jobs.push(refreshTokenActivity());
   }
@@ -5228,6 +5261,7 @@ function refreshAllForRemote() {
 }
 
 app.whenReady().then(async () => {
+  detectLocal().then(result => { localDetection = result; sendSettings(); }).catch(() => {});
   nativeTheme.themeSource = 'light';
   await session.defaultSession.setProxy({ mode: 'system' });
   await loadSettings();
@@ -5249,19 +5283,21 @@ app.whenReady().then(async () => {
   applyPanelHotkey();
   if (process.env.CMM_DEBUG_STATE_PATH) {
     setInterval(() => {
-      fs.writeFile(process.env.CMM_DEBUG_STATE_PATH, JSON.stringify(state, null, 2)).catch(() => {});
-    }, 2000);
+      writeFileAtomic(process.env.CMM_DEBUG_STATE_PATH, JSON.stringify(state)).catch(() => {});
+    }, 500);
   }
   app.dock?.hide();
   createTray();
   // 提前完成 Chromium、页面和首帧数据的冷启动，第一次点击只负责显示窗口。
   createPanel();
   await syncMobileServer();
-  if (settings.cloudSyncEnabled) queueCloudSyncPush(0);
-  cloudSyncRetryTimer = setInterval(() => {
-    if (settings.cloudSyncEnabled && cloudSyncRuntime.status !== 'syncing') queueCloudSyncPush(0);
-  }, CLOUD_SYNC_RETRY_MS);
-  cloudSyncRetryTimer.unref?.();
+  if (CLOUD_SYNC_AVAILABLE) {
+    if (settings.cloudSyncEnabled) queueCloudSyncPush(0);
+    cloudSyncRetryTimer = setInterval(() => {
+      if (settings.cloudSyncEnabled && cloudSyncRuntime.status !== 'syncing') queueCloudSyncPush(0);
+    }, CLOUD_SYNC_RETRY_MS);
+    cloudSyncRetryTimer.unref?.();
+  }
   queueTouchBarStateWrite();
   setTimeout(() => {
     queueTouchBarStateWrite();
@@ -5336,7 +5372,7 @@ app.on('before-quit', () => {
     clearTimeout(alertStateSaveTimer);
     alertStateSaveTimer = null;
     try {
-      require('fs').writeFileSync(ALERT_STATE_PATH, JSON.stringify(alertState), 'utf8');
+      writeFileAtomicSync(ALERT_STATE_PATH, JSON.stringify(alertState));
     } catch {
       // 退出时保存失败可以接受。
     }
@@ -5345,7 +5381,7 @@ app.on('before-quit', () => {
     clearTimeout(usageHistorySaveTimer);
     usageHistorySaveTimer = null;
     try {
-      require('fs').writeFileSync(USAGE_HISTORY_PATH, JSON.stringify(usageHistory), 'utf8');
+      writeFileAtomicSync(USAGE_HISTORY_PATH, JSON.stringify(usageHistory));
     } catch {
       // 退出时保存失败可以接受，下次会重新采样。
     }
@@ -5357,6 +5393,7 @@ app.on('before-quit', () => {
 
 app.on('window-all-closed', () => {});
 
+ipcMain.handle('settings:open', () => { openSettingsWindow(); });
 ipcMain.handle('state:get', () => state);
 ipcMain.on('panel:renderer-ready', (event, height) => {
   if (!panel || panel.isDestroyed() || event.sender !== panel.webContents) return;
@@ -5392,6 +5429,8 @@ ipcMain.on('panel:content-height', (event, height) => {
 ipcMain.handle('state:refresh', async () => {
   if (state.provider === 'claude') invalidateClaudeEntrySnapshot();
   else if (state.provider === 'codex') invalidateCodexEntrySnapshot();
+  antigravityEntriesSnapshot.scannedAt = 0;
+  for (const id of enabledProviderIds(settings.providerSettings)) if (id !== state.provider) refreshActivity(id).catch(() => {});
   await refreshModelCatalog();
   await refreshProvider(state.provider);
   return state;
@@ -5421,13 +5460,13 @@ ipcMain.handle('alerts:test-webhook', async (_event, url) => {
     return { ok: false, error: error?.message || String(error) };
   }
 });
-ipcMain.handle('mobile:open', () => {
-  const url = getPreferredMobileAccessUrl();
+ipcMain.handle('mobile:open', (_event, mode) => {
+  const url = getPreferredMobileAccessUrl(mode);
   if (url) shell.openExternal(url);
   return Boolean(url);
 });
 ipcMain.handle('mobile:copy-link', () => {
-  const url = getPreferredMobileAccessUrl();
+  const url = getPreferredMobileAccessUrl('tailscale');
   if (url) clipboard.writeText(url);
   return Boolean(url);
 });
@@ -5435,7 +5474,7 @@ ipcMain.handle('mobile:rotate-token', async () => {
   await saveSettings({ mobileAccessToken: createAccessToken() });
   return getSettingsSnapshot();
 });
-ipcMain.handle('mobile:get-qr', () => createMobileQrDataUrl());
+ipcMain.handle('mobile:get-qr', (_event, mode) => createMobileQrDataUrl(mode));
 ipcMain.handle('mobile:tailscale-status', async () => {
   await refreshTailscaleRuntime();
   sendSettings();
@@ -5443,32 +5482,46 @@ ipcMain.handle('mobile:tailscale-status', async () => {
 });
 ipcMain.handle('mobile:tailscale-configure', () => configureTailscaleServe());
 ipcMain.handle('mobile:tailscale-install', () => shell.openExternal(TAILSCALE_DOWNLOAD_URL));
-ipcMain.handle('cloud-sync:configure', (_event, options) => configureCloudSync(options));
-ipcMain.handle('cloud-sync:push', async () => {
-  await uploadCloudSyncSnapshot({ force: true });
-  return getSettingsSnapshot();
-});
-ipcMain.handle('cloud-sync:get-qr', () => createCloudSyncQrDataUrl());
-ipcMain.handle('cloud-sync:copy-link', async () => {
-  const info = await getCloudSyncPairingInfo();
-  if (info?.pairingUrl) clipboard.writeText(info.pairingUrl);
-  return Boolean(info?.pairingUrl);
-});
-ipcMain.handle('cloud-sync:copy-recovery', async () => {
-  const info = await getCloudSyncPairingInfo();
-  if (info?.recoveryCode) clipboard.writeText(info.recoveryCode);
-  return Boolean(info?.recoveryCode);
-});
-ipcMain.handle('cloud-sync:open', async () => {
-  const info = await getCloudSyncPairingInfo();
-  if (info?.pairingUrl) shell.openExternal(info.pairingUrl);
-  return Boolean(info?.pairingUrl);
-});
-ipcMain.handle('cloud-sync:reset', () => resetCloudSyncPairing());
+if (CLOUD_SYNC_AVAILABLE) {
+  ipcMain.handle('cloud-sync:configure', (_event, options) => configureCloudSync(options));
+  ipcMain.handle('cloud-sync:push', async () => {
+    await uploadCloudSyncSnapshot({ force: true });
+    return getSettingsSnapshot();
+  });
+  ipcMain.handle('cloud-sync:get-qr', () => createCloudSyncQrDataUrl());
+  ipcMain.handle('cloud-sync:copy-link', async () => {
+    const info = await getCloudSyncPairingInfo();
+    if (info?.pairingUrl) clipboard.writeText(info.pairingUrl);
+    return Boolean(info?.pairingUrl);
+  });
+  ipcMain.handle('cloud-sync:copy-recovery', async () => {
+    const info = await getCloudSyncPairingInfo();
+    if (info?.recoveryCode) clipboard.writeText(info.recoveryCode);
+    return Boolean(info?.recoveryCode);
+  });
+  ipcMain.handle('cloud-sync:open', async () => {
+    const info = await getCloudSyncPairingInfo();
+    if (info?.pairingUrl) shell.openExternal(info.pairingUrl);
+    return Boolean(info?.pairingUrl);
+  });
+  ipcMain.handle('cloud-sync:reset', () => resetCloudSyncPairing());
+} else {
+  for (const action of ['configure', 'push', 'get-qr', 'copy-link', 'copy-recovery', 'open', 'reset']) {
+    ipcMain.handle('cloud-sync:' + action, () => { throw new Error('Cloud sync unavailable'); });
+  }
+}
 // 3.0.0 起雷达只有 GPT 有；Claude 的雷达站已改作他用，不再打开它（修复手册第 14 项的后续）。
 ipcMain.handle('app:open-radar', () => shell.openExternal(RADAR_HOME));
 ipcMain.handle('app:show-in-folder', () => shell.showItemInFolder(app.getPath('exe')));
 ipcMain.handle('app:quit', () => app.quit());
+ipcMain.handle('provider:import-glm', event => enqueueSettingsWrite(async () => {
+  if (event.sender !== settingsWindow?.webContents || !settings.providerSettings?.glm?.enabled || extraKeyStore.get('glm')) {
+    return { ok: false, error: tr('errKeychainWrite') };
+  }
+  const key = await claudeGlmKey();
+  if (!key) return { ok: false, error: tr('glmImportMissing') };
+  return setExtraApiKey('glm', key);
+}));
 ipcMain.handle('provider:set-key', (_event, id, key) => enqueueSettingsWrite(() => setExtraApiKey(id, key)));
 ipcMain.handle('update:check', async () => {
   await checkForUpdate({ force: true });

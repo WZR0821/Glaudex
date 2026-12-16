@@ -21,12 +21,14 @@ function summarizeWindow(entries, windowValue) {
     ioTokens: 0,
     inputTokens: 0,
     cachedInputTokens: 0,
+    requests: 0,
     threads: 0
   };
   const sessions = new Set();
   for (const entry of entries || []) {
     const timestamp = Number(entry?.ts);
     if (!Number.isFinite(timestamp) || timestamp < totals.startAt || timestamp > totals.endAt) continue;
+    totals.requests++;
     totals.tokens += Math.max(0, Number(entry.tokens) || 0);
     totals.ioTokens += Math.max(0, Number(entry.ioTokens) || 0);
     totals.inputTokens += Math.max(0, Number(entry.inputTokens) || 0);

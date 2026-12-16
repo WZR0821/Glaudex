@@ -39,6 +39,7 @@ func addSystemTrayItem(_ item: NSTouchBarItem) {
 struct TouchPayload: Decodable {
     var preferredProvider: String?
     var providerOrder: [String]?
+    var providerColors: [String: String]?
     var providers: [String: TouchProvider]?
     var usage: TouchUsage?
     var iq: [TouchIq]?
@@ -58,6 +59,7 @@ struct TouchUsage: Decodable {
 }
 
 struct TouchQuota: Decodable {
+    var display: String? = nil
     var label: String
     var remainingPercent: Double?
     var resetAt: Double?
@@ -238,6 +240,12 @@ final class DashboardView: NSView {
 
     private func drawQuota(_ quota: TouchQuota?, at x: CGFloat, width: CGFloat) {
         let label = quota?.label ?? "--"
+        if let display = quota?.display {
+            let rect = NSRect(x: x, y: 0, width: width, height: DashboardView.barHeight)
+            drawPill(rect)
+            drawCenteredText(label + "  " + display, in: rect, color: providerAccentColor(), size: 12, weight: .semibold)
+            return
+        }
         let pct = quota?.remainingPercent
         let isUnlimited = quota?.unlimited == true
         let color: (bar: NSColor, text: NSColor) = isUnlimited ? (.systemGreen, .white) : quotaColor(quota)
@@ -454,14 +462,11 @@ final class DashboardView: NSView {
     }
 
     private func providerAccentColor() -> NSColor {
-        switch activeProvider {
-        case "claude": return .systemOrange
-        case "antigravity": return .systemGreen
-        case "kimi": return .systemPink
-        case "glm": return .systemPurple
-        case "qwen": return .systemTeal
-        default: return .systemBlue
-        }
+        guard let hex = payload?.providerColors?[activeProvider], hex.count == 7,
+              let rgb = UInt32(hex.dropFirst(), radix: 16) else { return .systemBlue }
+        return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                       green: CGFloat((rgb >> 8) & 255) / 255,
+                       blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 
     // 颜色跟节奏走：剩余 ≤10% 或已用尽是红色，明显偏快橙色，偏快黄色，其余绿色。

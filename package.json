@@ -1,9 +1,9 @@
 {
   "name": "glaudex",
   "productName": "Glaudex",
-  "version": "3.2.0",
+  "version": "4.0.0",
   "author": "Jerry Wong",
-  "description": "A macOS menu bar meter for GPT, Claude, and coding-model usage.",
+  "description": "A macOS menu bar app for tracking local coding activity, account limits and API spending across eight providers.",
   "license": "MIT",
   "main": "src/main.js",
   "private": true,
@@ -23,10 +23,11 @@
     "sync:deploy": "wrangler deploy --config cloud/wrangler.jsonc",
     "package:handoff": "bash scripts/create-handoff-zip.sh",
     "test": "node --test test/*.test.js",
-    "lint": "node --check src/main.js && node --check src/activity-windows.js && node --check src/codex-token-activity.js && node --check src/claude-token-activity.js && node --check src/claude-credentials.js && node --check src/claude-usage.js && node --check src/foreground-provider.js && node --check src/transcript-reader.js && node --check src/mobile-server.js && node --check src/codex-four-results.js && node --check test/codex-four-results.test.js && node --check src/mobile/cloud-sync-crypto.js && node --check src/mobile/mobile.js && node --check src/provider-config.js && node --check src/preload.js && node --check src/renderer.js && node --check src/settings.js && node --check cloud/sync-account-core.mjs && node --check cloud/worker.mjs && node --check test/activity-windows.test.js && node --check test/cloud-sync-crypto.test.js && node --check test/sync-account-core.test.js && node --check test/codex-token-activity.test.js && node --check test/claude-token-activity.test.js && node --check test/claude-usage.test.js && node --check test/foreground-provider.test.js && node --check test/transcript-reader.test.js && node --check test/mobile-server.test.js && node --check test/provider-config.test.js && node --check scripts/qa-render.js && node --check scripts/qa-mobile.js && node --check scripts/qa-cloud-sync.js && node --check scripts/qa-settings.js && node --check scripts/after-pack.js && node --check src/mobile/usage-pace.js && node --check src/mobile/token-week.js && node --check test/token-week.test.js && node --check src/mobile/cards.js && node --check test/cards.test.js && node --check src/push-webhook.js && node --check src/model-pricing.js && node --check src/daily-store.js && node --check test/daily-store.test.js && node --check src/service-status.js && node --check src/theme.js && node --check src/i18n.js && node --check test/usage-pace.test.js && node --check scripts/build-mobile-icons.js && node --check test/claude-credentials.test.js && node --check test/model-pricing.test.js && node --check test/push-webhook.test.js && node --check test/service-status.test.js && node --check test/panel-show.test.js && node --check src/panel-window.js && node --check test/panel-window.test.js && node --check scripts/qa-panel-window.js && node --check scripts/make-demo-state.js && node --check src/usage-recap.js && node --check test/usage-recap.test.js && node --check src/antigravity.js && node --check test/antigravity.test.js && node --check src/model-colors.js && node --check test/model-colors.test.js && node --check src/legacy-migration.js && node --check test/legacy-migration.test.js && node --check src/codex-usage.js && node --check test/codex-usage.test.js && node --check scripts/qa-output.js && node --check src/history-backfill.js && node --check test/history-backfill.test.js && node --check src/cowork-estimate.js && node --check test/cowork-estimate.test.js && node --check src/manual-credits.js && node --check test/manual-credits.test.js",
+    "lint": "node scripts/check-syntax.js",
     "build:panel": "bash scripts/build-panel-window.sh",
     "prestart": "npm run build:panel",
-    "qa:panel": "npm run build:panel && electron scripts/qa-panel-window.js"
+    "qa:panel": "npm run build:panel && electron scripts/qa-panel-window.js",
+    "qa:desktop": "electron scripts/qa-desktop-e2e.js"
   },
   "devDependencies": {
     "electron": "^43.0.0",
@@ -52,7 +53,7 @@
       "hardenedRuntime": false,
       "extendInfo": {
         "LSUIElement": true,
-        "NSLocalNetworkUsageDescription": "用于在同一局域网内向你的手机提供只读用量面板。"
+        "NSLocalNetworkUsageDescription": "Show a read-only usage dashboard on your phone over Tailscale."
       },
       "target": [
         "dir"

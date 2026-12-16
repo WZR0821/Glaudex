@@ -1,6 +1,25 @@
 const I18N = window.CMM_I18N;
 const PROVIDERS = window.CMM_PROVIDERS;
 
+for (const id of PROVIDERS.HARNESS_IDS) {
+  const meta = PROVIDERS.PROVIDER_BY_ID[id];
+  const row = document.createElement('div');
+  row.innerHTML = '<label class="setting-row switch-row"><span><strong>' + meta.label +
+    '</strong><small data-i18n="' + meta.hintKey + '"></small><small class="detection" id="' + id +
+    'Detected"></small></span><input type="checkbox" id="' + id + 'Enabled"><span class="switch"></span></label>' +
+    '<div hidden id="' + id + 'KeyRow"><div class="setting-row key-row"><span><strong data-i18n="apiKey"></strong>' +
+    '<small data-i18n="apiKeyHint"></small></span><span class="key-field"><input class="key-input" type="password" ' +
+    'aria-label="' + meta.label + ' API Key" autocomplete="off" data-empty-placeholder="API Key" id="' + id +
+    'Key"><button class="key-clear" hidden data-i18n="apiKeyClear" id="' + id + 'KeyClear"></button></span></div>' +
+    (id === 'glm' ? '<button type="button" class="link-button" id="glmImport" data-i18n="glmImport"></button>' : '') +
+    (id === 'deepseek' ? '<label class="setting-row"><strong data-i18n="budgetLabel"></strong><span class="key-field">' +
+    '<input class="key-input" type="number" min="0" step="0.01" id="monthlyBudget" placeholder="0">' +
+    '<select id="budgetCurrency"><option>CNY</option><option>USD</option></select></span></label>' : '') +
+    (['deepseek', 'glm'].includes(id) ? '<label class="setting-row"><strong data-i18n="logPath"></strong>' +
+    '<input class="key-input" id="' + id + 'Dir" placeholder="/path/to/logs"></label>' : '') + '</div>';
+  document.getElementById('harnessRows').append(row);
+}
+
 const els = {
   language: document.getElementById('language'),
   openAtLogin: document.getElementById('openAtLogin'),
@@ -96,6 +115,11 @@ els.updateCheckEnabled.addEventListener('change', () => updateSetting({ updateCh
 els.priceAutoUpdate.addEventListener('change', () => updateSetting({ priceAutoUpdate: els.priceAutoUpdate.checked }));
 els.updateAction.addEventListener('click', handleUpdateAction);
 els.copyDiagnostics.addEventListener('click', () => runAction('diagnosticsCopied', () => window.codexMeter.copyDiagnostics()));
+for (const input of [els.webhookUrl, ...Object.values(providerEls).map(row => row.key)]) {
+  input?.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) input.blur();
+  });
+}
 els.webhookUrl.addEventListener('change', () => updateSetting({ webhookUrl: els.webhookUrl.value.trim() }));
 els.testWebhook.addEventListener('click', testWebhook);
 els.appearance.addEventListener('change', () => updateSetting({ appearance: els.appearance.value }));
@@ -115,10 +139,22 @@ for (const id of PROVIDERS.OPTIONAL_PROVIDER_IDS) {
   controls.keyClear?.addEventListener('click', () => saveProviderKey(id, ''));
 }
 
+document.getElementById('glmImport').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const result = await window.codexMeter.importGlmKey();
+    if (result.settings) receiveSettings(result.settings);
+    if (!failedPatch) els.saveState.textContent = result.ok ? T('synced') : result.error;
+  } catch {
+    if (!failedPatch) els.saveState.textContent = T('errKeychainWrite');
+  } finally { button.disabled = false; }
+});
+
 async function saveProviderKey(id, value) {
   els.saveState.textContent = T('saving');
   const result = await window.codexMeter.setProviderKey(id, value);
-  if (result?.settings) render(result.settings);
+  if (result?.settings) receiveSettings(result.settings);
   const controls = providerEls[id];
   if (controls.key && result?.ok) controls.key.value = '';
   els.saveState.textContent = result?.ok ? T('synced') : (result?.error || T('errKeychainWrite'));
@@ -131,10 +167,11 @@ async function handleUpdateAction() {
   }
   els.updateAction.disabled = true;
   try {
-    currentSettings = await window.codexMeter.checkUpdate();
-    render(currentSettings);
+    receiveSettings(await window.codexMeter.checkUpdate());
+  } catch (error) {
+    els.updateStatus.textContent = T('updateFailed', { error: error.message });
   } finally {
-    els.updateAction.disabled = false;
+    els.updateAction.disabled = currentSettings?.update?.status === 'checking';
   }
 }
 
@@ -144,7 +181,7 @@ function renderUpdates(settings) {
   if (update.status === 'checking') status = T('updateChecking');
   else if (update.available) status = T('updateAvailable', { version: update.latest.version, current: update.current });
   else if (update.status === 'error' && update.error) status = T('updateFailed', { error: update.error });
-  else if (update.latest && update.enabled) status = T('updateCurrent', { version: update.current });
+  else if (update.latest) status = T('updateCurrent', { version: update.current });
   else status = T('updateUnknown', { version: update.current || appVersion });
   els.updateStatus.textContent = status;
   els.updateAction.textContent = update.available ? T('updateOpen') : T('updateCheckNow');
@@ -166,7 +203,7 @@ els.openRadar.addEventListener('click', () => runAction('opened', () => window.c
 els.showApp.addEventListener('click', () => runAction('opened', () => window.codexMeter.showAppInFolder()));
 els.quitApp.addEventListener('click', () => window.codexMeter.quitApp());
 els.openMobile.addEventListener('click', () => runAction('opened', () => window.codexMeter.openMobile()));
-els.copyMobileLink.addEventListener('click', () => runAction('mobileCopied', () => window.codexMeter.copyMobileLink()));
+els.copyMobileLink.addEventListener('click', () => runAction('mobileCopied', () => window.codexMeter.copyMobileLink('tailscale')));
 els.rotateMobileToken.addEventListener('click', rotateMobileToken);
 els.tailscaleAction.addEventListener('click', handleTailscaleAction);
 els.openCloudSync.addEventListener('click', () => runCloudSyncAction('opened', () => window.codexMeter.openCloudSync()));
@@ -174,7 +211,7 @@ els.copyCloudSyncLink.addEventListener('click', () => runCloudSyncAction('cloudS
 els.copyCloudSyncRecovery.addEventListener('click', () => runCloudSyncAction('cloudSyncCopied', () => window.codexMeter.copyCloudSyncRecovery()));
 els.pushCloudSync.addEventListener('click', () => runCloudSyncAction('synced', async () => {
   currentSettings = await window.codexMeter.pushCloudSync();
-  render(currentSettings);
+  receiveSettings(currentSettings);
 }));
 els.resetCloudSync.addEventListener('click', resetCloudSyncPairing);
 els.scroll.addEventListener('wheel', handleSettingsWheel, { passive: true });
@@ -260,7 +297,7 @@ function renderGroupStatus(settings) {
   }
   setGroupStatus('webhook', host || T('grpNotSet'));
 
-  const names = { claude: 'Claude', antigravity: 'Google', kimi: 'Kimi', glm: 'GLM', qwen: 'Qwen' };
+  const names = Object.fromEntries(PROVIDERS.PROVIDERS.map(p => [p.id, p.switchLabel]));
   const enabled = (ids) => ids.filter((id) => providerEls[id]?.enabled?.checked).map((id) => names[id] || id);
   setGroupStatus('providers', list(['GPT', ...enabled(PROVIDERS.OPTIONAL_PROVIDER_IDS)]));
   const more = enabled(PROVIDERS.OPTIONAL_PROVIDER_IDS.filter((id) => id !== 'claude' && id !== 'antigravity'));
@@ -290,14 +327,24 @@ function render(settings) {
   els.priceAutoUpdate.checked = settings.priceAutoUpdate !== false;
   if (document.activeElement !== els.webhookUrl) els.webhookUrl.value = settings.webhookUrl || '';
   els.appearance.value = settings.appearance || 'light';
-  els.mobileListenScope.value = settings.mobileListenScope || 'lan';
+  els.mobileListenScope.value = settings.mobileListenScope === 'local' ? 'local' : 'tailscale';
   els.hotkeyEnabled.checked = Boolean(settings.hotkeyEnabled);
   els.mobileEnabled.checked = Boolean(settings.mobileEnabled);
-  els.cloudSyncEnabled.checked = Boolean(settings.cloudSyncEnabled);
+  const cloud = document.querySelector('.cloud-sync-section');
+  cloud.hidden = cloud.inert = !settings.cloudSyncAvailable;
+  els.cloudSyncEnabled.checked = Boolean(settings.cloudSyncAvailable && settings.cloudSyncEnabled);
   if (document.activeElement !== els.cloudSyncServerUrl) {
     els.cloudSyncServerUrl.value = settings.cloudSyncServerUrl || '';
   }
   const providerSettings = settings.providerSettings || {};
+  for (const field of ['monthlyBudget', 'budgetCurrency', 'deepseekDir', 'glmDir']) {
+    const input = document.getElementById(field);
+    const id = field.replace(/Dir$/, '');
+    if (input !== document.activeElement) input.value = field.endsWith('Dir')
+      ? settings.harnessDirs?.[id] || '' : settings[field] || (field === 'budgetCurrency' ? 'CNY' : '');
+    input.onchange = () => updateSetting(field.endsWith('Dir')
+      ? { harnessDirs: { ...currentSettings.harnessDirs, [id]: input.value.trim() } } : { [field]: input.value });
+  }
   for (const id of PROVIDERS.OPTIONAL_PROVIDER_IDS) {
     const controls = providerEls[id];
     if (!controls.enabled) continue;
@@ -308,11 +355,13 @@ function render(settings) {
       controls.key.dataset.stored = stored ? 'true' : 'false';
     }
     if (controls.keyClear) controls.keyClear.hidden = !stored;
+    if (id === 'glm') document.getElementById('glmImport').hidden = stored;
+    if (id === 'qwen') controls.key?.closest('.key-row')?.setAttribute('hidden', '');
     if (controls.keyRow) controls.keyRow.hidden = !controls.enabled.checked;
   }
   applyLanguage(els.language.value);
   renderMobile(settings);
-  renderCloudSync(settings);
+  if (settings.cloudSyncAvailable) renderCloudSync(settings);
 }
 
 async function handleCloudSyncToggle() {
@@ -328,7 +377,7 @@ async function handleCloudSyncToggle() {
       enabled,
       serverUrl: els.cloudSyncServerUrl.value.trim()
     });
-    render(currentSettings);
+    receiveSettings(currentSettings);
     els.saveState.textContent = T('synced');
   } catch (error) {
     els.cloudSyncEnabled.checked = Boolean(currentSettings?.cloudSyncEnabled);
@@ -345,7 +394,7 @@ async function handleCloudSyncServerChange() {
   els.saveState.textContent = T('saving');
   try {
     currentSettings = await window.codexMeter.configureCloudSync({ enabled: true, serverUrl });
-    render(currentSettings);
+    receiveSettings(currentSettings);
     els.saveState.textContent = T('synced');
   } catch (error) {
     els.saveState.textContent = error.message || T('cloudSyncError');
@@ -360,16 +409,14 @@ async function runCloudSyncAction(statusKey, action) {
   } catch (error) {
     els.saveState.textContent = error.message || T('cloudSyncError');
   }
-  window.setTimeout(() => {
-    els.saveState.textContent = T('synced');
-  }, 1600);
+  restoreSaveState(1600);
 }
 
 async function resetCloudSyncPairing() {
   if (!window.confirm(T('cloudSyncResetConfirm'))) return;
   await runCloudSyncAction('synced', async () => {
     currentSettings = await window.codexMeter.resetCloudSync();
-    render(currentSettings);
+    receiveSettings(currentSettings);
   });
 }
 
@@ -478,9 +525,7 @@ async function testWebhook() {
     els.saveState.textContent = error?.message || T('webhookFailed');
   } finally {
     els.testWebhook.disabled = false;
-    window.setTimeout(() => {
-      els.saveState.textContent = T('synced');
-    }, 2400);
+    restoreSaveState(2400);
   }
 }
 
@@ -488,46 +533,46 @@ async function refreshData() {
   els.saveState.textContent = T('refreshing');
   await window.codexMeter.refresh();
   els.saveState.textContent = T('refreshed');
-  window.setTimeout(() => {
-    els.saveState.textContent = T('synced');
-  }, 1200);
+  restoreSaveState(1200);
 }
 
 async function runAction(statusKey, action) {
   await action();
   els.saveState.textContent = T(statusKey);
-  window.setTimeout(() => {
-    els.saveState.textContent = T('synced');
-  }, 1200);
+  restoreSaveState(1200);
 }
 
 async function rotateMobileToken() {
   els.saveState.textContent = T('saving');
   currentSettings = await window.codexMeter.rotateMobileToken();
-  render(currentSettings);
+  receiveSettings(currentSettings);
   els.saveState.textContent = T('mobileKeyRotated');
-  window.setTimeout(() => {
-    els.saveState.textContent = T('synced');
-  }, 1400);
+  restoreSaveState(1400);
 }
 
 async function handleTailscaleAction() {
   const runtime = currentSettings?.mobileRuntime || {};
   els.saveState.textContent = T('refreshing');
-  if (!runtime.tailscaleInstalled) {
-    await window.codexMeter.installTailscale();
-    els.saveState.textContent = T('opened');
-    return;
+  els.tailscaleAction.disabled = true;
+  try {
+    if (!runtime.tailscaleInstalled) {
+      await window.codexMeter.installTailscale();
+      els.saveState.textContent = T('opened');
+      return;
+    }
+    if (runtime.tailscaleState === 'not-configured') {
+      const result = await window.codexMeter.configureTailscale();
+      currentSettings = result?.settings || await window.codexMeter.refreshTailscaleStatus();
+    } else {
+      currentSettings = await window.codexMeter.refreshTailscaleStatus();
+    }
+    receiveSettings(currentSettings);
+    els.saveState.textContent = els.tailscaleState.textContent;
+  } catch {
+    els.saveState.textContent = T('tailscaleError');
+  } finally {
+    els.tailscaleAction.disabled = false;
   }
-  if (runtime.tailscaleState === 'ready') {
-    currentSettings = await window.codexMeter.refreshTailscaleStatus();
-  } else {
-    const result = await window.codexMeter.configureTailscale();
-    if (result?.settings) currentSettings = result.settings;
-    else currentSettings = await window.codexMeter.refreshTailscaleStatus();
-  }
-  render(currentSettings);
-  els.saveState.textContent = T('synced');
 }
 
 async function renderMobile(settings) {
@@ -537,21 +582,29 @@ async function renderMobile(settings) {
   els.mobileDetails.hidden = !enabled;
   if (!enabled) return;
 
-  const remoteReady = runtime.tailscaleState === 'ready' && runtime.remoteAccessUrl;
-  const lanReady = !remoteReady && Boolean(runtime.lanAccessUrl);
+  const address = runtime.remoteAccessUrl || runtime.localAccessUrl;
+  const remoteReady = Boolean(runtime.remoteAccessUrl);
+  const onlyLocal = settings.mobileListenScope === 'local';
   els.mobileStatus.textContent = runtime.error
     ? T('mobileError')
     : runtime.running
-      ? T(remoteReady ? 'mobileRemoteReady' : lanReady ? 'mobileLanReady' : 'mobileLocalReady')
+      ? T(remoteReady ? 'mobileRemoteReady' : 'mobileLocalReady')
       : T('mobileStopped');
-  els.mobileStatusHint.textContent = runtime.error
-    || T(remoteReady ? 'mobileRemoteHint' : lanReady ? 'mobileLanHint' : 'mobileLocalHint');
-  els.mobileLink.value = runtime.preferredAccessUrl || '';
-  els.openMobile.disabled = !runtime.preferredAccessUrl;
-  els.copyMobileLink.disabled = !runtime.preferredAccessUrl;
-
+  els.mobileStatusHint.textContent = runtime.error || T(remoteReady ? 'mobileRemoteHint'
+    : onlyLocal ? 'mobilePreviewOnly' : 'tailscaleUnreachable');
+  const changed = els.mobileLink.value !== (address || '');
+  els.mobileLink.value = address || '';
+  els.openMobile.disabled = !address;
+  els.copyMobileLink.disabled = !remoteReady;
+  els.tailscaleAction.hidden = onlyLocal;
   applyTailscaleState(runtime);
-  const dataUrl = await window.codexMeter.getMobileQr();
+  // 重新生成二维码期间不能留着上一个网络的旧码。
+  if (changed) {
+    els.mobileQr.removeAttribute('src');
+    els.mobileQr.hidden = true;
+    els.mobileQrPlaceholder.hidden = false;
+  }
+  const dataUrl = remoteReady ? await window.codexMeter.getMobileQr('tailscale') : null;
   if (token !== mobileRenderToken) return;
   if (dataUrl) {
     els.mobileQr.src = dataUrl;
@@ -622,11 +675,14 @@ function applyTailscaleState(runtime) {
     return;
   }
 
-  els.tailscaleTitle.textContent = ready ? T('mobileRemoteReady') : T('tailscaleConfigure');
+  els.tailscaleTitle.textContent = ready ? T('mobileRemoteReady')
+    : state === 'not-configured' ? T('tailscaleConfigure') : T('tailscaleCheck');
   els.tailscaleHint.textContent = ready ? T('mobileRemoteHint') : T('tailscaleConfigureHint');
   const labels = {
     ready: 'tailscaleReady',
     disconnected: 'tailscaleDisconnected',
+    busy: 'tailscaleBusy',
+    unreachable: 'tailscaleUnreachable',
     'needs-consent': 'tailscaleConsent',
     'not-configured': 'tailscaleNotConfigured',
     error: 'tailscaleError'
@@ -635,6 +691,7 @@ function applyTailscaleState(runtime) {
 }
 
 function applyLanguage(language) {
+  document.title = T('settingsTitle', { name: appName });
   document.documentElement.lang = I18N.normalizeLanguage(language);
   els.i18n.forEach((node) => {
     node.textContent = T(node.dataset.i18n, { name: appName });
@@ -644,6 +701,13 @@ function applyLanguage(language) {
     els.appMeta.textContent = appVersion ? `${subtitle} · v${appVersion}` : subtitle;
   }
   for (const id of PROVIDERS.OPTIONAL_PROVIDER_IDS) {
+    const detection = document.getElementById(id + 'Detected');
+    const config = currentSettings?.providerSettings?.[id];
+    if (detection) {
+      const status = config?.apiKeyStored ? 'keyConfigured' : config?.detected?.configured ? 'localDetected' : 'localOnly';
+      detection.textContent = T(status) + ' · ' + (config?.detected?.logs || T('noNativeLogs'));
+      detection.classList.toggle('found', status !== 'localOnly' || Boolean(config?.detected?.logs));
+    }
     const key = providerEls[id]?.key;
     if (key) key.placeholder = key.dataset.stored === 'true' ? T('apiKeyStoredPlaceholder') : key.dataset.emptyPlaceholder || '';
   }
@@ -678,4 +742,15 @@ function triggerScrollEdge(edge) {
     { transform: `translateY(${offset}px)`, offset: 0.42 },
     { transform: 'translateY(0)' }
   ], { duration: 260, easing: 'ease-out' });
+}
+
+let restoreTimer;
+function restoreSaveState(delay) {
+  const message = els.saveState.textContent;
+  clearTimeout(restoreTimer);
+  restoreTimer = setTimeout(() => {
+    if (!inFlightPatches.length && !els.saveState.classList.contains('failed') && els.saveState.textContent === message) {
+      els.saveState.textContent = T('synced');
+    }
+  }, delay);
 }

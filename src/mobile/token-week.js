@@ -15,7 +15,7 @@
   //     所以同一型号在三家面板、每次刷新、过了几个月都是同一个颜色，所有型号之间也不重复。
   //     登记表随活动数据下发（activity.modelColors），这里只按它查；登记表里没有的型号临时挑一个没人用的号。
   // 颜色在这里算（OKLCH 换成 sRGB），cards.js 把用到的号写成样式规则插进页面，两端共用。
-  const FAMILY_HUES = { gpt: 257, claude: 39, google: 147, misc: 300 };
+  const FAMILY_HUES = { gpt: 257, claude: 39, google: 147, kimi: 286, deepseek: 205, glm: 175, qwen: 240, minimax: 342, misc: 315 };
   // 每个号的 [明度, 彩度]。浅色这一组就是给用户看过的方案 C 预览；深色另配一组（深底上明度要高，
   // 照浅色平移会让 Claude 的第 2 个号和代表色撞成一样），两组同一家里两两 CIEDE2000 都在 7.8 / 9.2 以上，
   // 和代表色、未知型号的灰色也拉开。第 7 个号起色相依次偏 +10、−10、+20、−20 度再循环这 6 档。
@@ -36,6 +36,11 @@
     if (/^claude-/.test(raw)) return 'claude';
     if (/^(gpt-|o\d|codex-)/.test(raw)) return 'gpt';
     if (/^gemini-/.test(raw)) return 'google';
+    if (/^(kimi|moonshot)(-|$)/.test(raw)) return 'kimi';
+    if (/^deepseek(-|$)/.test(raw)) return 'deepseek';
+    if (/^(glm|codegeex)(-|$)/.test(raw)) return 'glm';
+    if (/^(qwen|qwq)/.test(raw)) return 'qwen';
+    if (/^(minimax|abab)/.test(raw)) return 'minimax';
     return null;
   }
 
@@ -54,6 +59,16 @@
 
   function modelStrength(value) {
     const raw = String(value || '').toLowerCase().replace(/-(\d{8})$/, '');
+    if (modelFamily(raw) === 'deepseek') {
+      const hierarchy = [/-chat/, /flash/, /-v3/, /-reasoner/, /-r1/, /-r2/, /-v4/, /-v4-pro/];
+      if (raw.includes('flash')) return 3;
+      return 2 + hierarchy.findLastIndex(pattern => pattern.test(raw));
+    }
+    if (['kimi', 'glm', 'qwen', 'minimax'].includes(modelFamily(raw))) {
+      const tier = /coder-plus/.test(raw) ? 9 : /pro|max$/.test(raw) ? 8 : /thinking|plus/.test(raw) ? 6
+        : /flash|turbo/.test(raw) ? 1 : /air/.test(raw) ? 2 : 4;
+      return versionScore(raw.match(/\d+(?:\.\d+)?/)?.[0]) * 10 + tier;
+    }
     let match = raw.match(/^claude-([a-z]+)-(\d+(?:-\d+)*)/);
     if (match) return (CLAUDE_TIERS[match[1]] || 2) * 10_000 + versionScore(match[2]);
     if (/^gpt-oss/.test(raw)) return 10_000;
@@ -69,6 +84,7 @@
   // 云端估算（对话 · Cowork）以前分 Fable / Opus 两个名字（glaudex:cowork-estimate:fable / :opus），3.0.8 起合成一项、一个颜色。
   function colorKey(name) {
     const key = String(name || '').toLowerCase();
+    if (['kimi', 'deepseek', 'glm', 'qwen', 'minimax'].includes(modelFamily(key))) return key.replace(/-\d{8}$/, '');
     if (key.startsWith('glaudex:cowork-estimate')) return 'glaudex:cowork-estimate';
     return key
       .replace(/-(\d{8})$/, '')
@@ -259,6 +275,13 @@
   // 型号写法和雷达页一致：gpt-6.2-sol → GPT-6.2 Sol，claude-opus-5-5 → Opus 5.5。
   function formatModelName(value) {
     const raw = String(value || '').replace(/-(\d{8})$/, '');
+    const brand = { kimi: 'Kimi', deepseek: 'DeepSeek', glm: 'GLM', qwen: 'Qwen', minimax: 'MiniMax' }[modelFamily(raw)];
+    if (brand && raw.toLowerCase().startsWith(brand.toLowerCase())) {
+      if (/^deepseek-reasoner$/i.test(raw)) return 'DeepSeek R1';
+      if (/^kimi-for-coding$/i.test(raw)) return 'Kimi Coding';
+      return brand + raw.slice(brand.length).replace(/-([a-z0-9])/gi, (_, c) => ' ' + c.toUpperCase());
+    }
+    if (raw === 'glaudex:chat-work') return 'Chat · Work';
     const claudeMatch = raw.match(/^claude-([a-z]+)-(\d+(?:-\d+)*)(?:-(?:high|medium|low|max|xhigh|thinking))?$/i);
     if (claudeMatch) {
       const family = claudeMatch[1];

@@ -544,7 +544,7 @@ function main() {
   const state = {
     provider: 'codex',
     language: 'zh-CN',
-    enabledProviders: ['codex', 'claude', 'antigravity', 'kimi', 'glm', 'qwen'],
+    enabledProviders: require('../src/provider-config').PROVIDER_IDS,
     usageHistory,
     usage: usage({
       planType: 'Pro 100',
@@ -621,16 +621,35 @@ function main() {
     claudeStatus: status('claude', now),
     kimiUsage: base.kimiUsage,
     glmUsage: base.glmUsage,
-    qwenUsage: base.qwenUsage
+    qwenUsage: usage({ localOnly: true }),
+    deepseekUsage: usage({ balance: { currency: 'CNY', total: 120.50, toppedUp: 110.50, granted: 10 } }),
+    minimaxUsage: usage({ ...base.kimiUsage.data, planType: 'Build' })
   };
   // 型号配色登记表（3.0.1）：和主进程一样，把三家的型号按天登记一遍，同一张表挂到三份活动数据上。
+  state.manualCredits = Object.fromEntries(state.enabledProviders.map(id => [id, [{ count: 2, expiresAt: now + DAY_MS }]]));
+  state.tokenActivity.data.windows.week.codexBreakdown = { startAt: now - DAY_MS, rows: [{ model: 'gpt-6.1-sol', tokens: 42000, points: 20 }] };
+  state.tokenActivity.data.codexDays = { [isoDay(new Date(now))]: [{ model: 'gpt-6.1-sol', share: 0.8 }] };
+  state.deepseekStatus = { status: 'ok', data: { level: 'minor', home: 'https://status.deepseek.com/',
+    components: [{ name: 'API', level: 'minor' }], incidents: [] }, fetchedAt: now };
+  const models = { kimi: 'kimi-k2.5', deepseek: 'deepseek-v4-pro', glm: 'glm-4.7', qwen: 'qwen3-coder-plus', minimax: 'minimax-m2.5' };
+  for (const [id, model] of Object.entries(models)) {
+    const quota = state[id + 'Usage'];
+    quota.fetchedAt = now - 120000;
+    if (quota.data.primaryWindow) quota.data.primaryWindow.resetAt = now + 134 * 60000;
+    if (quota.data.secondaryWindow) quota.data.secondaryWindow.resetAt = now + 4 * DAY_MS;
+    const slice = state[id + 'Activity'] = structuredClone(state.claudeActivity);
+    slice.data.source = id + '_local';
+    slice.data.history.days = [];
+    for (const day of slice.data.days) day.models = [{ model, value: day.tokens, costUsd: day.costUsd }];
+    for (const key of ['fiveHour', 'week']) slice.data.windows[key].requests = key === 'week' ? 126 : 12;
+  }
   const registry = emptyRegistry();
-  for (const slice of [state.tokenActivity, state.claudeActivity, state.antigravityActivity]) {
+  for (const slice of state.enabledProviders.map(id => id === 'codex' ? state.tokenActivity : state[id + 'Activity'])) {
     const data = slice.data;
     syncRegistry(registry, candidatesFromActivityDays([...(data.history?.days || []), ...data.days]), { today: new Date(now) });
   }
   const book = registryBook(registry);
-  for (const slice of [state.tokenActivity, state.claudeActivity, state.antigravityActivity]) slice.data.modelColors = book;
+  for (const slice of state.enabledProviders.map(id => id === 'codex' ? state.tokenActivity : state[id + 'Activity'])) slice.data.modelColors = book;
   // 一周曲线用整点采样那一份（qa-render 会把所有采样平移到“现在”）。
   state.usageHistoryWeek = Object.fromEntries(Object.entries(state.usageHistory)
     .map(([provider, samples]) => [provider, samples.filter((sample, index) => index % 6 === 0 || sample.t < now - DAY_MS)]));

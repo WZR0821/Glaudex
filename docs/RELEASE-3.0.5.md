@@ -1,82 +1,17 @@
 # Glaudex 3.0.5
 
-> [!IMPORTANT]
-> **最新版 3.0.5 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+Jerry Wong · Developed by Claude Opus 5.5
 
-开发者：**Jerry Wong** · 版本日期：**2026-12-03**
+The panel now keeps the same height across providers, including those with long model lists. Shorter Cowork labels fit in the legend and tooltips.
 
-3.0.5 修了 3.0.4 带来的面板高度问题，把 Cowork 的名称写短，并修了复查 3.0.3、3.0.4 时找到的几处估算和统计问题。3.0.4 的内容见 [3.0.4 发布记录](RELEASE-3.0.4.md)。
+Cloud Cowork estimates wait for local logs to load before accounting for overlap. Claude’s one-time deduplication pass now checks for complete reads before marking the migration done. Historical totals also handle changing pricing thresholds without counting overlapping tiers twice. Stored estimates and archive data were checked against copies of the maintainer’s activity.
 
-## 主要更新
+The original release passed 219 automated tests.
 
-### 切换平台时面板不再变高变矮
+## Downloads
 
-- **3.0.4 的问题**：7 天图例挪到右边以后，型号多的平台图例比图表区还高，会把这一格撑高。
-  - 开发者本机的例子：Claude 近 7 天有六个型号，两个 Cowork 各占两行，7 天视图的面板比 30 天和 GPT、Google 高 8px。
-  - 所以切到 Claude，或者在 Claude 里从 7 天切到 30 天，窗口都会跟着变。
-- **现在**：Token 活动这一格的高度只由 30 天格子决定，三个平台、四种视图的面板一样高。
-- **型号多到放不下时**：图例先收紧行距；还放不下，就在图例栏里上下滚动，底边淡出提示下面还有。每个型号都还在图例里。
-- 手机页面同样处理。
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v3.0.5/Glaudex-3.0.5-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v3.0.5/Glaudex-macOS26-AppleSilicon-3.0.5.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v3.0.5/Glaudex-macOS26-Intel-3.0.5.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v3.0.5/SHA256SUMS-3.0.5.txt)
 
-### Cowork 的名称写短
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-- 图例和悬停提示里只写「Cowork · Fable」「Cowork · Opus」，不再带「云端·估算」，图例一项一行。云端同时用了两种型号时，两项都放得下。
-- 展开「统计详情」时，按模型的拆分里有 Cowork，就在下面注一句：Cowork 在云端运行，本机没有记录，这里的 token 和费用是按 Claude 官方各入口用量估算的。单日、1 年某个月和周报的明细都有，电脑和手机都一样。
-
-### 云端 Cowork 估算更准
-
-- **刚启动时不再先记一笔**：
-  - 以前本机日志还没读完就先记点数。这时本机虚拟机里跑的 Cowork 和本机用掉的 Fable 都还扣不掉，记下的偏大，之后也改不回来。
-  - 现在等本机日志读完再记。没开手机页和云同步、又没选中 Claude 时，也会在后台读一次 Claude 的日志。
-- **不再出现几乎看不见的「Cowork · Opus」**：
-  - 官方给的各入口份额是整数百分比，换算成点数有约 ±0.2 点的误差。以前判断云端是不是全用 Fable 时只留了 0.05 点的余地。
-  - 开发者本机下午的读数因此被算成「98% Fable + 2% Opus」。现在按这个取整误差判断，回到 100% Fable。
-  - 另一个原因：云端除了 Cowork 还有别的入口（开发者本机这周有个占 1% 的 `claude_duet`）。以前把云端用掉的 Fable 按占比分给各入口，Cowork 总会被分走一点。
-  - 现在云端的 Fable 先算给 Cowork，够用 Cowork 就全是 Fable，不够的部分才算 Opus。开发者本机装好 3.0.5 后实时读数是：云端 Fable 11.46 点，Cowork 11.47 点；旧算法算成 96% Fable，新算法是 100%。
-  - 代价：如果别的云端入口用了不少 Fable，而 Cowork 用的是 Opus，Cowork 的 Fable 会被算多。
-- **读数抖一下不再永久记成 Opus**：
-  - 每次读数本身就有误差：两个入口的份额各差最多 0.5% × 周额度，学到的 Fable 倍数前后也会差 5% 上下。现在 Opus 只算超出这些误差的部分。
-  - 以前每次涨幅按「这次的 Fable 点数比见过的最高值多多少」分型号，有一次读数偏低，那次的涨幅就整段记成 Opus，以后改不回来。开发者本机装好 3.0.5 后第一次读数就这样记下了 0.008 点 Opus。
-  - 现在本周的 Cowork 按本周最新一次读数的 Fable 占比整周一起分（官方的数本来就是整周累计的），一周结束时按最后的占比定下来。从 3.0.3、3.0.4 升级时，本周已经按天记好的型号会改回整周一起分；以前各周的不动。
-
-### 统计修复
-
-- **Claude 历史的一次性去重重读**：要整轮都读全才算完成。有文件没读成时下一轮再重读一遍，以前那个文件抄来的重复记录会一直留着。
-- **3.0.2 时翻倍的记录**：价格表多一道分档门槛时，3.0.2 把同一批记录按新旧两套分档各记了一遍。3.0.3 只防住了新数据，这次再读到旧记录时也会修回来（开发者本机的存档里没有这种记录）。
-
-## 下载与安装
-
-- Intel：`Glaudex-macOS26-Intel-3.0.5.dmg`
-- Apple Silicon（M 系列）：`Glaudex-macOS26-AppleSilicon-3.0.5.dmg`
-
-从 3.0.x 升级：退出旧版，把 DMG 里的 Glaudex 拖进「应用程序」文件夹替换即可，数据不用迁移。
-
-安装包使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时，可能需要在 macOS「隐私与安全性」里允许打开。
-
-## 验证情况
-
-- **单元测试**：219 项全部通过，JavaScript 语法检查通过。新增和改写的测试覆盖：
-  - 本机日志没读时不记。
-  - 本机 Cowork 扣不掉时不记。
-  - 取整误差内算全是 Fable（旧代码在同一组数上算出 99.0%）。
-  - 云端的 Fable 先算给 Cowork：用开发者本机的实时读数，旧代码算出 96%；云端 Fable 不够时，不够的部分算 Opus。
-  - 本周按最新占比整周一起分：读数抖到一半 Fable 后又回到全是 Fable，整周跟着改回来；换周时上一周定下来。
-  - 3.0.4 的存档升级：本周按天记成 Opus 的那一点改回来，以前各周的不动。
-  - 去重重读读不全时下一轮再来，第三轮后不再重来。
-  - 翻倍记录再读到时修回原数。
-  - Cowork 名称和统计详情里的注释。
-- **面板高度**：
-  - 用开发者本机真实数据的副本，按 3.0.4 的代码截图，确认 Claude 7 天比别的高 8px。
-  - 换新代码后，三个平台 × 7 天、30 天、1 年、周报都是 542px。
-  - 人为加到 8 个型号（收紧行距）和 10 个型号（栏内滚动）也仍是 542px。
-  - 展开统计详情时三家都到面板上限 840px。
-- **截图脚本**：
-  - 电脑面板每次截图都核对：Token 活动这一格和 30 天格子一样高、图例没被截掉、图例在右边且和额度曲线对齐、日期不挤。
-  - 手机页面中文、英文、日文各 47 张截图都过，另用带 Cowork 的数据跑了一遍。
-- **真实数据副本上的 Cowork 估算**：
-  - 两次核对都从 96%～98% 回到 100% Fable，Claude 的 7 天图例里只剩「Cowork · Fable」。
-  - 拿本机实时存档（已经记了 0.008 点 Opus）的副本跑新版本，12-03 那天改回型号未定、按 100% Fable 分，图例里没有「Cowork · Opus」。
-  - 只选中 GPT、关掉手机页和云同步时，Claude 的日志也读到了。
-- **没有验证的**：iPhone 真机、Apple Silicon 实机、Touch Bar 实机。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-3.0.5.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

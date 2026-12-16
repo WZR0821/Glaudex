@@ -81,7 +81,7 @@ function candidatesFromDayRecords(days) {
     for (const [model, tiers] of Object.entries(record?.m || {})) {
       let tokens = 0;
       for (const parts of Object.values(tiers || {})) {
-        if (Array.isArray(parts)) for (const part of parts) tokens += Math.max(0, Number(part) || 0);
+        if (Array.isArray(parts)) for (const part of parts.slice(0, 5)) tokens += Math.max(0, Number(part) || 0);
       }
       out.push({ model, day, tokens });
     }

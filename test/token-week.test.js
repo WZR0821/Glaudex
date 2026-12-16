@@ -91,7 +91,7 @@ test('models missing from the book borrow a free shade and never the color of a 
   assert.equal(series.slots.get('gpt-6.2-sol'), 'gpt-0');
   assert.equal(series.slots.get('gpt-6.2-terra'), 'gpt-1');
   // 这一家在登记表里还没有代表色时，图里最强的那个先用代表色。
-  const kimi = week.weekSeries([day('2026-11-21', [['kimi-k3', 9], ['kimi-k2', 5]])], BOOK);
+  const kimi = week.weekSeries([day('2026-11-21', [['unknown-k3', 9], ['unknown-k2', 5]])], BOOK);
   assert.deepEqual(shadeSlots(kimi), ['misc-0', 'misc-1']);
   const fresh = week.weekSeries([day('2026-11-21', [['gemini-4-carbon', 9], ['claude-opus-5-5', 5]])], {});
   assert.equal(fresh.slots.get('gemini-4-carbon'), 'google');
@@ -157,7 +157,7 @@ test('model strength ranks tiers before versions', () => {
   assert.ok(week.modelStrength('gemini-4-neon') > week.modelStrength('gemini-4-carbon'));
   assert.ok(week.modelStrength('gemini-4-hydrogen') > week.modelStrength('gemini-3.8-flash'));
   assert.equal(week.modelFamily('gpt-oss-120b'), 'gpt');
-  assert.equal(week.modelFamily('kimi-k3'), null);
+  assert.equal(week.modelFamily('unknown-k3'), null);
 });
 
 test('segments stack in usage order and put unattributed tokens on top', () => {
@@ -205,5 +205,5 @@ test('model names follow the radar page style', () => {
   assert.equal(week.formatModelName('gpt-6.2'), 'GPT-6.2');
   assert.equal(week.formatModelName('claude-opus-5-5'), 'Opus 5.5');
   assert.equal(week.formatModelName('claude-fable-5-2-20261101'), 'Fable 5.2');
-  assert.equal(week.formatModelName('kimi-k3'), 'kimi-k3');
+  assert.equal(week.formatModelName('unknown-k3'), 'unknown-k3');
 });

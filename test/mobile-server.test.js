@@ -320,6 +320,10 @@ test('preferred LAN address favors Wi-Fi and ignores loopback and link-local int
     en0: [{ address: '192.168.0.23', family: 'IPv4', internal: false }]
   });
   assert.equal(address, '192.168.0.23');
+  assert.equal(findPreferredLanAddress({
+    utun3: [{ address: '10.88.1.12', family: 'IPv4' }],
+    en4: [{ address: '100.84.2.5', family: 'IPv4' }]
+  }), null);
 });
 
 test('mobile manifest keeps the access token in the installed start URL', () => {
@@ -344,6 +348,12 @@ test('mobile server requires the access token for state data', async (context) =
   const health = await fetch(`${baseUrl}/health`);
   assert.equal(health.status, 200);
 
+  for (const route of ['/', '/mobile']) {
+    const redirect = await fetch(`${baseUrl}${route}?token=demo`, { redirect: 'manual' });
+    assert.equal(redirect.status, 302);
+    assert.equal(redirect.headers.get('location'), '/mobile/?token=demo');
+    assert.equal(redirect.headers.get('cache-control'), 'no-store');
+  }
   const unauthorized = await fetch(`${baseUrl}/api/state`);
   assert.equal(unauthorized.status, 401);
 
@@ -356,7 +366,11 @@ test('mobile server requires the access token for state data', async (context) =
 
   const page = await fetch(`${baseUrl}/mobile/`);
   assert.equal(page.status, 200);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
   const pageText = await page.text();
+  const scriptPath = pageText.match(/src="\.\/(mobile\.js\?v=[^"]+)"/)?.[1];
+  assert.ok(scriptPath);
+  assert.equal((await fetch(`${baseUrl}/mobile/${scriptPath}`)).status, 200);
   assert.match(pageText, /AI 用量/);
   // 节奏模块和桌面面板共用，手机页面要能单独加载到它（放在 mobile.js 之前）。
   assert.ok(pageText.indexOf('./usage-pace.js') > 0 && pageText.indexOf('./usage-pace.js') < pageText.indexOf('./mobile.js'));

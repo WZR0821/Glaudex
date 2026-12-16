@@ -176,7 +176,7 @@ body.settings-surface.light-theme.apple-theme .mobile-qr-wrap {
   background: #ffffff;
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
 }
-body.settings-surface.light-theme.apple-theme .mobile-qr-wrap span { color: var(--a-label-3); font-family: var(--a-font); font-weight: 500; }
+body.settings-surface.light-theme.apple-theme .mobile-qr-wrap span { color: #54545b; font-family: var(--a-font); font-weight: 500; }
 body.settings-surface.light-theme.apple-theme .mobile-copy small { margin-top: 3px; }
 body.settings-surface.light-theme.apple-theme .mobile-security {
   margin-top: 7px;
@@ -407,3 +407,13 @@ html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme :is(.
   details[open] > :is(.group-body, .sub-body) { animation: settings-detail-enter 175ms cubic-bezier(.22, 1, .36, 1); }
 }
 @keyframes settings-detail-enter { from { opacity: 0; transform: translateY(-4px); } }
+
+.mobile-route:not([hidden]) { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+.mobile-route select { max-width: 65%; }
+
+html[data-appearance="dark"] body.settings-surface.light-theme.apple-theme .save-state.failed { color: #ff6961; }
+
+#harnessRows .detection { display: block; overflow-wrap: anywhere; }
+#harnessRows .detection.found { color: var(--a-green-text); }
+#harnessRows .key-input { min-width: 0; max-width: 180px; }
+#monthlyBudget { width: 88px; }

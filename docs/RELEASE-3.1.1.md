@@ -1,24 +1,9 @@
 # Glaudex 3.1.1
 
-开发者：**Jerry Wong** · 版本日期：**2026-12-11** · 本地版本，已并入 [3.2.0](RELEASE-3.2.0.md)
+Jerry Wong
 
-3.1.1 只改 Claude 面板展开「明细」后的两块，3.1.0 的记账算法没有动。
+This local update refined Claude’s expanded details without changing the recording algorithm from 3.1.0. Local projects divide only the share attributed to Claude Code. The cloud row remains separate to prevent activity from other devices being assigned to local projects.
 
-## 更新
+Included in [3.2.0](RELEASE-3.2.0.md).
 
-### 额度去向 · 本周
-
-- 以前把周已用的百分比全部摊给本机项目，会高估本机项目使用的额度。
-- 现在「对话 · Cowork」单列一行，用官方的数；本机项目只分 Claude Code 那一部分，几行加起来等于周已用。
-- 「1% ≈ 多少美元 · 多少 token」只按 Claude Code 那一部分算，和 Token 活动里云端用量的换算口径一致。
-- 有云端用量时这一块是四行，没有时照旧三行。周卡切到 Fable 等专项限额时不列这一行。
-
-### 各入口用量 · 本周
-
-- 对话、Cowork、Claude Duet 等 Claude Code 以外的入口合成一行「对话 · Cowork」，和 Token 活动里的那一项对应。
-- 这一行总是列出，0% 也列。各入口原来的数在桌面版的悬停提示里。
-
-## 验证
-
-- 231 项单元测试、lint 通过。
-- 已核对额度去向与各入口用量的合计，收起明细时面板高度不变。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-3.1.1.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

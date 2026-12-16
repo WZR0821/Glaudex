@@ -5,6 +5,7 @@ function normalizeWebhookUrl(value) {
   const text = typeof value === 'string' ? value.trim().slice(0, 2048) : '';
   if (!text) return '';
   try {
+    decodeURIComponent(text);
     const url = new URL(text);
     return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : '';
   } catch {
@@ -26,6 +27,8 @@ function buildWebhookRequest(rawUrl, title, body, now = new Date()) {
   if ((host === 'ntfy.sh' || host.startsWith('ntfy.')) && segments.length === 1) {
     return {
       kind: 'ntfy',
+      ...(url.username ? { headers: { Authorization: 'Basic ' + Buffer.from(
+        decodeURIComponent(url.username) + ':' + decodeURIComponent(url.password)).toString('base64') } } : {}),
       url: `${url.origin}/`,
       body: JSON.stringify({ topic: decodeURIComponent(segments[0]), title, message: body })
     };

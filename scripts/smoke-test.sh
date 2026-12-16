@@ -29,6 +29,7 @@ JSON
 CMM_USER_DATA_DIR="$WORK/userdata" CMM_DISABLE_TOUCHBAR=1 CMM_DEBUG_STATE_PATH="$WORK/state.json" \
   "$BIN" >"$WORK/app.log" 2>&1 &
 PID=$!
+SECONDS=0
 
 check_state() {
   node -e '
@@ -40,8 +41,10 @@ check_state() {
       && slice.status === "ok"
       && activity && Array.isArray(activity.days)
       && activity.history && activity.history.status === "ready";
+    if (slice.status === "ok" && Array.isArray(activity?.days)) require("fs").writeFileSync(process.argv[2], "ok");
+    if (slice.status === "ok" && activity && !activity.scanProgress) require("fs").writeFileSync(process.argv[3], "ok");
     process.exit(ok ? 0 : 1);
-  ' "$WORK/state.json" 2>/dev/null
+  ' "$WORK/state.json" "$WORK/first" "$WORK/full-window" 2>/dev/null
 }
 
 for ((second = 1; second <= TIMEOUT_SECONDS; second += 1)); do
@@ -51,11 +54,21 @@ for ((second = 1; second <= TIMEOUT_SECONDS; second += 1)); do
     cat "$WORK/app.log" >&2 || true
     exit 1
   fi
-  if [[ -s "$WORK/state.json" ]] && check_state; then
+  ready=0
+  if [[ -s "$WORK/state.json" ]] && check_state; then ready=1; fi
+  if [[ -e "$WORK/first" && ! -e "$WORK/reported" ]]; then
+    touch "$WORK/reported"
+    echo "first usable activity after ${SECONDS}s"
+  fi
+  if [[ -e "$WORK/full-window" && ! -e "$WORK/full-reported" ]]; then
+    touch "$WORK/full-reported"
+    echo "full recent window after ${SECONDS}s"
+  fi
+  if (( ready )); then
     # 再多跑几秒，确认首轮刷新之后也没有崩
     sleep 3
     kill -0 "$PID" 2>/dev/null || { echo "app exited after its first state" >&2; cat "$WORK/app.log" >&2 || true; exit 1; }
-    echo "smoke test passed after ${second}s"
+    echo "smoke test passed after ${SECONDS}s"
     exit 0
   fi
 done

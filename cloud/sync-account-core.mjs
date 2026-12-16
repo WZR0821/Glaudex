@@ -46,7 +46,7 @@ function validEnvelope(value, accountId) {
   return Number(value?.version) === 1
     && value?.accountId === accountId
     && Number.isFinite(Number(value?.updatedAt))
-    && Number(value.updatedAt) > 0
+    && Number(value.updatedAt) > 0 && Number(value.updatedAt) <= Date.now() + 300_000
     && /^[A-Za-z0-9_-]{16}$/.test(String(value?.iv || ''))
     && /^[A-Za-z0-9_-]{24,1398102}$/.test(String(value?.ciphertext || ''));
 }

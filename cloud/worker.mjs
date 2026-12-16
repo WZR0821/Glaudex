@@ -37,7 +37,7 @@ export class SyncAccount extends DurableObject {
 }
 
 async function serveMobileAsset(request, env, pathname) {
-  const assetPath = pathname === '/mobile/' || pathname === '/mobile'
+  const assetPath = pathname === '/mobile/'
     ? '/'
     : pathname.slice('/mobile'.length);
   const assetUrl = new URL(request.url);
@@ -46,14 +46,15 @@ async function serveMobileAsset(request, env, pathname) {
   const assetResponse = await env.ASSETS.fetch(new Request(assetUrl, request));
   const extension = assetPath === '/' ? 'html' : assetPath.split('.').pop();
   const noCache = ['html', 'css', 'js', 'webmanifest'].includes(extension);
-  return withSecurityHeaders(assetResponse, noCache ? 'no-cache' : 'public, max-age=3600');
+  return withSecurityHeaders(assetResponse, extension === 'html' ? 'no-store' : noCache ? 'no-cache' : 'public, max-age=3600');
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/') {
-      return Response.redirect(`${url.origin}/mobile/`, 302);
+    if (url.pathname === '/' || url.pathname === '/mobile') {
+      url.pathname = '/mobile/';
+      return withSecurityHeaders(Response.redirect(url, 302), 'no-store');
     }
     if (url.pathname === '/health') {
       return jsonResponse(200, { ok: true, service: 'Glaudex Encrypted Sync' });
@@ -66,9 +67,9 @@ export default {
     const accountMatch = url.pathname.match(/^\/v1\/snapshots\/([A-Za-z0-9_-]{20,64})$/);
     if (accountMatch) {
       const stub = env.SYNC_ACCOUNTS.getByName(accountMatch[1]);
-      return stub.fetch(request);
+      return withSecurityHeaders(await stub.fetch(request), 'no-store');
     }
-    if (url.pathname === '/mobile' || url.pathname.startsWith('/mobile/')) {
+    if (url.pathname.startsWith('/mobile/')) {
       return serveMobileAsset(request, env, url.pathname);
     }
     return jsonResponse(404, { error: 'not_found' });

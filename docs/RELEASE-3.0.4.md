@@ -1,51 +1,17 @@
 # Glaudex 3.0.4
 
-> [!IMPORTANT]
-> **最新版 3.0.4 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+Jerry Wong · Developed by Claude Opus 5.5
 
-开发者：**Jerry Wong** · 版本日期：**2026-12-03**
+The seven-day legend moves to the right of the bars and aligns with the quota curve legend. The activity section gains twenty pixels of height, making the bars roughly twice as tall. Calendar cells remain centered.
 
-3.0.4 是界面小版本：7 天直方图的型号图例挪到柱区右边，和下面的额度曲线一样，Token 活动区域略微调高。3.0.3 的内容见 [3.0.3 发布记录](RELEASE-3.0.3.md)。
+Long model names wrap within their own legend entries. Phones at least 414 pixels wide use the side legend. Narrower phones keep the legend above the chart so dates remain readable. The release was checked in three languages with 47 phone screenshots per language.
 
-## 主要更新
+The original release passed 213 automated tests.
 
-### 7 天直方图：图例放到右边
+## Downloads
 
-- **图例竖排在柱区右边**：和额度曲线的图例一样，左边缘也对齐。以前图例在柱子上面，型号一多就占两行，柱区只剩一半高。
-- **区域略微调高**：Token 活动这一格高了 20px，加上图例不再占上面两行，柱子大约高了一倍（开发者本机约 59px → 113px）。
-  - 30 天格子在同样的高度里居中。
-  - 1 年折线和周报也按这个高度排。
-  - 切换视图时卡片和面板仍然不变高。
-- **长名字折行**：图例这一栏固定宽，名字太长就在自己那一项里换行，例如「Gemini 4 Hydrogen」。悬停时显示全名。
-- **Cowork 分两行写**：「Cowork · Fable」下面一行小字「云端·估算」。悬停提示和统计详情里仍写全称。
-- 各平台的柱区一样宽，日期「11/27」不挤、不截断。
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v3.0.4/Glaudex-3.0.4-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v3.0.4/Glaudex-macOS26-AppleSilicon-3.0.4.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v3.0.4/Glaudex-macOS26-Intel-3.0.4.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v3.0.4/SHA256SUMS-3.0.4.txt)
 
-### 手机页面
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-- **414 宽及以上**（大屏 iPhone）：和电脑一样，图例在右边，区域也高 20px。
-- **更窄的手机**：右边放不下，每列不到 34px，日期会挤在一起，所以图例照旧在上面。
-- **屏高 720 以下**：不加那 20px，免得小屏一屏放不完。
-
-## 下载与安装
-
-- Intel：`Glaudex-macOS26-Intel-3.0.4.dmg`
-- Apple Silicon（M 系列）：`Glaudex-macOS26-AppleSilicon-3.0.4.dmg`
-
-从 3.0.x 升级：退出旧版，把 DMG 里的 Glaudex 拖进「应用程序」文件夹替换即可，数据不用迁移。
-
-安装包使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时，可能需要在 macOS「隐私与安全性」里允许打开。
-
-## 验证情况
-
-- **单元测试**：213 项全部通过，JavaScript 语法检查通过。新增一项：Cowork 的图例分两行写，悬停提示仍是全称，桌面和手机两套标记都对。
-- **电脑面板截图**：每次截 7 天视图时脚本都会核对三件事：图例在柱区右边，左边缘和额度曲线图例相差不超过 4px，日期不挤、不截断。以下都通过：
-  - Claude（开发者本机真实数据的副本）、GPT 和 Google（演示数据）。
-  - 英文深色、日文。
-  - 30 天、1 年、周报三个视图。
-  - 柱子的悬停提示。
-- **手机页面**：
-  - 中文、英文、日文各 47 张截图都过，比 3.0.3 多两张 430×932 的 7 天截图。
-  - 320 宽、375 宽、430 宽的 7 天视图都核对了图例位置和日期间距，也核对了一屏放完。
-- **没有验证的**：iPhone 真机、Apple Silicon 实机、Touch Bar 实机。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-3.0.4.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

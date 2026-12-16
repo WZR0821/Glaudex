@@ -216,52 +216,7 @@
                 <i class="group-chevron" aria-hidden="true"></i>
               </summary>
               <div class="sub-body">
-                <label class="setting-row switch-row" for="kimiEnabled">
-                  <span>
-                    <strong>Kimi Code</strong>
-                    <small data-i18n="kimiHint">显示 Kimi Coding Plan 额度（api.kimi.com）</small>
-                  </span>
-                  <input id="kimiEnabled" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
-                <label class="setting-row key-row" for="kimiKey" id="kimiKeyRow" hidden>
-                  <span>
-                    <strong data-i18n="apiKey">API Key</strong>
-                    <small data-i18n="apiKeyHint">存在钥匙串里</small>
-                  </span>
-                  <span class="key-field">
-                    <input id="kimiKey" class="key-input" type="password" placeholder="sk-kimi-…" data-empty-placeholder="sk-kimi-…" autocomplete="off" spellcheck="false" />
-                    <button id="kimiKeyClear" class="key-clear" type="button" data-i18n="apiKeyClear" hidden>清除</button>
-                  </span>
-                </label>
-
-                <label class="setting-row switch-row" for="glmEnabled">
-                  <span>
-                    <strong>GLM Coding Plan</strong>
-                    <small data-i18n="glmHint">显示智谱 GLM Coding Plan 额度（bigmodel.cn / z.ai）</small>
-                  </span>
-                  <input id="glmEnabled" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
-                <label class="setting-row key-row" for="glmKey" id="glmKeyRow" hidden>
-                  <span>
-                    <strong data-i18n="apiKey">API Key</strong>
-                    <small data-i18n="apiKeyHint">存在钥匙串里</small>
-                  </span>
-                  <span class="key-field">
-                    <input id="glmKey" class="key-input" type="password" placeholder="API Key" data-empty-placeholder="API Key" autocomplete="off" spellcheck="false" />
-                    <button id="glmKeyClear" class="key-clear" type="button" data-i18n="apiKeyClear" hidden>清除</button>
-                  </span>
-                </label>
-
-                <label class="setting-row switch-row" for="qwenEnabled">
-                  <span>
-                    <strong>Qwen Coding Plan</strong>
-                    <small data-i18n="qwenHint">官方暂无额度查询接口，开启后仅显示说明</small>
-                  </span>
-                  <input id="qwenEnabled" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
+                <div id="harnessRows"></div>
               </div>
             </details>
           </div>
@@ -286,10 +241,9 @@
             <label class="setting-row" for="mobileListenScope" id="mobileListenScopeRow">
               <span>
                 <strong data-i18n="mobileListenScope">访问范围</strong>
-                <small data-i18n="mobileListenScopeHint">局域网内是明文 HTTP，公共网络建议只开 Tailscale</small>
+                <small data-i18n="mobileListenScopeHint">手机通过 Tailscale 访问，Mac 需保持在线</small>
               </span>
               <select id="mobileListenScope">
-                <option value="lan" data-i18n="mobileScopeLan">局域网 + Tailscale</option>
                 <option value="tailscale" data-i18n="mobileScopeTailscale">仅 Tailscale</option>
                 <option value="local" data-i18n="mobileScopeLocal">仅本机</option>
               </select>
@@ -298,7 +252,7 @@
             <div class="mobile-details" id="mobileDetails" hidden>
               <div class="mobile-pairing">
                 <div class="mobile-qr-wrap">
-                  <img id="mobileQr" alt="手机联动二维码" />
+                  <img hidden id="mobileQr" alt="手机联动二维码" />
                   <span id="mobileQrPlaceholder">LOCAL</span>
                 </div>
                 <div class="mobile-copy">
@@ -330,7 +284,7 @@
           </div>
         </details>
 
-        <details class="settings-section settings-group cloud-sync-section" data-group="cloud">
+        <details class="settings-section settings-group cloud-sync-section" data-group="cloud" hidden inert>
           <summary class="group-summary">
             <span class="group-title" data-i18n="cloudSyncSection">加密云同步</span>
             <span class="group-status" id="cloudGroupStatus"></span>
@@ -356,7 +310,7 @@
             <div class="mobile-details cloud-sync-details" id="cloudSyncDetails" hidden>
               <div class="mobile-pairing">
                 <div class="mobile-qr-wrap cloud-sync-qr">
-                  <img id="cloudSyncQr" alt="加密云同步二维码" />
+                  <img hidden id="cloudSyncQr" alt="加密云同步二维码" />
                   <span id="cloudSyncQrPlaceholder">E2EE</span>
                 </div>
                 <div class="mobile-copy">

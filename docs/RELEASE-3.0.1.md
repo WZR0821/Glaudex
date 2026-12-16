@@ -1,50 +1,17 @@
 # Glaudex 3.0.1
 
-> [!IMPORTANT]
-> **最新版 3.0.1 由 Claude Opus 5.5 完成；2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+Jerry Wong · Developed by Claude Opus 5.5
 
-开发者：**Jerry Wong** · 版本日期：**2026-11-30**
+The seven-day chart now assigns each model a persistent shade within its family. The leading models use GPT blue, Claude orange and Google green. The registry keeps other shades stable when usage rankings change.
 
-3.0.1 重新配了 Token 活动 7 天直方图的颜色，柱子改成小圆角，并把 Google 重置页最上面那块换成重置卡。3.0.0 的内容见 [3.0.0 发布记录](RELEASE-3.0.0.md)。
+Stacked segments use two-pixel corners and three-pixel gaps. The Google Resets page leads with a reset-credit section that explains the unavailable provider interface. The maintainer’s local data registered sixteen models on first launch. Both bundles passed strict signature checks.
 
-## 主要更新
+The original release passed 167 automated tests.
 
-### 7 天直方图：每个型号一个固定的颜色（家族色系）
+## Downloads
 
-- 各家最强的型号仍用这一家的代表色：GPT 蓝、Claude 橙、Google 绿。同一家的其他型号用这一家颜色的深浅，例如 Claude 的 Opus、Sonnet、Haiku 是深浅不同的橙；认不出是哪家的型号用紫色系。
-- **颜色分好就不再变**：每个型号第一次出现时分到一个颜色，之后一直用它，不会因为这一周用了哪些型号、谁用得多而换色。同一个型号在 GPT、Claude、Google 三个面板里也是同一个颜色，例如 Antigravity 里用的 Opus 5.5 和 Claude 面板里的 Opus 5.5 同色。所有型号之间都不重复。
-- 某一家出现更强的新型号时，代表色交给它，原来那个改用这一家的一个深浅色，之后也不再变。
-- 颜色记在本机的 `~/Library/Application Support/glaudex/model-colors.json`，只有型号名和颜色编号。手机页面用同一份，和电脑上颜色一致。
-- 深色模式另配了一组深浅，在深色背景上和代表色、彼此之间都分得开。
-- 柱子的悬停提示、单日明细和周报里的型号圆点用同一套颜色。
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v3.0.1/Glaudex-3.0.1-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v3.0.1/Glaudex-macOS26-AppleSilicon-3.0.1.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v3.0.1/Glaudex-macOS26-Intel-3.0.1.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v3.0.1/SHA256SUMS-3.0.1.txt)
 
-### 7 天直方图：柱子改成小圆角
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-- 柱子里每个型号那一段四角都是 2px 小圆角，段与段之间从 2px 拉开到 3px。电脑和手机一样。
-
-### Google 重置页：最上面是重置卡
-
-- 和 GPT、Claude 一样，Google 重置页最上面是「重置卡」一块。Google 还没开放这个接口，先写「暂未开放」，开放后会显示在这里。
-- 3.0.0 在这个位置显示的 Google One AI 点数不是重置卡，这一版去掉了。下面四个额度窗口的重置时间不变。
-
-## 下载与安装
-
-- Intel：`Glaudex-macOS26-Intel-3.0.1.dmg`
-- Apple Silicon（M 系列）：`Glaudex-macOS26-AppleSilicon-3.0.1.dmg`
-
-从 3.0.0 升级：退出旧版，把 DMG 里的 Glaudex 拖进「应用程序」文件夹替换即可，设置和数据都在原处。第一次启动后会按本机记录给每个型号分好颜色。
-
-从 Codex Menu Meter（2.2.0 及以前）升级，步骤见 [3.0.0 发布记录](RELEASE-3.0.0.md#下载与安装)。
-
-安装包使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时，可能需要在 macOS「隐私与安全性」里允许打开。
-
-## 验证情况
-
-- 167 项单元测试全部通过，JavaScript 语法检查通过。新增的测试覆盖：第一次登记时各家最强的型号拿代表色、其余按近 30 天用量依次分号；分好的号以后不变；出现更强的新型号时接过代表色、旧的改号；所有型号的颜色两两不同；带思考档后缀的型号名（如 `claude-opus-5-5-high`）和原名同色、在图例里并成一项；登记表文件损坏或被改错时的处理；接连两次登记时文件里留下的是最新的；手机页面收到的配色表只带该带的字段；每一家各个深浅色都不重复。
-- 电脑面板：用一份每家有 5–7 个型号的测试数据，在浅色、深色下截图核对 GPT、Claude、Google 三个面板的 7 天图，同一型号在不同面板同色，圆角和段间距生效；Google 重置页在浅色、深色下核对。
-- 手机页面：同一份测试数据在 390 宽度下浅色、深色各看了三个平台，图例颜色和电脑一致，圆角 2px、段间 3px，没有横向溢出和页面报错。
-- 用开发者本机的真实数据核对：第一次启动后登记了 16 个型号，Claude 的代表色给了 Fable 5.2，Opus 5.5 等其余五个 Claude 型号、六个 GPT 型号、两个 Gemini 型号各分到不同的颜色；Google 重置页显示「暂未开放」。
-- 打包：两个 DMG 中的应用都通过 `codesign --verify --deep --strict` 和 `hdiutil verify`，安装包里的 `src/` 和仓库逐文件一致。
-- 没有验证的：Apple Silicon 实机、iPhone 真机。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-3.0.1.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

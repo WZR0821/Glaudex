@@ -21,6 +21,11 @@ function detectForegroundProvider({ bundleId, name, bundlePath } = {}) {
   if (ANTIGRAVITY_BUNDLE_IDS.has(id)) return 'antigravity';
 
   const appName = normalize(name);
+  const clients = new Map([
+    ['deepseek', 'deepseek'], ['deepseek harness', 'deepseek'], ['kimi', 'kimi'], ['kimi code', 'kimi'],
+    ['qwen code', 'qwen'], ['qwen', 'qwen'], ['minimax', 'minimax'], ['智谱清言', 'glm'], ['codegeex', 'glm']
+  ]);
+  if (clients.has(appName)) return clients.get(appName);
   if (appName === 'codex' || appName === 'chatgpt') return 'codex';
   if (appName === 'claude' || appName === 'claude code') return 'claude';
   if (appName === 'antigravity') return 'antigravity';

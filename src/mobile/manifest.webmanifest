@@ -1,7 +1,7 @@
 {
   "name": "Glaudex Mobile",
   "short_name": "AI 用量",
-  "description": "Secure mobile view for GPT and Claude usage.",
+  "description": "Local coding activity, quotas and balances.",
   "id": "/mobile/",
   "start_url": "/mobile/",
   "scope": "/mobile/",

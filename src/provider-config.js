@@ -3,59 +3,46 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.CMM_PROVIDERS = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function createProviderConfig() {
+  function platform(id, label, switchLabel, tag, colorFamily, accentLight, accentDark, options = {}) {
+    const { quota = 'window', defaultEnabled = false, serviceStatus = false, envKeys } = options;
+    return Object.freeze({
+      id, label, switchLabel, tag, colorFamily, accentLight, accentDark, defaultEnabled,
+      optional: id !== 'codex', apiKey: Boolean(envKeys), envKeys, hintKey: id + 'Hint',
+      capabilities: Object.freeze({
+        quota, serviceStatus, usageHistory: quota !== 'none', localActivity: true,
+        manualCredits: true, resetTab: true, radar: id === 'codex'
+      })
+    });
+  }
+
   const PROVIDERS = Object.freeze([
-    Object.freeze({ id: 'codex', label: 'GPT', switchLabel: 'GPT', tag: 'GPT', optional: false, usageOnly: false }),
-    // 2.1.0 起默认三栏：GPT、Claude、Google（用户定的顺序），新装也默认开着 Claude。
-    Object.freeze({ id: 'claude', label: 'Claude', switchLabel: 'Claude', tag: 'CC', optional: true, usageOnly: false, defaultEnabled: true, hintKey: 'claudeHint' }),
-    // 2.1.0：Google Antigravity。界面上叫 Google、简写 GA（用户定的）；内部 id 和设置键仍是 antigravity。
-    // 和 GPT / Claude 一样有额度卡、曲线和 Token 活动；默认开启（老设置里没有这一项也按开启算）。
-    Object.freeze({
-      id: 'antigravity',
-      label: 'Google',
-      switchLabel: 'Google',
-      tag: 'GA',
-      optional: true,
-      usageOnly: false,
-      defaultEnabled: true,
-      hintKey: 'antigravityHint'
+    platform('codex', 'GPT', 'GPT', 'GPT', 'gpt', '#007aff', '#0a84ff', { defaultEnabled: true, serviceStatus: true }),
+    platform('claude', 'Claude', 'Claude', 'CC', 'claude', '#c85b2c', '#e07a4f', { defaultEnabled: true, serviceStatus: true }),
+    platform('antigravity', 'Google', 'Google', 'GA', 'google', '#1c8c4e', '#30d158', { defaultEnabled: true }),
+    platform('kimi', 'Kimi Code', 'Kimi', 'KM', 'kimi', '#7c3aed', '#a78bfa', { envKeys: ['KIMI_CODING_API_KEY', 'KIMI_API_KEY'] }),
+    platform('deepseek', 'DeepSeek', 'DeepSeek', 'DS', 'deepseek', '#0284c7', '#38bdf8', {
+      quota: 'hybrid', serviceStatus: true, envKeys: ['DEEPSEEK_API_KEY']
     }),
-    Object.freeze({
-      id: 'kimi',
-      label: 'Kimi Code',
-      switchLabel: 'Kimi',
-      tag: 'KM',
-      optional: true,
-      usageOnly: true,
-      hintKey: 'kimiHint',
-      apiKey: true,
-      envKeys: ['KIMI_API_KEY', 'KIMI_CODING_API_KEY']
+    platform('glm', 'GLM Coding', 'GLM', 'GLM', 'glm', '#0d9488', '#2dd4bf', { envKeys: ['GLM_API_KEY', 'ZHIPU_API_KEY'] }),
+    platform('qwen', 'Qwen Code', 'Qwen', 'QW', 'qwen', '#4f46e5', '#818cf8', {
+      quota: 'none', envKeys: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY']
     }),
-    Object.freeze({
-      id: 'glm',
-      label: 'GLM Coding Plan',
-      switchLabel: 'GLM',
-      tag: 'GLM',
-      optional: true,
-      usageOnly: true,
-      hintKey: 'glmHint',
-      apiKey: true,
-      envKeys: ['GLM_API_KEY', 'ZHIPU_API_KEY']
-    }),
-    Object.freeze({
-      id: 'qwen',
-      label: 'Qwen Coding Plan',
-      switchLabel: 'Qwen',
-      tag: 'QW',
-      optional: true,
-      usageOnly: true,
-      hintKey: 'qwenHint'
-    })
+    platform('minimax', 'MiniMax', 'MiniMax', 'MM', 'minimax', '#e11d48', '#fb7185', { envKeys: ['MINIMAX_API_KEY'] })
   ]);
 
   const PROVIDER_BY_ID = Object.freeze(Object.fromEntries(PROVIDERS.map((provider) => [provider.id, provider])));
   const PROVIDER_IDS = Object.freeze(PROVIDERS.map((provider) => provider.id));
   const OPTIONAL_PROVIDER_IDS = Object.freeze(PROVIDERS.filter((provider) => provider.optional).map((provider) => provider.id));
-  const USAGE_ONLY_PROVIDER_IDS = Object.freeze(PROVIDERS.filter((provider) => provider.usageOnly).map((provider) => provider.id));
+  const hasCapability = (id, key) => Boolean(PROVIDER_BY_ID[id]?.capabilities?.[key]);
+  const withCapability = key => Object.freeze(PROVIDER_IDS.filter(id => hasCapability(id, key)));
+  const ACTIVITY_PROVIDER_IDS = withCapability('localActivity');
+  const MANUAL_CREDIT_PROVIDER_IDS = withCapability('manualCredits');
+  const HARNESS_IDS = Object.freeze(PROVIDER_IDS.filter(id => PROVIDER_BY_ID[id].apiKey));
+
+  function sliceFor(state, id, kind) {
+    const legacy = { usage: 'usage', activity: 'tokenActivity', radar: 'radar' };
+    return state?.[id === 'codex' && legacy[kind] ? legacy[kind] : id + kind[0].toUpperCase() + kind.slice(1)];
+  }
 
   function defaultProviderSettings() {
     return Object.fromEntries(OPTIONAL_PROVIDER_IDS.map((id) => [id, { enabled: Boolean(PROVIDER_BY_ID[id].defaultEnabled), apiKey: '' }]));
@@ -108,7 +95,7 @@
     PROVIDER_BY_ID,
     PROVIDER_IDS,
     OPTIONAL_PROVIDER_IDS,
-    USAGE_ONLY_PROVIDER_IDS,
+    ACTIVITY_PROVIDER_IDS, MANUAL_CREDIT_PROVIDER_IDS, HARNESS_IDS, hasCapability, sliceFor,
     defaultProviderSettings,
     normalizeProviderSettings,
     enabledProviderIds,

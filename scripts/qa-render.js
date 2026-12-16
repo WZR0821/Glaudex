@@ -49,7 +49,7 @@ app.whenReady().then(async () => {
   }
   // CMM_QA_TREND=day|week：截图前展开额度曲线并切到对应范围。
   const trendRange = ['day', 'week'].includes(process.env.CMM_QA_TREND) ? process.env.CMM_QA_TREND : '';
-  const knownProviders = ['codex', 'claude', 'antigravity', 'kimi', 'glm', 'qwen'];
+  const knownProviders = require('../src/provider-config').PROVIDER_IDS;
   const targetProvider = knownProviders.includes(provider) ? provider : 'codex';
   state.provider = motion === 'switch' && targetProvider !== 'codex' ? 'codex' : targetProvider;
 
@@ -85,9 +85,9 @@ app.whenReady().then(async () => {
 
   // 页面里的报错（比如点切换按钮时引用了不存在的变量）一律打印出来，截完图按失败退出。
   const pageErrors = [];
-  window.webContents.on('console-message', (event, level, message) => {
-    const text = typeof event?.message === 'string' ? event.message : message;
-    const severity = typeof event?.level === 'string' ? event.level : level;
+  window.webContents.on('console-message', (event) => {
+    const text = event.message;
+    const severity = event.level;
     if (severity === 'error' || severity === 3) pageErrors.push(String(text));
   });
   await window.loadFile(path.join(__dirname, '..', 'src', 'index.html'));
@@ -253,7 +253,12 @@ app.whenReady().then(async () => {
       throw new Error(`usage panel requires scrolling: ${JSON.stringify(overflow)}`);
     }
   }
-  if (tab === 'usage') {
+  const localCardsOnly = targetProvider === 'qwen' || targetProvider === 'deepseek';
+  if (tab === 'usage' && localCardsOnly) {
+    const cards = await window.webContents.executeJavaScript("document.querySelectorAll('#meters .local-meter').length");
+    if (cards !== 2) throw new Error('Expected two local usage cards');
+  }
+  if (tab === 'usage' && !localCardsOnly) {
     const trend = await window.webContents.executeJavaScript(`(() => ({
       title: document.getElementById('trendTitle')?.textContent.trim(),
       legend: [...document.querySelectorAll('.trend-legend-item')].map((item) => item.textContent.trim()),
@@ -398,6 +403,7 @@ app.whenReady().then(async () => {
     const value = await window.webContents.executeJavaScript(`(() => (${process.env.CMM_QA_EVAL}))()`);
     console.log(`QA_EVAL ${JSON.stringify(value)}`);
   }
+  await require('./qa-dom')(window.webContents);
   const image = await window.webContents.capturePage();
   writePng(outputPath, image);
   console.log(`render screenshot: ${outputPath}`);

@@ -25,6 +25,7 @@ function parseCodexRolloutLines(raw, state = {}) {
       // session_meta describes this file; later session_meta records belong to the replay.
       if (!state.hasSessionMeta) {
         state.hasSessionMeta = true;
+        state.chatWork = record.payload?.originator === 'codex_work_desktop';
         state.isSubagentSession = Boolean(record.payload?.source?.subagent);
         state.isReplayingParentHistory = state.isSubagentSession;
         // session_id 在 subagent rollout 里指向父线程，所以按它计数时子代理会并入发起它的
@@ -94,11 +95,31 @@ function parseCodexRolloutLines(raw, state = {}) {
       cacheWrite1hTokens: 0,
       outputTokens: output,
       model: state.model || null,
+      ...(state.chatWork ? { chatWork: true } : {}),
       sessionId: state.sessionId || null,
       cwd: state.cwd || null
     });
   }
   return entries;
 }
+
+// Most rollout bytes are tool output. Skip unrelated event types before
+// converting large UTF-8 payloads to JS strings or splitting them into lines.
+parseCodexRolloutLines.parseBytes = function parseBytes(bytes, state) {
+  const entries = [];
+  let start = 0;
+  while (start < bytes.length) {
+    const newline = bytes.indexOf(10, start);
+    const end = newline === -1 ? bytes.length : newline;
+    const prefix = bytes.toString('latin1', start, Math.min(end, start + 320));
+    const type = /"type"\s*:\s*"([^"]+)"/.exec(prefix)?.[1];
+    if (!type || ['turn_context', 'session_meta', 'inter_agent_communication_metadata'].includes(type)
+      || (type === 'event_msg' && (prefix.includes('"token_count"') || bytes.subarray(start, end).includes('"token_count"')))) {
+      for (const entry of parseCodexRolloutLines(bytes.toString('utf8', start, end), state)) entries.push(entry);
+    }
+    start = end + 1;
+  }
+  return entries;
+};
 
 module.exports = { parseCodexRolloutLines };

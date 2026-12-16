@@ -606,6 +606,7 @@ function recordSample(store, { windowStart, segmentStart = null, points, minimum
   const window = finite(windowStart);
   // 接口每次给的周期开始时间小数秒都不一样（…800998、…800763），相差 10 分钟以内算同一周。
   const sameWindow = window !== null && store.window !== null && Math.abs(window - store.window) < WINDOW_TOLERANCE_MS;
+  if (window !== null && store.window !== null && window < store.window - WINDOW_TOLERANCE_MS) return { changed: false, daysChanged: false };
   if (window !== null && !sameWindow) {
     // 新的一周：从 0 算起（第一次看到这个周期时，之前几天的点数按 shapeFor 摊回去）。
     store.window = window;
@@ -784,7 +785,7 @@ function applyToDay(input, estimate) {
     value: Math.max(0, (Number(input.value) || 0) - (Number(previous.value) || 0)),
     tokens: Math.max(0, (Number(input.tokens) || 0) - (Number(previous.tokens) || 0)),
     costUsd: (Number(input.costUsd) || 0) - (Number(previous.costUsd) || 0),
-    ...(Number.isFinite(Number(input.costUsdHigh)) ? { costUsdHigh: Number(input.costUsdHigh) - (Number(previous.costUsd) || 0) } : {})
+    ...(finite(input.costUsdHigh) !== null ? { costUsdHigh: Number(input.costUsdHigh) - (Number(previous.costUsd) || 0) } : {})
   } : input;
   const ratio = day.tokens > 0 && Number(day.value) > 0 ? Number(day.value) / day.tokens : 1;
   const models = (Array.isArray(day.models) ? day.models : []).filter((model) => !isCoworkKey(model?.model));
@@ -799,7 +800,7 @@ function applyToDay(input, estimate) {
     value: Math.round((Number(day.value) || 0) + estimate.tokens * ratio),
     tokens: (Number(day.tokens) || 0) + estimate.tokens,
     costUsd: (Number(day.costUsd) || 0) + costUsd,
-    ...(Number.isFinite(Number(day.costUsdHigh)) ? { costUsdHigh: Number(day.costUsdHigh) + costUsd } : {}),
+    ...(finite(day.costUsdHigh) !== null ? { costUsdHigh: Number(day.costUsdHigh) + costUsd } : {}),
     models,
     coworkEstimate: {
       tokens: estimate.tokens,

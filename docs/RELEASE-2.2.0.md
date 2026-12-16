@@ -1,87 +1,21 @@
 # Codex Menu Meter 2.2.0
 
-> [!IMPORTANT]
-> **本 APP 由 Claude Fable 5.2 及 GPT6 Astra 开发完成；最新版 2.2.0 由 Gemini Neon + Claude Opus 5.5 完成。**
+Jerry Wong · Developed by Gemini Neon and Claude Opus 5.5
 
-开发者：**Jerry Wong** · 版本日期：**2026-11-29**
+Antigravity usage remains available after the client closes. The app uses its local language service while running and a background credential-based query when it is closed.
 
-2.2.0 继续完善 **Google Antigravity 支持**。Antigravity 没开时也能读到额度；额度卡可以在 Antigravity（Gemini）和 GPT/Claude 两组之间切换；在 Antigravity 里用的 Claude / GPT 型号（例如 Opus 5.5）也计入 Token 活动；Touch Bar 改为三栏。新功能由 Gemini Neon 完成，Claude Opus 5.5 随后做了检查，修掉了其中的一批问题（见下文「发布前检查修掉的问题」）。2.1.0 的内容见 [2.1.0 发布记录](RELEASE-2.1.0.md)。
+- Switch quota cards between the Antigravity and GPT/Claude groups. Claude and GPT models run through Antigravity appear in that provider’s local activity.
+- Paid plans can show up to four quota curves. Hourly views distinguish the two groups’ reset points.
+- Touch Bar gains a three-column layout for the supported groups. Upgrading retains saved settings.
 
-## 主要更新
+The maintainer checked background quota reads separately and tested the new helper on physical Touch Bar hardware. End-to-end behavior after closing Antigravity and all possible plans was not verified. Google’s internal interfaces can change.
 
-### Antigravity 关着也能读额度
+The original release passed 152 automated tests.
 
-- 以前只有 Antigravity 开着时才能读到额度，关掉以后面板一直提示「没在运行」。
-- 现在 Antigravity 开着时仍然向它在本机（`127.0.0.1`）的语言服务请求；没开、或本机服务读不到时，改用 Antigravity 自己保存在钥匙串里的登录信息，直接向 Google 读额度和套餐名。
-- 登录令牌只在内存里换一个短期的访问令牌，不写进任何文件，也不改动 Antigravity 的钥匙串条目。换令牌用的是本机安装的 Antigravity 自带的客户端标识，应用运行时从 Antigravity 程序里找出来，源码里不含任何密钥。
-- 本机有几个 Antigravity 语言服务同时在跑时（比如开过几个窗口），最新的那个读不到会自动换下一个。
-- 套餐名也能读到付费档的名称，例如「Google 额度 · Google AI Pro」。
+## Downloads
 
-### 额度卡改为切换显示
+[Source ZIP](https://github.com/WZR0821/Glaudex/releases/download/v2.2.0/Codex-Menu-Meter-2.2.0-Source.zip) · [Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v2.2.0/Codex-Menu-Meter-macOS26-AppleSilicon-2.2.0.dmg) · [Intel](https://github.com/WZR0821/Glaudex/releases/download/v2.2.0/Codex-Menu-Meter-macOS26-Intel-2.2.0.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v2.2.0/SHA256SUMS-2.2.0.txt)
 
-- Antigravity 把额度分成 Gemini 和 GPT/Claude 两组。2.1.0 把 GPT/Claude 组的一周额度画成卡片里的第二道进度条，2.2.0 改为卡片右上角的切换按钮：点一下，「5 小时」和「一周」两张卡一起切到另一组，再点切回来。界面上 Gemini 组写作「Antigravity」，Claude/GPT 组写作「GPT/Claude」。
-- Claude 面板的「一周」卡同样改用切换按钮，在 Claude 和 Fable 两个周限额之间切换，两边规则一致。
-- 切过去以后，卡片的大数字、进度条、重置时间、节奏标记、展开后的「本窗口 Token」和下面的「额度去向」都换成这一组自己的数字。例如切到 Fable，额度去向只按 Fable 型号的费用折算。
-- 没显示的那一组剩余不到 10% 时，切换按钮上会出现一个红点。
-- 选择会被记住，下次打开面板还是上次那一组。手机页面同样可以切换，和桌面各记各的。
+Quit the running app, open the DMG for your processor and drag the app into Applications. These historical builds use ad hoc signatures and have not been notarized by Apple. For current setup instructions, see the [latest release](https://github.com/WZR0821/Glaudex/releases/latest).
 
-### Token 活动计入 Antigravity 里的 Claude / GPT
-
-- 在 Antigravity 里用 Opus、Sonnet、GPT-OSS 等型号的用量，会出现在 7 天直方图、30 天日历、1 年折线和周报里，型号名写成「Opus 5.5」「GPT-OSS 120B」这样。有公开价格的型号照常折算费用。
-- 在 Antigravity 里删掉或重来（回滚）一段对话时，那段对话的用量记录会被 Antigravity 一起删掉。以前按天存档时整天取总量较大的那份，同一天别的型号用得一多，存档里被删的那部分就被覆盖掉了。现在按型号分别保留，删掉的对话里用过的型号不会再从当天的统计里消失。
-- 已经被覆盖掉的旧记录补不回来：例如 11 月 29 日凌晨那次先用 Opus、后来换 Gemini 重来的对话，Opus 那段的用量在 Antigravity 里已经没有了。
-
-### 额度曲线和按小时分布
-
-- 额度曲线不再断断续续：短时间内重复刷新产生的相同采样只记一次，近 24 小时的曲线按 8 分钟一段均匀压缩，不会因为某一段采样特别密就把其余时段跳过去。
-- Antigravity 付费档最多画四条线（两组各有 5 小时和一周），图例放不下时自动换行。
-- 单日明细的按小时分布里，也会标出 GPT/Claude 组的 5 小时窗口。两组的窗口在文字里写明是哪一组，色块用不同颜色。
-
-### Touch Bar
-
-- Google 改为三栏：Antigravity 的 5 小时、Antigravity 的 7 天、GPT/Claude 的 7 天，不用翻页。
-- 栏位较窄时，标签会在百分比和倒计时前面截断，不再和它们重叠。
-
-## 发布前检查修掉的问题
-
-Gemini Neon 完成上面的功能后，Claude Opus 5.5 读了全部改动、用本机真实数据跑了一遍，修掉了这些问题：
-
-- **手机页面的切换按钮一点就报错**：按钮的处理代码引用了手机页面里不存在的变量，点了没反应。由于旧的第二道进度条已经去掉，手机上完全看不到 Fable 和 GPT/Claude 组的额度。
-- **手机页面切换后明细和额度去向消失**：手机端没有收到另一组的本机用量数据。
-- **切到 Fable 后额度去向算错**：Fable 卡用的是全部型号的本周费用，「1% ≈ 多少钱」会被放大好几倍；明细里的 Token 也是全部型号的。现在每个专项额度只算对应的型号。按入口划分、本机日志分不出来的额度，不显示本机明细，不拿全部型号冒充。
-- **分组多于两个时切换卡住**：只能在前两组之间切。现在按分组名记住选择，几组都能轮流切；2.2.0 之前存的选择照样认。
-- **按小时分布里两组的 5 小时窗口混在一起**：现在注明分组、换颜色。
-- **额度采样去重忽略了重置时间**：窗口刚重置、百分比又没变时，新的重置时间会漏记。
-- **按型号合并存档时，热力图深浅用的加权值算法不对**：现在按各平台自己的加权系数重算。
-- **手机页面的切换按钮**：补上读屏标签和提示文字，「全部」跟着界面语言变，键盘焦点有描边，组名太长时用省略号截断。桌面切换后键盘焦点会回到切换按钮上。
-- **源码里写死了 Antigravity 的客户端密钥**：改为运行时从本机安装的 Antigravity 里读取；换令牌被拒后同一个令牌 10 分钟内不再重试，免得每两分钟连发请求。
-- 删掉了被切换按钮取代的旧「第二道进度条」代码。
-
-## 下载与安装
-
-- Intel：`Codex-Menu-Meter-macOS26-Intel-2.2.0.dmg`
-- Apple Silicon（M 系列）：`Codex-Menu-Meter-macOS26-AppleSilicon-2.2.0.dmg`
-
-先退出旧版，再把 DMG 里的应用拖进「应用程序」文件夹覆盖安装，然后重新打开，本机设置会保留。要看 Google 额度，Antigravity 需要在这台 Mac 上登录过；之后不开 Antigravity 也能读到。
-
-安装包使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时，可能需要在 macOS「隐私与安全性」里允许打开。
-
-## 验证情况
-
-- 152 项单元测试全部通过，JavaScript 语法检查通过。新增的测试覆盖：本机多个语言服务的依次尝试、钥匙串登录信息的解析、Antigravity 关闭时的后台读取和 401 后重换令牌、客户端标识的逐个尝试与失败后暂停、按型号合并存档和加权值、两组 5 小时窗口的标注、带思考档后缀的型号名。
-- 用开发者本机的真实数据（Google AI Pro 付费档）跑过当前源码：
-  - 额度两组四个窗口都读到，套餐名正确。
-  - 在 Antigravity 里用 Opus 5.5 之后，Opus 出现在 Token 活动的 7 天直方图里，按 Opus 的价格折算了费用；切到 GPT/Claude 组后，卡片明细就是这段 Opus 的用量。
-  - GPT/Claude 组的额度在用完 Opus 几分钟后才由 Antigravity 更新：一周从 50% 降到 41%，5 小时窗口开始计时、剩 82%。更新之前面板显示的和 Antigravity 自己报告的一致。
-  - 后台读取（钥匙串登录信息 → 短期访问令牌 → 向 Google 读额度）用真实账号跑通，约 2.6 秒，两组四个窗口和套餐名都和本机语言服务读到的一致。
-- 桌面面板：GPT、Claude、Google 在浅色和深色下截图核对，切换前后面板高度不变（714pt），页面没有报错。截图脚本现在会把页面报错当作失败。
-- 手机页面：Claude 和 Google 的切换按钮在中、英、日三种语言和 390、320 两种宽度下都能来回切换，没有横向溢出、没有报错；自带的手机页面 QA 脚本全部通过。
-- Touch Bar：新编译的 helper 装到本机后在真机 Touch Bar 上运行正常，Google 三栏（5h / 7d / GPT/Claude）显示正确；GPT 周额度剩 4% 时显示为红色。
-- 打包：两个 DMG 中的应用都通过 `codesign --verify --deep --strict` 和 `hdiutil verify`，主程序分别是 x86_64 和 arm64，Touch Bar helper 和面板模块是双架构，安装包里的 `src/` 和仓库逐文件一致；Intel 版用 `scripts/smoke-test.sh` 冒烟通过。
-- 在开发者本机从上一版覆盖安装：设置保留，本机手机接口带上了 Fable 和 GPT/Claude 组各自的本机用量。
-- 没有验证的：
-  - 没有真的退出 Antigravity 再看面板：后台读取那条路是单独调用验证的，切换逻辑（本机服务读不到才走后台）由单元测试覆盖。
-  - Apple Silicon 实机、iPhone 真机。
-- 后台读取用的是 Antigravity 和 Google 的内部接口，没有公开文档，Antigravity 或 Google 调整以后可能读不到，届时会退回只在 Antigravity 开着时读取。
-
-本项目为独立第三方工具，与 OpenAI、Anthropic、Google 无隶属关系。
+[Original technical record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/docs/RELEASE-2.2.0.md) · [Project history](https://github.com/WZR0821/Glaudex/blob/main/docs/DEVELOPMENT-HISTORY.md)

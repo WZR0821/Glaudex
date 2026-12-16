@@ -2,6 +2,12 @@
 // 只看和本应用相关的组件：整页指示灯常因无关产品（例如网页端连接器）变黄，不能直接拿来报警。
 
 const STATUS_PAGES = {
+  deepseek: {
+    url: 'https://status.deepseek.com/api/v2/summary.json',
+    home: 'https://status.deepseek.com/',
+    components: [/api/i],
+    incidentPattern: /api|接口|调用/i
+  },
   claude: {
     url: 'https://status.claude.com/api/v2/summary.json',
     home: 'https://status.claude.com/',

@@ -13,17 +13,10 @@ const { exitUsage, freshOutputDir, parseArgs, planOutputs, QaUsageError, writePn
 // CMM_QA_INJECT='<JS>'：页面就绪后先在页面里执行这段代码，用来做故障注入（比如删掉某个按钮，看检查会不会报出来）。
 const USAGE = 'usage: npm run qa:mobile -- [--quick] [state.json] [output-dir] [--output-dir <dir>]';
 
-// 3.0.0 起每个平台在手机页上能看到哪些视图按钮（和 src/mobile/mobile.js 的 render() 一致）：
-// 雷达只有 GPT 有；重置 GPT、Claude、Google 都有；附加平台只有用量，整排视图切换收起（空数组）。
-const PLATFORM_TABS = {
-  codex: ['usage', 'reset', 'radar'],
-  claude: ['usage', 'reset'],
-  antigravity: ['usage', 'reset'],
-  kimi: [],
-  glm: [],
-  qwen: []
-};
-const MAIN_PLATFORMS = ['codex', 'claude', 'antigravity'];
+const { PROVIDERS, ACTIVITY_PROVIDER_IDS: MAIN_PLATFORMS } = require('../src/provider-config');
+const PLATFORM_TABS = Object.fromEntries(PROVIDERS.map(({ id, capabilities }) => [id,
+  ['usage', ...(capabilities.resetTab ? ['reset'] : []), ...(capabilities.radar ? ['radar'] : [])]
+]));
 const VIEW_SECTIONS = { usage: '#usageView', reset: '#resetView', radar: '#radarView' };
 // 每个视图切过去以后至少要画出来的东西（额度卡、重置卡或“暂未开放”之类的空状态、雷达当前子页）。
 const VIEW_CONTENT = { usage: '#quotaGrid > *', reset: '#resetCards > *', radar: '#radarView .radar-subview.active > *' };
@@ -153,6 +146,7 @@ async function capture(name, { singleScreen = false } = {}) {
   const overflow = await evaluate(`({
     page: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
     nodes: [...document.querySelectorAll('body *')].filter((node) => {
+      if (node.matches('#providerSwitch.scrollable > .provider-button') && getComputedStyle(node.parentElement).overflowX === 'auto') return false;
       const rect = node.getBoundingClientRect();
       return rect.right > document.documentElement.clientWidth + 1 || rect.left < -1;
     }).map((node) => node.className || node.tagName).slice(0, 12)
@@ -212,6 +206,7 @@ async function capture(name, { singleScreen = false } = {}) {
     console.log(`${name}: ${JSON.stringify(vertical)}`);
   }
   at(`capture ${name}: write`, null);
+  await require('./qa-dom')(window.webContents);
   const image = await window.webContents.capturePage();
   written.push(writePng(file, image));
 }
@@ -398,6 +393,7 @@ async function navigationCheck(state) {
       if (!await evaluate('document.getElementById("tokenTip").hidden')) {
         throw new QaStepError(current.step, selector, 'second tap did not dismiss tooltip');
       }
+      await require('./qa-chart-touch').checkChartDrag(window, range, selector);
     }
     await click('restore month range', '[data-token-range="month"]', { wait: 300 });
   }

@@ -22,7 +22,7 @@ test('first sync gives each family color to its strongest model and shades to th
     usage('claude-haiku-4-5', '2025-12-01', 99_999),
     usage('?', '2026-11-30', 10),
     usage('gpt-6.2-sol', '2026-11-30', 30),
-    usage('kimi-k3', '2026-11-30', 5)
+    usage('unknown-k3', '2026-11-30', 5)
   ], { today: TODAY });
   assert.equal(changed, true);
   const book = colors.registryBook(registry);
@@ -31,7 +31,7 @@ test('first sync gives each family color to its strongest model and shades to th
   assert.deepEqual(book['claude-sonnet-5-5'], { family: 'claude', shade: 1, main: false });
   assert.deepEqual(book['claude-haiku-4-5'], { family: 'claude', shade: 2, main: false });
   assert.deepEqual(book['gpt-6.2-sol'], { family: 'gpt', shade: null, main: true });
-  assert.deepEqual(book['kimi-k3'], { family: 'misc', shade: 0, main: false });
+  assert.deepEqual(book['unknown-k3'], { family: 'misc', shade: 0, main: false });
   assert.equal(book['claude-opus-5-5-high'], undefined, 'raw names fold into their color key');
   assert.equal(book['?'], undefined);
   assert.equal(colors.syncRegistry(registry, [usage('claude-opus-5-5', '2026-11-30', 5)], { today: TODAY }), false);
@@ -65,7 +65,7 @@ test('every model in the book has a slot no other model has', () => {
   const names = [
     'claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-4-1',
     'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-oss-120b', 'gemini-4-neon', 'gemini-4-carbon',
-    'gemini-4-hydrogen', 'gemini-3.8-flash', 'kimi-k3', 'glm-5'
+    'gemini-4-hydrogen', 'gemini-3.8-flash', 'unknown-k3', 'unknown-5'
   ];
   names.forEach((name, index) => colors.syncRegistry(registry, [usage(name, '2026-11-30', 100 - index)], { today: TODAY }));
   const week = require('../src/mobile/token-week.js');
@@ -82,13 +82,13 @@ test('a saved registry is read back as is, and broken entries are dropped or rep
   assert.deepEqual(colors.registryBook(restored), colors.registryBook(registry));
   const repaired = colors.normalizeRegistry({
     version: 1,
-    mains: { claude: 'claude-fable-5-2', misc: 'kimi-k3' },
+    mains: { claude: 'claude-fable-5-2', misc: 'unknown-k3' },
     models: {
       'claude-fable-5-2': { family: 'claude', shade: null },
       'claude-opus-5-5': { family: 'claude', shade: 0 },
       'claude-sonnet-5-5': { family: 'claude', shade: 0 },
       'claude-haiku-5-5': { family: 'gpt', shade: 4 },
-      'kimi-k3': { family: 'misc', shade: null },
+      'unknown-k3': { family: 'misc', shade: null },
       'Claude-Opus-5-5-High': { family: 'claude', shade: 7 }
     }
   });
@@ -97,7 +97,7 @@ test('a saved registry is read back as is, and broken entries are dropped or rep
   assert.equal(book['claude-opus-5-5'].shade, 0);
   assert.equal(book['claude-sonnet-5-5'], undefined, 'a duplicate shade is dropped and re-registered next time');
   assert.equal(book['claude-haiku-5-5'], undefined, 'wrong family');
-  assert.deepEqual(book['kimi-k3'], { family: 'misc', shade: 0, main: false }, 'misc has no family color');
+  assert.deepEqual(book['unknown-k3'], { family: 'misc', shade: 0, main: false }, 'misc has no family color');
   assert.equal(book['Claude-Opus-5-5-High'], undefined);
   assert.deepEqual(colors.registryBook(colors.normalizeRegistry({ version: 9, models: { a: {} } })), {});
   assert.deepEqual(colors.registryBook(colors.normalizeRegistry(null)), {});
@@ -167,14 +167,14 @@ test('the Fable / Opus halves of the cloud estimate hand their colour to the sin
       'claude-fable-5-2': { family: 'claude', shade: null, first: '2026-11-30' },
       'glaudex:cowork-estimate:fable': { family: 'misc', shade: 0, first: '2026-12-03' },
       'glaudex:cowork-estimate:opus': { family: 'misc', shade: 1, first: '2026-12-08' },
-      'kimi-k3': { family: 'misc', shade: 2, first: '2026-12-01' }
+      'unknown-k3': { family: 'misc', shade: 2, first: '2026-12-01' }
     }
   });
   const book = colors.registryBook(upgraded);
   assert.deepEqual(book['glaudex:cowork-estimate'], { family: 'misc', shade: 0, main: false });
   assert.equal(book['glaudex:cowork-estimate:fable'], undefined);
   assert.equal(book['glaudex:cowork-estimate:opus'], undefined);
-  assert.equal(book['kimi-k3'].shade, 2);
+  assert.equal(book['unknown-k3'].shade, 2);
   assert.equal(upgraded.models['glaudex:cowork-estimate'].first, '2026-12-03');
   // 之后登记合起来的那一项：已经有号，不再发新的；写出去再读回来不变。
   assert.equal(colors.syncRegistry(upgraded, [usage('glaudex:cowork-estimate', '2026-12-11', 5), usage('glaudex:cowork-estimate:fable', '2026-12-08', 5)], { today: TODAY }), false);

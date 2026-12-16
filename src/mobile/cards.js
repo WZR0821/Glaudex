@@ -28,7 +28,34 @@
   // 固定三行（前两个项目 + 其他），不够的留空行：GPT 和 Claude 切换时这一块一样高。
   const ATTRIBUTION_ROWS = 3;
 
+  const CHAT_WORK = 'glaudex:chat-work';
   const TEXT = {
+    chatWorkNote: [
+      'Chat · Work 含云端估算。按 OpenAI 日报和本机 Codex 用量折算等效 Token，已扣除本机 Work 记录。日报按 UTC 日期归档。',
+      'Chat · Work includes equivalent tokens estimated from OpenAI’s UTC reports and local Codex logs. Local Work is counted once.',
+      'Chat · Work には OpenAI の日報（UTC）とこの Mac の Codex 利用量から推定したトークンを含みます。ローカルの Work は重複しません。'
+    ],
+    codexNote: [
+      '按 OpenAI 日报估算各项用量，日报可能延迟。',
+      'Usage is estimated from OpenAI’s daily reports, which may lag.',
+      'OpenAI の日報から各項目の使用量を推定します。日報には遅れがあります。'
+    ],
+    codexPending: ['尚有 {v} 待分配', '{v} unallocated', '未配分 {v}'],
+    codexWaiting: ['等待 OpenAI 日报', 'Awaiting daily report', 'OpenAI の日報待ち'],
+    codexMissing: ['日报暂不可用', 'Report unavailable', '日報を取得できません'],
+    codexLocal: ['本机', 'Local', 'ローカル'],
+    codexLocalCost: ['本机费用占比', 'Local cost share', 'ローカル費用比率'],
+    codexLocalTokens: ['本机占比 · Token', 'Local share · Tokens', 'ローカル比率 · Token'],
+    codexDaily: ['OpenAI 日报占比（UTC）', 'OpenAI daily shares (UTC)', 'OpenAI 日報の内訳（UTC）'],
+    codexUnreported: ['未单列', 'Not reported', '内訳なし'],
+    codexPendingShort: ['待更新', 'Pending', '集計待ち'],
+    codexAwait: ['暂按本机 Token 显示占比，日报更新后换算周额度。', 'Showing local token shares until OpenAI reports the split.', '日報が届くまではこの Mac のトークン比率を表示します。'],
+    codexOther: ['未分类', 'Unclassified', '未分類'],
+    codexProjects: [
+      '本机项目按 API 等价费用估算，只分摊已确认的 Codex 份额。',
+      'Local projects split only attributed Codex usage, weighted by API cost.',
+      'Codex に帰属する分のみを API 換算コストで各プロジェクトに配分します。'
+    ],
     byModel: ['按模型', 'By model', 'モデル別'],
     rangeWeek: ['7 天', '7d', '7日'],
     rangeMonth: ['30 天', '30d', '30日'],
@@ -367,6 +394,7 @@
       // 3.0.2：来自旧版汇总、现有日志补不全的天，token 数可能偏少。
       estimated: Boolean(source.estimated),
       cloudPoints: num(source.coworkEstimate?.points ?? source.cloudPoints),
+      chatWorkTokens: num(source.chatWorkEstimate?.tokens ?? source.chatWorkTokens),
       pendingCloudPoints: num(source.pendingCloudPoints),
       unpricedTokens: num(source.unpricedTokens),
       unpricedModels: Array.isArray(source.unpricedModels) ? source.unpricedModels.map(String) : [],
@@ -412,6 +440,7 @@
       costEstimated: false,
       tokensEstimated: false,
       cloudPoints: 0,
+      chatWorkTokens: 0,
       pendingCloudPoints: 0,
       unpricedTokens: 0,
       threads: 0,
@@ -438,6 +467,7 @@
       totals.unpricedTokens += day.unpricedTokens;
       totals.threads += day.threads;
       totals.cloudPoints += day.cloudPoints || 0;
+      totals.chatWorkTokens += day.chatWorkTokens || 0;
       totals.pendingCloudPoints += day.pendingCloudPoints || 0;
       if (day.tokens > 0 || day.pendingCloudPoints > 0) totals.activeDays += 1;
       for (const model of day.unpricedModels) unpricedModels.add(model);
@@ -713,6 +743,83 @@
     const info = changeInfo(view, lang);
     if (!info) return '';
     return `<em class="range-change ${info.direction}" title="${escapeHtml(info.title)}" aria-label="${escapeHtml(info.title)}">${escapeHtml(info.short)}</em>`;
+  }
+
+  function syncRange(root, active, lang, className) {
+    if (root.dataset.lang !== lang || !root.children.length) {
+      root.innerHTML = toggleHtml(active, lang, className);
+      root.dataset.lang = lang;
+    }
+    for (const button of root.querySelectorAll('[data-token-range]')) {
+      const selected = button.dataset.tokenRange === active;
+      button.classList.toggle('active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    }
+  }
+
+  function syncProviderStrip(root, count) {
+    root.classList.toggle('scrollable', count >= 6);
+    if (!root.dataset.wheel) {
+      root.dataset.wheel = 'on';
+      root.addEventListener('wheel', event => {
+        if (root.scrollWidth <= root.clientWidth || !event.deltaY || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+        event.preventDefault();
+        root.scrollLeft += event.deltaY;
+      }, { passive: false });
+    }
+    const active = root.querySelector('button.active');
+    if (!active || count < 6) return;
+    root.style.setProperty('--thumb-x', active.offsetLeft + 'px');
+    root.style.setProperty('--thumb-width', active.offsetWidth + 'px');
+    if (root.dataset.selected !== active.dataset.provider) {
+      const animate = root.dataset.selected && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      root.dataset.selected = active.dataset.provider;
+      const left = active.offsetLeft - (root.clientWidth - active.offsetWidth) / 2;
+      root.scrollTo({ left: Math.max(0, left), behavior: animate ? 'smooth' : 'instant' });
+    }
+  }
+
+  function budgetLabel(lang) {
+    return ['本月预算剩余 · 估算', 'Monthly budget left · est.', '今月の予算残高・推定'][Math.max(0, LOCALES.indexOf(lang))];
+  }
+
+  function localCards(id, usage, windows, lang, error) {
+    const t = (cn, en, ja) => [cn, en, ja][Math.max(0, LOCALES.indexOf(lang))];
+    const box = (title, value, detail, critical = false) =>
+      '<article class="local-meter' + (critical ? ' critical' : '') + '"><span>' + escapeHtml(title) +
+      '</span><strong>' + escapeHtml(value) + '</strong><small>' + escapeHtml(detail) + '</small></article>';
+    const week = windows?.week;
+    const local = t('本机统计', 'Local', 'ローカル');
+    const compact = n => Number.isFinite(n) ? new Intl.NumberFormat(lang, { notation: 'compact' }).format(n) : '—';
+    const tokens = (label, w) => box(local + ' · ' + label, compact(w?.tokens) + ' tok',
+      compact(w?.requests) + t(' 次请求', ' requests', ' リクエスト'));
+    const costs = week?.attribution;
+    const projects = costs?.projects || [];
+    const list = projects.length ? '<details class="local-projects"><summary>' +
+      t('近 7 天 · 本机项目', 'Local projects · 7 days', '過去7日間のプロジェクト') + '</summary>' +
+      projects.map(p => '<div><span>' + escapeHtml(p.name || t('其他', 'Other', 'その他')) +
+        '</span><b>' + compact(p.tokens) + ' tok' + (costs.costUsd > 0 && p.costUsd != null
+          ? ' · ' + Math.round(p.costUsd / costs.costUsd * 100) + '%' : '') + '</b></div>').join('') + '</details>' : '';
+    if (id === 'qwen' || (!usage?.balance && !usage?.secondaryWindow)) {
+      const notice = id === 'qwen'
+        ? '<a rel="noreferrer" target="_blank" href="https://bailian.console.aliyun.com/">' +
+          t('暂无官方额度接口 · 打开百炼控制台 ↗', 'No quota API · Open console ↗', '利用枠 API 未提供 · コンソール ↗') + '</a>'
+        : escapeHtml(error || (id === 'deepseek' ? t('设置密钥后可查询账户余额', 'Add a key to check your balance', 'キーを設定すると残高を確認できます') : ''));
+      return tokens('5h', windows?.fiveHour) + tokens('7d', week) +
+        '<div class="local-note">' + notice + '</div>' + list;
+    }
+    const b = usage.balance;
+    const money = n => n == null ? '—' : (b.currency === 'USD' ? '$' : '¥') + Number(n).toFixed(2);
+    const balance = !b ? tokens('7d', week) : box(t('账户余额', 'Balance', '残高'), money(b.total),
+      t('充值 ', 'Paid ', '入金 ') + money(b.toppedUp) + ' · ' + t('赠金 ', 'Gift ', '特典 ') + money(b.granted), usage.limitReached);
+    const budget = usage.secondaryWindow;
+    const hit = week?.inputTokens ? Math.round(week.cachedInputTokens / week.inputTokens * 100) + '%' : '—';
+    const detail = budget
+      ? box(budgetLabel(lang), budget.remainingPercent + '%', t('重置 ', 'Resets ', 'リセット ') +
+        new Date(budget.resetAt).toLocaleDateString(lang), budget.remainingPercent <= 5)
+      : box(t('近 7 天 · 本机估算', 'Local est. · 7d', '7日間・推定'), costs?.costUsd != null && !costs.unpricedTokens
+        ? '$' + Number(costs.costUsd).toFixed(2) : '—', t('缓存命中 ', 'Cache hit ', 'キャッシュ ') + hit);
+    return balance + detail + list;
   }
 
   function toggleHtml(active, lang, buttonClass) {
@@ -1081,13 +1188,15 @@
   function dayTooltipModels(day, series) {
     return (Array.isArray(day?.models) ? day.models : [])
       .filter((model) => model?.model && TOKEN_WEEK.modelTokens(model) > 0)
-      .map((model) => ({ model: model.model, value: TOKEN_WEEK.modelTokens(model), slot: series?.slots?.get(model.model) || 'other' }));
+      .map((model) => ({ model: model.model, value: TOKEN_WEEK.modelTokens(model), slot: series?.slots?.get(model.model) || 'other',
+        ...(model.model === CHAT_WORK && day.chatWorkTokens > 0 ? { estimated: true } : {}) }));
   }
 
   function tooltipModels(bucket, series) {
     return bucket.totals.models
       .filter((model) => model.model && model.value > 0)
-      .map((model) => ({ model: model.model, value: model.value, slot: series.slots.get(model.model) || 'other' }));
+      .map((model) => ({ model: model.model, value: model.value, slot: series.slots.get(model.model) || 'other',
+        ...(model.model === CHAT_WORK && bucket.totals.chatWorkTokens > 0 ? { estimated: true } : {}) }));
   }
 
   // 桌面悬停、手机和云同步页点按共用相同的明细和配色。
@@ -1102,7 +1211,7 @@
         <i class="chart-tooltip-model-dot series-${escapeHtml(row.slot ?? 'other')}" aria-hidden="true"></i>
         <em>${escapeHtml(modelLabel(row.model, lang))}</em>
         <small>${share}%</small>
-        <b>${isCoworkModel(row.model) ? '≈' : ''}${escapeHtml(formatTokens(lang, row.value))}</b>
+        <b>${isCoworkModel(row.model) || row.estimated ? '≈' : ''}${escapeHtml(formatTokens(lang, row.value))}</b>
       </span>`;
     }).join('');
     return `<strong>${escapeHtml(title || '-')}</strong>
@@ -1126,15 +1235,17 @@
     if (!segments.length) return '';
     const bySlot = new Map(colors.named.map((name) => [colors.slots.get(name), name]));
     const cloudPoints = num(totals.cloudPoints ?? totals.coworkEstimate?.points);
+    const hasWorkEstimate = num(totals.chatWorkTokens ?? totals.chatWorkEstimate?.tokens) > 0;
     const hasCowork = segments.some((segment) => isCoworkModel(bySlot.get(segment.slot)));
     return `
     <ul class="range-models">
       ${segments.map((segment) => {
         const share = Math.round((segment.value / day.tokens) * 1000) / 10;
         const name = bySlot.get(segment.slot);
-        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${isCoworkModel(name) ? '≈' : ''}${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
+        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${isCoworkModel(name) || (hasWorkEstimate && name === CHAT_WORK) ? '≈' : ''}${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
       }).join('')}
     </ul>
+    ${hasWorkEstimate ? `<p class="detail-note cowork-note">${escapeHtml(text(lang, 'chatWorkNote'))}</p>` : ''}
     ${hasCowork ? `<p class="detail-note cowork-note">${escapeHtml(cloudPoints > 0 ? text(lang, 'cloudEquivalent', { n: Number(cloudPoints.toFixed(2)) }) : text(lang, 'coworkNote'))}</p>` : ''}
   `;
   }
@@ -1231,7 +1342,9 @@
     const usedPercent = clamp(used, 0, 100);
     const costUsd = num(attribution.costUsd);
     // 云端入口占周额度几点：用官方给的整数（和下面「各入口用量」同一个数），没有就用份额 × 周已用。
-    const cloud = cloudSurface(surfaces);
+    const codex = activityWindow.codexBreakdown;
+    const work = codex?.rows.find(row => row.model === CHAT_WORK);
+    const cloud = codex ? null : cloudSurface(surfaces);
     let cloudPoints = 0;
     if (cloud) {
       cloudPoints = cloud.limitPercent !== null
@@ -1239,8 +1352,12 @@
         : cloud.sharePercent !== null ? (cloud.sharePercent * usedPercent) / 100 : 0;
       cloudPoints = clamp(cloudPoints, 0, usedPercent);
     }
-    const hasCloud = cloudPoints >= 0.05;
-    const localPoints = usedPercent - (hasCloud ? cloudPoints : 0);
+    if (work) cloudPoints = num(work.points);
+    const hasCloud = codex ? cloudPoints > 0 : cloudPoints >= 0.05;
+    const localPoints = codex
+      ? codex.rows.reduce((sum, row) => sum + (row.model === CHAT_WORK || row.model === '?' ? 0 : num(row.points)), 0)
+      : usedPercent - (hasCloud ? cloudPoints : 0);
+    const pending = Boolean(codex?.pending);
     const ready = usedPercent >= ATTRIBUTION_MIN_USED && (costUsd > 0 || hasCloud);
     // 窗口里有本机用量、但用到的型号都没有公开价格（Antigravity 的 Gemini）：说明原因，别说「用得太少」。
     const unpricedOnly = !ready && costUsd <= 0 && num(attribution.unpricedTokens) > 0;
@@ -1264,12 +1381,13 @@
       head.sort((left, right) => right.points - left.points);
     }
     // 本机那一部分不到 1 点时每点合多少不稳，不写。
-    const perPoint = ready && costUsd > 0 && localPoints >= ATTRIBUTION_MIN_USED;
+    const perPoint = !pending && ready && costUsd > 0 && localPoints >= ATTRIBUTION_MIN_USED;
     return {
       usedPercent,
       ready,
       unpricedOnly,
       costUsd,
+      ...(codex ? { codex: true, pending } : {}),
       cloudPoints: hasCloud ? cloudPoints : 0,
       localPoints,
       perPointUsd: perPoint ? costUsd / localPoints : null,
@@ -1288,6 +1406,7 @@
   // 固定三行：项目不够时留空行，用量太少时第一行写原因，GPT 和 Claude 这一块一样高。
   function attributionHtml(model, { lang } = {}) {
     if (!model) return '';
+    const localOnly = model.codex && model.pending && !model.localPoints && !model.cloudPoints;
     const rows = [];
     const count = model.ready ? Math.max(ATTRIBUTION_ROWS, model.rows.length) : ATTRIBUTION_ROWS;
     for (let index = 0; index < count; index += 1) {
@@ -1302,26 +1421,26 @@
       }
       if (row.cloud) {
         // 对话 · Cowork：官方按入口统计的数，不是按费用折的，所以不写「≈」和美元。
-        const cloudName = text(lang, 'modelCoworkEstimate');
-        const shown = formatPercent(row.points);
+        const cloudName = model.codex ? modelLabel(CHAT_WORK, lang) : text(lang, 'modelCoworkEstimate');
+        const shown = model.codex ? formatPoints(row.points) : formatPercent(row.points);
         rows.push(`<li class="attribution-row is-cloud" title="${escapeHtml(`${cloudName} · ${text(lang, 'surfHead')} ${shown}`)}">
           <span class="attribution-name">${escapeHtml(cloudName)}</span>
           <span class="attribution-bar" aria-hidden="true"><i style="width:${Math.max(1.5, clamp(row.points, 0, 100)).toFixed(1)}%"></i></span>
           <b>${escapeHtml(shown)}</b>
-          <small>${escapeHtml(text(lang, 'surfOfficial'))}</small>
+          <small>${escapeHtml(text(lang, model.codex ? 'attrEstimate' : 'surfOfficial'))}</small>
         </li>`);
         continue;
       }
       const name = row.other > 0 ? text(lang, 'attrOther', { n: row.other }) : (row.name || text(lang, 'attrUnknown'));
-      const width = clamp(row.points, 0, 100);
+      const width = localOnly ? clamp(100 * row.costUsd / model.costUsd, 0, 100) : clamp(row.points, 0, 100);
       rows.push(`<li class="attribution-row" title="${escapeHtml(`${name} · ${formatUsd(row.costUsd)} · ${formatTokens(lang, row.tokens)}`)}">
           <span class="attribution-name">${escapeHtml(name)}</span>
-          <span class="attribution-bar" aria-hidden="true"><i style="width:${Math.max(1.5, width).toFixed(1)}%"></i></span>
-          <b>${escapeHtml(formatPoints(row.points))}</b>
+          <span class="attribution-bar" aria-hidden="true"><i style="width:${Math.max(width > 0 ? 1.5 : 0, width).toFixed(1)}%"></i></span>
+          <b>${escapeHtml(localOnly ? formatPercent(width) : formatPoints(row.points))}</b>
           <small>${escapeHtml(formatUsd(row.costUsd))}</small>
         </li>`);
     }
-    const perPoint = model.ready && model.perPointUsd
+    const perPoint = localOnly ? text(lang, 'codexLocalCost') : model.ready && model.perPointUsd
       ? text(lang, 'attrPerPoint', { usd: formatUsd(model.perPointUsd), tokens: formatTokens(lang, model.tokensPerPoint) })
       : '';
     return `
@@ -1329,13 +1448,13 @@
       <summary><span>${escapeHtml(text(lang, 'attrTitle'))}</span></summary>
       <div class="disclosure-content">
         <div class="attribution-head">
-          <span>${escapeHtml(text(lang, 'attrTitle'))}<em>${escapeHtml(text(lang, 'attrEstimate'))}</em></span>
+          <span>${escapeHtml(text(lang, 'attrTitle'))}<em>${escapeHtml(text(lang, localOnly ? 'codexLocal' : 'attrEstimate'))}</em></span>
           <b>${escapeHtml(perPoint)}</b>
         </div>
         <ul class="attribution-rows" aria-label="${escapeHtml(text(lang, 'attrAria'))}">
           ${rows.join('')}
         </ul>
-        <p class="attribution-note">${escapeHtml(text(lang, model.cloudPoints > 0 ? 'attrNoteCloud' : 'attrNote'))}</p>
+        ${localOnly ? '' : `<p class="attribution-note">${escapeHtml(text(lang, model.codex ? 'codexProjects' : model.cloudPoints > 0 ? 'attrNoteCloud' : 'attrNote'))}</p>`}
       </div>
     </details>
   `;
@@ -1355,6 +1474,52 @@
     if (!Number.isFinite(Number(value))) return '--';
     const number = Number(value);
     return `${number > 0 && number < 1 ? '<1' : Math.round(number)}%`;
+  }
+
+  function codexDayHtml(rows, lang) {
+    if (!rows?.length) return '';
+    const items = rows.filter(row => row.share > 0).map(row => {
+      const name = row.model === '?' ? text(lang, 'codexOther') : modelLabel(row.model, lang);
+      return `${name} ${formatPercent(row.share * 100)}`;
+    });
+    return `<p class="detail-note">${escapeHtml(text(lang, 'codexDaily'))} · ${escapeHtml(items.join(' / '))}</p>`;
+  }
+
+  function codexBreakdownHtml(breakdown, { lang } = {}) {
+    if (!breakdown?.rows?.length) return '';
+    const used = breakdown.rows.reduce((n, row) => n + num(row.points), num(breakdown.pending));
+    const pending = breakdown.pending > 0 ? text(lang, 'codexPending', { v: formatPercent(breakdown.pending) }) : '';
+    const waiting = breakdown.unavailable ? text(lang, 'codexMissing')
+      : pending && breakdown.pending === used ? text(lang, 'codexWaiting') : '';
+    const localOnly = !breakdown.rows.some(row => row.points > 0);
+    const totalTokens = breakdown.rows.reduce((n, row) => n + num(row.tokens), 0);
+    const items = breakdown.rows.map(row => {
+      const name = row.model === '?' ? text(lang, 'codexOther') : modelLabel(row.model, lang);
+      const points = finiteOrNull(row.points);
+      const share = localOnly ? (totalTokens ? 100 * num(row.tokens) / totalTokens : 0) : (used ? 100 * points / used : 0);
+      const shown = localOnly ? (row.tokens ? formatPercent(share) : '—') : points === null ? '—' : formatPoints(points);
+      const width = share ? clamp(share, 1.5, 100) : 0;
+      const local = localOnly ? (row.tokens ? formatTokens(lang, row.tokens, false) : text(lang, 'codexPendingShort'))
+        : points === null ? text(lang, pending ? 'codexPendingShort' : 'codexUnreported') : text(lang, 'surfShare', { v: formatPercent(share) });
+      return `<li class="attribution-row surface-row" data-surface="${escapeHtml(row.model)}" title="${escapeHtml(name + ' · ' + shown + ' · ' + local)}">
+          <span class="attribution-name">${escapeHtml(name)}</span>
+          <span class="attribution-bar" aria-hidden="true"><i style="width:${width.toFixed(1)}%"></i></span>
+          <b>${escapeHtml(shown)}</b><small>${escapeHtml(local)}</small>
+        </li>`;
+    }).join('');
+    return `
+    <details class="quota-activity quota-attribution quota-surfaces codex-surfaces inline-details" data-detail="quota-activity">
+      <summary><span>${escapeHtml(text(lang, 'surfTitle'))}</span></summary>
+      <div class="disclosure-content">
+        <div class="attribution-head">
+          <span>${escapeHtml(text(lang, 'surfTitle'))}<em>${escapeHtml(text(lang, localOnly ? 'codexLocal' : 'attrEstimate'))}</em></span>
+          <b>${escapeHtml(text(lang, localOnly ? 'codexLocalTokens' : 'surfHead'))}</b>
+        </div>
+        <ul class="attribution-rows" aria-label="${escapeHtml(text(lang, 'surfAria'))}">${items}</ul>
+        <p class="attribution-note">${escapeHtml([waiting, pending, text(lang, localOnly ? 'codexAwait' : 'codexNote')].filter(Boolean).join(' · '))}</p>
+      </div>
+    </details>
+  `;
   }
 
   function surfaceBreakdownHtml(breakdown, { lang } = {}) {
@@ -1410,6 +1575,8 @@
     formatUsd,
     formatCostRange,
     surfaceBreakdownHtml,
+    codexBreakdownHtml,
+    codexDayHtml,
     formatCacheHit,
     cacheHitTone,
     isoDate,
@@ -1428,9 +1595,10 @@
     summaryText,
     changeInfo,
     changeHtml,
-    toggleHtml,
+    toggleHtml, syncRange, syncProviderStrip, localCards, budgetLabel,
     seriesFor,
     labelVisibility,
+    YEAR_LABEL_EVERY,
     chartHtml,
     fitLegends,
     lineChartHtml,
