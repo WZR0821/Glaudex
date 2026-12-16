@@ -183,10 +183,13 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
   if (tab === 'reset' && process.env.CMM_QA_CREDITS === '1') {
+    const originalCredits = require('../src/manual-credits').normalizeManualCredits(state.manualCredits);
     const run = (script) => window.webContents.executeJavaScript(`(async () => {
       const form = document.getElementById('creditForm');
+      const testExpiry = new Date('2099-01-15T16:20').getTime();
       const click = (id) => {
-        const button = document.querySelector('[data-credit="' + id + '"]');
+        const match = id === 'edit' ? '[data-expiry="' + testExpiry + '"]' : '';
+        const button = document.querySelector('[data-credit="' + id + '"]' + match);
         if (!button) throw new Error('missing ' + id + ': ' + document.getElementById('manualCredits').innerText);
         button.click();
       };
@@ -216,15 +219,16 @@ app.whenReady().then(async () => {
       form.elements.count.value = '5';
       click('save');
       await settled();
-      if (!document.getElementById('manualTotal').textContent.includes('5')) throw new Error('edit failed');
       click('edit');
+      if (form.elements.count.value !== '5') throw new Error('edit failed');
       click('remove');
       await settled();
-      if (document.querySelector('#creditList .credit-row')) throw new Error('remove failed');
+      if (document.querySelector('#creditList [data-expiry="' + testExpiry + '"]')) throw new Error('remove failed');
       click('add');
       form.elements.count.value = '2';
       form.elements.expiry.value = '2099-01-15T16:20';
     `);
+    require('node:assert/strict').deepEqual(state.manualCredits, originalCredits);
     await new Promise((resolve) => setTimeout(resolve, 320));
     if (reportedHeight) window.setSize(406, reportedHeight);
     await new Promise((resolve) => setTimeout(resolve, 180));
