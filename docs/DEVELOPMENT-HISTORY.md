@@ -1,6 +1,6 @@
 # Development history
 
-Glaudex 4.0 was developed by GPT-6.3 Astra. The original Codex Menu Meter development credits name Claude Fable 5.2 and GPT6 Astra. Individual releases record their own credits.
+Glaudex 4.1 was developed by Claude Opus 5.6. Glaudex 4.0 was developed by GPT-6.3 Astra. The original Codex Menu Meter development credits name Claude Fable 5.2 and GPT6 Astra. Individual releases record their own credits.
 
 ## Reconstructed snapshots
 

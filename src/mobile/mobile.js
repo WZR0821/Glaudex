@@ -1385,12 +1385,14 @@ els.quotaGrid?.addEventListener('click', (event) => {
 
 function renderUsage(usageSlice, activitySlice) {
   // 获取失败或超过 staleAfterMs 没刷新：标题右侧改成橙色的「数据截至 hh:mm」，卡片照常显示上次的数。
+  // Antigravity 没开时沿用的读数也写时间，但不用橙色（4.1.0）。
+  const held = Boolean(usageSlice?.data?.heldAt);
   const stale = Boolean(usageSlice?.data && usageSlice.fetchedAt)
-    && (usageSlice.status === 'error' || Boolean(PACE?.isStale(usageSlice.fetchedAt, usageSlice.staleAfterMs)));
+    && (held || usageSlice.status === 'error' || Boolean(PACE?.isStale(usageSlice.fetchedAt, usageSlice.staleAfterMs)));
   els.usageUpdated.textContent = stale
-    ? T('dataAsOf', { time: formatClock(usageSlice.fetchedAt) })
+    ? T('dataAsOf', { time: formatAsOf(usageSlice.fetchedAt) })
     : formatUpdated(usageSlice?.fetchedAt);
-  els.usageUpdated.classList.toggle('stale', stale);
+  els.usageUpdated.classList.toggle('stale', stale && !held);
   const usage = usageSlice?.data;
   if (['deepseek', 'qwen'].includes(provider) || (!usage && currentState?.providers?.[provider]?.capabilities && !['codex','claude','antigravity'].includes(provider))) {
     updateHtml(els.quotaGrid, CARDS.localCards(provider, usage, activitySlice?.data?.windows, lang, usageSlice?.error));
@@ -2824,6 +2826,13 @@ function formatClock(value) {
   const date = new Date(Number(value) || value);
   if (Number.isNaN(date.getTime())) return '--';
   return new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(date);
+}
+
+// 当天写几点；隔天只写日期，标题旁边放不下两样。
+function formatAsOf(value) {
+  const date = new Date(Number(value));
+  if (date.toDateString() === new Date().toDateString()) return formatClock(value);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
 function formatDateTime(value) {

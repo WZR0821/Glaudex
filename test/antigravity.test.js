@@ -383,3 +383,116 @@ test('local quota without a tier only fetches the plan and survives a plan outag
   assert.equal((await read('B', false, 'free-tier')).planType, 'Google AI Pro');
   assert.deepEqual(paths, Array(4).fill('/v1internal:loadCodeAssist'));
 });
+
+// ---- 4.1.0：关掉 Antigravity 后保留最后一次真实读数 ----
+const { createAntigravityUsageReader, settleQuota, quotaFromSample, dropPlaceholderSamples } = require('../src/antigravity');
+const HOUR = 3600_000;
+const T0 = Date.UTC(2026, 11, 25, 4, 39);
+const live = (used, resetAt) => ({ usedPercent: used, remainingPercent: 100 - used, resetAt });
+const idle = () => ({ usedPercent: 0, remainingPercent: 100, resetAt: null, inactive: true });
+const gemini = (five, week) => ({ key: 'gemini', label: 'Gemini', five, week, others: [] });
+const other = (five = idle(), week = idle()) => ({ key: '3p', label: 'Claude/GPT', five, week, others: [] });
+const localReading = (extra = {}) => ({ source: 'local', planType: 'Google AI Pro', account: 'me', groups: [gemini(live(26, T0 + 3 * HOUR), live(7, T0 + 80 * HOUR)), other()], ...extra });
+// 2026-12-25 用真实账号读到的后台返回：只有 Claude/GPT 一组，剩余 100%、没有重置时间。
+const CLOUD_PLACEHOLDER = () => ({ source: 'cloud', planType: 'Google AI Pro', account: null, groups: [other()] });
+
+async function readerFixture(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'glaudex-ag-hold-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const box = { now: T0, next: localReading(), file: path.join(dir, 'antigravity-quota.json') };
+  box.open = (options = {}) => createAntigravityUsageReader({ file: box.file, now: () => box.now, ...options, read: async () => {
+    if (box.next instanceof Error) throw box.next;
+    return box.next;
+  } });
+  return box;
+}
+
+test('closing Antigravity keeps the last real reading until each window resets', async (t) => {
+  const box = await readerFixture(t);
+  let read = box.open();
+  const before = await read();
+  assert.equal(before.heldAt, undefined);
+  box.next = CLOUD_PLACEHOLDER();
+  box.now += HOUR;
+  const held = await read();
+  assert.equal(held.heldAt, T0);
+  assert.deepEqual([held.primaryWindow, held.secondaryWindow, held.extraWindows, held.planType],
+    [before.primaryWindow, before.secondaryWindow, before.extraWindows, before.planType]);
+  // 关掉 Glaudex 再开，读的是存盘的那份；断网也一样。
+  read = box.open();
+  assert.equal((await read()).primaryWindow.usedPercent, 26);
+  box.next = Object.assign(new Error('offline'), { code: 'ENOTFOUND' });
+  assert.equal((await read()).secondaryWindow.usedPercent, 7);
+  // 5 小时到点：这一张恢复成满的、还没开始计时，一周不动。
+  box.now = T0 + 3 * HOUR;
+  const later = await read();
+  assert.deepEqual([later.primaryWindow.remainingPercent, later.primaryWindow.inactive, later.primaryWindow.resetAt], [100, true, null]);
+  assert.equal(later.secondaryWindow.usedPercent, 7);
+  box.now = T0 + 81 * HOUR;
+  assert.equal((await read()).secondaryWindow.remainingPercent, 100);
+  // 重新打开，换成真实读数，不再标沿用。
+  box.next = localReading({ groups: [gemini(live(3, box.now + 5 * HOUR), live(1, box.now + 160 * HOUR)), other()] });
+  const reopened = await read();
+  assert.equal(reopened.heldAt, undefined);
+  assert.equal(reopened.primaryWindow.usedPercent, 3);
+  assert.doesNotMatch(await fs.readFile(box.file, 'utf8'), /@|token/i);
+});
+
+test('without any stored reading a placeholder is reported as not running instead of 100%', async (t) => {
+  const box = await readerFixture(t);
+  box.next = CLOUD_PLACEHOLDER();
+  await assert.rejects(box.open()(), { code: 'antigravity-not-running' });
+  // 新账号两组都给了、都没用过：这是真的 100%。
+  box.next = { ...CLOUD_PLACEHOLDER(), groups: [gemini(idle(), idle()), other()] };
+  assert.equal((await box.open()()).primaryWindow.remainingPercent, 100);
+});
+
+test('an upgrade without a stored file starts from the last real quota sample', async (t) => {
+  const box = await readerFixture(t);
+  const samples = [
+    { t: T0 - HOUR, five: 26, week: 7, fiveReset: T0 + 3 * HOUR, weekReset: T0 + 80 * HOUR },
+    { t: T0, five: 0, week: 0, fiveReset: null, weekReset: null }
+  ];
+  box.next = CLOUD_PLACEHOLDER();
+  const usage = await box.open({ seed: () => quotaFromSample(samples) })();
+  assert.equal(usage.heldAt, T0 - HOUR);
+  assert.deepEqual([usage.primaryWindow.usedPercent, usage.primaryWindow.group, usage.secondaryWindow.usedPercent], [26, 'Gemini', 7]);
+  assert.deepEqual(usage.extraWindows.map((item) => [item.label, item.inactive]), [['Claude/GPT', true], ['Claude/GPT', true]]);
+  assert.equal(quotaFromSample([samples[1]]), null);
+  // 曲线里的假 0 去掉；真的到了重置时间以后的 0 留着。
+  const afterReset = { ...samples[1], t: T0 + 81 * HOUR };
+  assert.deepEqual(dropPlaceholderSamples([samples[1], ...samples, afterReset]), [samples[1], samples[0], afterReset]);
+});
+
+test('cloud groups with real numbers replace only themselves', () => {
+  const { store } = settleQuota(localReading(), null, T0);
+  const now = T0 + HOUR;
+  const mixed = settleQuota({ ...CLOUD_PLACEHOLDER(), groups: [other(live(40, now + HOUR), live(9, now + 90 * HOUR))] }, store, now);
+  assert.equal(mixed.held, true);
+  assert.equal(mixed.at, T0);
+  assert.deepEqual(mixed.store.groups.map((group) => [group.key, group.five.usedPercent, group.at]), [['gemini', 26, T0], ['3p', 40, now]]);
+  const full = settleQuota({ ...localReading(), source: 'cloud', groups: [gemini(live(30, now + HOUR), live(8, now + 80 * HOUR))] }, store, now);
+  assert.equal(full.held, false);
+  assert.equal(full.store.groups[0].five.usedPercent, 30);
+});
+
+test('a blank local answer right after launch waits, another account or 15 minutes of it does not', () => {
+  const { store } = settleQuota(localReading(), null, T0);
+  const blank = localReading({ groups: [gemini(idle(), idle()), other()] });
+  const first = settleQuota(blank, store, T0 + 60_000);
+  assert.equal(first.held, true);
+  assert.equal(settleQuota(blank, first.store, T0 + 10 * 60_000).held, true);
+  assert.equal(settleQuota(blank, first.store, T0 + 17 * 60_000).held, false);
+  assert.equal(settleQuota({ ...blank, account: 'someone-else' }, store, T0 + 60_000).held, false);
+  // 中间关掉过就重新计时。
+  const closed = settleQuota(CLOUD_PLACEHOLDER(), first.store, T0 + 2 * 60_000);
+  assert.equal(closed.store.blankSince, undefined);
+});
+
+test('a running Antigravity that fails to answer is still an error', async (t) => {
+  const box = await readerFixture(t);
+  const read = box.open();
+  await read();
+  box.next = Object.assign(new Error('timeout'), { running: true });
+  await assert.rejects(read(), /timeout/);
+});

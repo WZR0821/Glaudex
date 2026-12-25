@@ -6,7 +6,8 @@
 //     给的是剩余比例 remainingFraction 和重置时间 resetTime；
 //   GetUserStatus：套餐（userTier）。返回里还有姓名和邮箱，这里只取套餐名，别的不进状态。
 // 只连 127.0.0.1；令牌只放在请求头里，不写日志、不进状态、不给手机。
-// Antigravity 没开时语言服务不在，额度读不到（报 antigravity-not-running），已读到的数字保留并标「数据截至」。
+// Antigravity 没开时语言服务不在，改问 Google 的后台接口；它 2026-12 起只回占位数据（见 settleQuota），
+// 所以最后一次真实读数按分组存盘，关掉 Antigravity 或 Glaudex 都接着用，标「数据截至」（4.1.0）。
 //
 // token：每个会话一个 SQLite（~/.gemini/antigravity/conversations/<会话>.db）。gen_metadata 表每行是一次模型生成
 // （CortexStepGeneratorMetadata），里面 ChatModelMetadata.usage 是 ModelUsageStats：
@@ -20,6 +21,8 @@ const https = require('https');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { fileURLToPath } = require('url');
+const { createHash } = require('crypto');
+const { writeFileAtomic } = require('./core/storage');
 
 const execFileAsync = promisify(execFile);
 
@@ -312,6 +315,11 @@ function resetCreditsOf() {
 // group 字段是分组名（界面上 Gemini 写 Antigravity、Claude/GPT 写 GPT/Claude）；extraWindows 里的 fold 指明属于哪张卡，label 是显示名，
 // name 是历史采样和提醒用的唯一键（一周就是组名，5 小时加「 · 5h」）。
 function normalizeAntigravityUsage(summary, status = null) {
+  const groups = quotaGroupsOf(summary);
+  return groups.length ? usageFromGroups(groups, planLabelOf(status) || planLabelOf(summary)) : null;
+}
+
+function quotaGroupsOf(summary) {
   const rawGroups = Array.isArray(summary?.response?.groups)
     ? summary.response.groups
     : Array.isArray(summary?.groups) ? summary.groups : [];
@@ -330,8 +338,10 @@ function normalizeAntigravityUsage(summary, status = null) {
     }
     if (windows.five || windows.week || windows.others.length) groups.push({ key, label, ...windows });
   }
-  if (!groups.length) return null;
+  return groups;
+}
 
+function usageFromGroups(groups, planType = null) {
   const main = groups.find((group) => group.key === MAIN_GROUP_KEY) || groups[0];
   const others = groups.filter((group) => group !== main);
   const fiveGroup = main.five ? main : others.find((group) => group.five) || null;
@@ -360,12 +370,118 @@ function normalizeAntigravityUsage(summary, status = null) {
     if (secondaryWindow) delete secondaryWindow.group;
   }
   return {
-    planType: planLabelOf(status) || planLabelOf(summary),
+    planType,
     resetCredits: resetCreditsOf(),
     limitReached: [primaryWindow, secondaryWindow, ...extraWindows].some((item) => item && item.usedPercent >= 100),
     primaryWindow,
     secondaryWindow,
     extraWindows
+  };
+}
+
+// ---- 保留最后一次真实读数（4.1.0） ----
+
+// 一组额度里有没有真的在计时或已经用掉的窗口。占位数据全是「剩余 100%、没有重置时间」。
+const groupWindows = (group) => [group?.five, group?.week, ...(group?.others || [])].filter(Boolean);
+const isLive = (windowValue, now) => windowValue.usedPercent > 0 && (!windowValue.resetAt || windowValue.resetAt > now);
+const hasReading = (group) => groupWindows(group).some((item) => item.usedPercent > 0 || item.resetAt);
+
+// Antigravity 关着就不会再用掉额度：没到重置时间照旧，过了重置时间就是满的、还没开始计时。
+function rollWindow(windowValue, now) {
+  if (!windowValue?.resetAt || windowValue.resetAt > now) return windowValue || null;
+  return { ...(windowValue.kind ? { kind: windowValue.kind } : {}), usedPercent: 0, remainingPercent: 100, resetAt: null, inactive: true };
+}
+
+function rollGroup(group, now) {
+  return { ...group, five: rollWindow(group.five, now), week: rollWindow(group.week, now),
+    others: (group.others || []).map((item) => rollWindow(item, now)) };
+}
+
+const LOCAL_PLACEHOLDER_LIMIT_MS = 15 * 60_000;
+
+// 把这次读到的和上次存下的合成要显示的一份。reading 是 { source, groups, planType, account }，没读到就是 null。
+// 后台接口 2026-12 实测只回「Claude/GPT 剩余 100%、没有重置时间」，连 Gemini 那组都没有：
+// 照单全收就是用户看到的「一关 Antigravity 就变 100%」。规则：
+//   本机语言服务给的是准的；刚启动、还没登录好时也可能给占位数据，同一账号最多等 15 分钟就认它。
+//   后台给的按组看：有用量或重置时间的组才采用，其余沿用存下的。
+function settleQuota(reading, last, now = Date.now()) {
+  const known = last?.version === 1 && Array.isArray(last.groups) && last.groups.length > 0;
+  const { blankSince = null, ...stored } = known ? last : {};
+  const fresh = () => ({
+    store: { version: 1, account: reading.account || null, planType: reading.planType || null, groups: reading.groups.map((group) => ({ ...group, at: now })) },
+    at: now,
+    held: false
+  });
+  if (!reading) return known ? hold(stored, now) : null;
+  if (reading.source === 'local') {
+    const samePerson = !reading.account || !stored.account || reading.account === stored.account;
+    const running = known && stored.groups.some((group) => groupWindows(group).some((item) => isLive(item, now)));
+    const since = blankSince || now;
+    if (running && samePerson && !reading.groups.some(hasReading) && now - since < LOCAL_PLACEHOLDER_LIMIT_MS) {
+      return hold({ ...stored, blankSince: since }, now);
+    }
+    return fresh();
+  }
+  const real = new Map(reading.groups.filter(hasReading).map((group) => [group.key, { ...group, at: now }]));
+  if (!known) {
+    // 没存过，后台又只有占位数据（连主分组都没有）：不知道就说不知道，不能写成 100%。
+    return real.size || reading.groups.some((group) => group.key === MAIN_GROUP_KEY) ? fresh() : null;
+  }
+  const groups = stored.groups.map((group) => real.get(group.key) || group);
+  for (const group of reading.groups) if (!groups.some((item) => item.key === group.key)) groups.push({ ...group, at: now });
+  return hold({ ...stored, groups, planType: reading.planType || stored.planType }, now);
+}
+
+// 时间以主分组为准：它是这次刚读到的就不算沿用。
+function hold(store, now) {
+  const main = store.groups.find((group) => group.key === MAIN_GROUP_KEY) || store.groups[0];
+  return { store, at: Number(main.at) || null, held: Number(main.at) !== now };
+}
+
+// 从 4.0 升上来还没有存档：用额度曲线里最后一个真实采样顶上。
+function quotaFromSample(samples) {
+  const sample = (samples || []).findLast((item) => item?.weekReset || item?.fiveReset);
+  if (!sample) return null;
+  const windowOf = (used, resetAt) => (Number.isFinite(used)
+    ? { usedPercent: used, remainingPercent: 100 - used, resetAt: resetAt || null, ...(!used && !resetAt ? { inactive: true } : {}) } : null);
+  return { version: 1, account: null, planType: null, groups: [{ key: MAIN_GROUP_KEY, label: 'Gemini',
+    five: windowOf(sample.five, sample.fiveReset), week: windowOf(sample.week, sample.weekReset), others: [], at: sample.t }] };
+}
+
+// 4.0 及以前把占位数据也记进了额度曲线（两个窗口都是 0、都没有重置时间），曲线一关 Antigravity 就掉到 0。
+// 同一周里前面有真实读数、周额度还没到重置时间的，肯定是假的，去掉；到了重置时间以后的留着。
+function dropPlaceholderSamples(samples) {
+  let weekReset = 0;
+  return (samples || []).filter((item) => {
+    if (item?.weekReset) weekReset = item.weekReset;
+    return !(!item?.weekReset && !item?.fiveReset && !item?.five && !item?.week && !item?.ex && weekReset > item?.t);
+  });
+}
+
+// 应用用的读取入口：每次读完和存盘的那份合一下，再存回去。file 为空时只留在内存里。
+function createAntigravityUsageReader({ file = null, read = readAntigravityQuota, now = Date.now, seed = () => null } = {}) {
+  let last;
+  const load = async () => {
+    if (last !== undefined) return;
+    try { last = file ? JSON.parse(await fs.readFile(file, 'utf8')) : null; } catch { last = null; }
+    last ||= seed();
+  };
+  return async () => {
+    await load();
+    let reading = null;
+    let failure = null;
+    try { reading = await read(); } catch (error) { failure = error; }
+    // Antigravity 开着却读不到，是真的出错了：照旧报错（界面上次的数还在）。
+    if (failure?.running) throw failure;
+    const at = now();
+    const settled = settleQuota(reading, last, at);
+    if (!settled) throw failure || codedError('antigravity-not-running');
+    if (file && JSON.stringify(settled.store) !== JSON.stringify(last || null)) {
+      await writeFileAtomic(file, JSON.stringify(settled.store)).catch(() => {});
+    }
+    last = settled.store;
+    const usage = usageFromGroups(settled.held ? last.groups.map((group) => rollGroup(group, at)) : last.groups, last.planType);
+    return settled.held ? { ...usage, heldAt: settled.at } : usage;
   };
 }
 
@@ -634,7 +750,7 @@ async function readCloudPlan(creds, accessToken, callCloud, now) {
   return label;
 }
 
-async function readAntigravityUsageFromCloud({
+async function readAntigravityQuotaFromCloud({
   readCredentials = readAntigravityCredentials,
   refreshOAuth = refreshAntigravityOAuth,
   callCloud = callCloudCodeApi,
@@ -655,10 +771,9 @@ async function readAntigravityUsageFromCloud({
       throw error;
     }
   }
-  const usage = normalizeAntigravityUsage(summary);
-  if (usage) usage.planType = await readCloudPlan(creds, accessToken, callCloud, now) || usage.planType;
-  if (!usage) throw codedError('antigravity-bad-data');
-  return usage;
+  const groups = quotaGroupsOf(summary);
+  if (!groups.length) throw codedError('antigravity-bad-data');
+  return { source: 'cloud', groups, planType: await readCloudPlan(creds, accessToken, callCloud, now) || planLabelOf(summary), account: null };
 }
 
 function clearAntigravityCloudTokenCache() {
@@ -667,7 +782,18 @@ function clearAntigravityCloudTokenCache() {
   cloudTokenCache = null;
 }
 
-async function readAntigravityUsage({
+// 账号只用来判断换没换人：邮箱取哈希，原文不进状态、不落盘。
+function accountOf(status) {
+  const user = status?.userStatus || status?.response?.userStatus || status;
+  return typeof user?.email === 'string' && user.email ? createHash('sha256').update(user.email.trim().toLowerCase()).digest('hex').slice(0, 24) : null;
+}
+
+async function readAntigravityUsage(options) {
+  const { groups, planType } = await readAntigravityQuota(options);
+  return usageFromGroups(groups, planType);
+}
+
+async function readAntigravityQuota({
   root = antigravityRoot(),
   isAlive = isProcessAlive,
   call = callLanguageServer,
@@ -695,8 +821,8 @@ async function readAntigravityUsage({
       }
       continue;
     }
-    const usage = normalizeAntigravityUsage(summary, status);
-    if (usage) {
+    const usage = { source: 'local', groups: quotaGroupsOf(summary), planType: planLabelOf(status) || planLabelOf(summary), account: accountOf(status) };
+    if (usage.groups.length) {
       // 本机额度正常但套餐名缺失时只补查套餐，失败不丢掉已读到的窗口。
       if ((!usage.planType || usage.planType === 'Starter') && canUseCloud) {
         try {
@@ -713,15 +839,22 @@ async function readAntigravityUsage({
   }
 
   if (canUseCloud) {
-    const cloudUsage = await readAntigravityUsageFromCloud({
-      readCredentials: readCredentials || readAntigravityCredentials,
-      refreshOAuth,
-      callCloud
-    });
-    if (cloudUsage) return cloudUsage;
+    try {
+      const cloudUsage = await readAntigravityQuotaFromCloud({
+        readCredentials: readCredentials || readAntigravityCredentials,
+        refreshOAuth,
+        callCloud
+      });
+      if (cloudUsage) return cloudUsage;
+    } catch (error) {
+      if (hubs.length) error.running = true;
+      throw error;
+    }
   }
 
-  throw localError || codedError('antigravity-not-running');
+  const failure = localError || codedError('antigravity-not-running');
+  if (hubs.length) failure.running = true;
+  throw failure;
 }
 
 // ---- 本机 token 记录 ----
@@ -1155,7 +1288,10 @@ module.exports = {
   readAntigravityCredentials,
   refreshAntigravityOAuth,
   callCloudCodeApi,
-  readAntigravityUsageFromCloud,
+  createAntigravityUsageReader,
+  quotaFromSample,
+  dropPlaceholderSamples,
+  settleQuota,
   clearAntigravityCloudTokenCache,
   normalizeAntigravityUsage,
   readAntigravityUsage,

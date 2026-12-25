@@ -4,9 +4,9 @@
 
 Track coding activity, remaining quota and reset times from the macOS menu bar. Glaudex reads local sessions from eight providers, separates models used through other clients, and lets you check the same dashboard on your phone.
 
-**Glaudex 4.0 was developed by GPT-6.3 Astra.** Maintained by Jerry Wong. [What changed in 4.0](docs/RELEASE-4.0.0.md) · [All releases](https://github.com/WZR0821/Glaudex/releases)
+**Glaudex 4.1 was developed by Claude Opus 5.6**, building on 4.0 by GPT-6.3 Astra. Maintained by Jerry Wong. [What changed in 4.1](docs/RELEASE-4.1.0.md) · [All releases](https://github.com/WZR0821/Glaudex/releases)
 
-[Download for Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v4.0.0/Glaudex-macOS26-AppleSilicon-4.0.0.dmg) · [Download for Intel](https://github.com/WZR0821/Glaudex/releases/download/v4.0.0/Glaudex-macOS26-Intel-4.0.0.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v4.0.0/SHA256SUMS-4.0.0.txt)
+[Download for Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v4.1.0/Glaudex-macOS26-AppleSilicon-4.1.0.dmg) · [Download for Intel](https://github.com/WZR0821/Glaudex/releases/download/v4.1.0/Glaudex-macOS26-Intel-4.1.0.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v4.1.0/SHA256SUMS-4.1.0.txt)
 
 <p>
   <img src="docs/screenshots/kimi-v4.png" width="46%" alt="Kimi Code quota windows and 30-day activity">
@@ -30,7 +30,7 @@ Upgrades reuse your local history and settings. If you still use Codex Menu Mete
 | --- | --- | --- |
 | GPT / Codex | Rollouts, compressed archives and project totals | Plan, usage windows, reset credits and model radar. Cloud Work usage is estimated. Regular chats are only counted. |
 | Claude Code | Local transcripts and Cowork records | Plan windows, model-specific limits and estimated cloud activity |
-| Google Antigravity | Local sessions, including models used within Antigravity | Quota groups for Antigravity and GPT/Claude |
+| Google Antigravity | Local sessions, including models used within Antigravity | Quota groups for Antigravity and GPT/Claude. The last reading stays while the app is closed. |
 | Kimi Code | Current and legacy wire logs, including agent sessions | Coding Plan limits when available |
 | DeepSeek Harness | JSONL, Zstandard sessions and supported SQLite views | Account balance, paid and promotional funds, optional monthly budget |
 | GLM Coding | Recognized models in shared clients or a custom log directory | Time windows and MCP limits when reported |
@@ -45,7 +45,7 @@ A GLM call made in Claude Code appears under GLM. Known external models are excl
 - **Chats · Work** combines the cloud usage that OpenAI’s daily report lists outside Codex. Glaudex converts its share into equivalent tokens using that day’s local Codex usage, subtracts Work already measured on this Mac and assigns the rest to local dates. In current reports this covers Work only.
 - **Regular chats** are counted, never converted to tokens. OpenAI reports no usage for them, so a day with chats and no other activity shows a dash. The count comes from creation and last-update times in the signed-in account’s desktop catalog at `~/.codex/sqlite/codex.db`. Titles and messages are not read. Updates that touch three or more conversations within seconds are ignored. Glaudex keeps hashed conversation identifiers for up to 800 local days.
 - **API cost** estimates what the recorded tokens would cost at reference rates. Billing regions, discounts, subscriptions and model aliases can change the actual charge. Unknown models are flagged as unpriced. A DeepSeek budget uses local calendar months and available cost estimates. It does not change your account limits.
-- **Account windows** come from provider responses. Their totals can include activity on other devices. Cloud usage marked ≈ is estimated from quota samples. A quota point represents one percent of a window. Curves have gaps when Glaudex was closed.
+- **Account windows** come from provider responses. Their totals can include activity on other devices. Cloud usage marked ≈ is estimated from quota samples. A quota point represents one percent of a window. Curves have gaps when Glaudex was closed. When a provider cannot be read, the last reading stays with its time. Antigravity reports real quota only while it is running, so Glaudex keeps that reading until each window resets.
 - **Resets** include a separate list for reminders you add by hand. Editing one cannot spend an official reset credit. Notifications can cover thresholds, pace, expiration and service incidents.
 
 ## Phone access and privacy

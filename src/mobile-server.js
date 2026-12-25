@@ -116,6 +116,7 @@ function sanitizeUsageSlice(slice) {
     staleAfterMs: safeNumber(slice?.staleAfterMs),
     retryAt: safeNumber(slice?.retryAt),
     data: data ? {
+      ...(safeNumber(data.heldAt) > 0 ? { heldAt: safeNumber(data.heldAt) } : {}),
       fiveHourUnlimited: Boolean(data.fiveHourUnlimited),
       ...(data.localOnly != null ? { localOnly: Boolean(data.localOnly) } : {}),
       ...(data.limitReached != null ? { limitReached: Boolean(data.limitReached) } : {}),

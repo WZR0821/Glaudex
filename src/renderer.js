@@ -1471,15 +1471,17 @@ function renderMeters(usageState, provider, activityState) {
   }
   const officialSuffix = official && usage ? T(official.suffix) : '';
   // 刷新失败或睡眠后没刷到：数字照常显示，但标明数据截至何时，避免把旧数字当成实时。
-  const stale = Boolean(usage) && (usageState.status === 'error' || PACE?.isStale(usageState.fetchedAt, usageState.staleAfterMs));
+  // Antigravity 没开时沿用最后一次读到的额度（4.1.0）：同样写明时间，但不是出错，不用橙色。
+  const held = Boolean(usage?.heldAt);
+  const stale = Boolean(usage) && (held || usageState.status === 'error' || PACE?.isStale(usageState.fetchedAt, usageState.staleAfterMs));
   const retry = Number(usageState.retryAt) > Date.now() ? T('retryAt', { time: formatResetClock(usageState.retryAt) }) : '';
   els.usageUpdated.textContent = usageState.fetchedAt
     ? stale
-      ? `${T('dataAsOf', { time: formatShortTime(usageState.fetchedAt) })}${retry ? ` · ${retry}` : ''}`
+      ? `${T('dataAsOf', { time: isSameDay(new Date(usageState.fetchedAt), new Date()) ? formatShortTime(usageState.fetchedAt) : formatDateTime(usageState.fetchedAt) })}${retry ? ` · ${retry}` : ''}`
       : `${T('updatedAt', { time: formatShortTime(usageState.fetchedAt) })}${officialSuffix}`
     : '';
-  els.usageUpdated.classList.toggle('stale', stale);
-  els.usageUpdated.title = stale
+  els.usageUpdated.classList.toggle('stale', stale && !held);
+  els.usageUpdated.title = held ? T('heldTip') : stale
     ? [usageState.error || T('dataStaleTip'), retry].filter(Boolean).join(' · ')
     : official && usage ? T(official.tip) : '';
   if (['deepseek', 'qwen'].includes(provider) || (!usage && PROVIDERS.HARNESS_IDS.includes(provider))) {

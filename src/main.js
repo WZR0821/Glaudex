@@ -22,7 +22,8 @@ const { accountKey, chatSince, readChatActivity, mergeChatActivity } = require('
 const { CHAT_WORK, updateEstimates, createReportReader, weeklyBreakdown, estimateChatWork, mergeChatWorkDays } = require('./codex-breakdown');
 const { parseCodexRolloutLines } = require('./codex-token-activity');
 const { parseClaudeTranscriptLines } = require('./claude-token-activity');
-const { readAntigravityUsage, createAntigravityActivityReader } = require('./antigravity');
+const { createAntigravityUsageReader, quotaFromSample, dropPlaceholderSamples, createAntigravityActivityReader } = require('./antigravity');
+const { packLastUsage, restoreSlice, keepsRestored, normalizeArchive, swapSamples } = require('./usage-memory');
 const { isCredentialUsable, isRefreshTokenExpired, mergeRefreshedOAuth } = require('./claude-credentials');
 const { parseClaudeTimestamp, normalizeClaudeOfficialUsage, resolveClaudePlan } = require('./claude-usage');
 const { backfillFiles, settleDedupe, fileSignature, historyScanNeeded } = require('./history-backfill');
@@ -152,6 +153,7 @@ function watchPendingLegacyMigration() {
     // 旧版已经退出：重启一次，在启动最早的时候完成迁移（这时还没读设置和存档）。
     // app.exit 不走 before-quit，先把排着队的每日存档写下去（3.0.3 修）。
     flushDailyStoreSync();
+    flushUsageHistorySync();
     app.relaunch();
     app.exit(0);
   }, 60_000);
@@ -213,6 +215,7 @@ const EXTRA_PROVIDER_META = Object.fromEntries(HARNESS_IDS.map((id) => [id, {
 const CLAUDE_ENTRY_CACHE_MS = 30_000;
 const SETTINGS_PATH = path.join(app.getPath('userData'), 'settings.json');
 const USAGE_HISTORY_PATH = path.join(app.getPath('userData'), 'usage-history.json');
+const LAST_USAGE_PATH = path.join(app.getPath('userData'), 'last-usage.json');
 const USAGE_HISTORY_RETENTION_MS = 30 * 24 * 3600_000;
 // 最近 24 小时保留原始样本，更早的压成 15 分钟一个。
 const USAGE_HISTORY_RAW_MS = 24 * 3600_000;
@@ -465,7 +468,8 @@ function refreshStateSlice(jobKey, stateKey, loadData, { formatError, onSettled 
         data,
         error: null,
         errorCode: null,
-        fetchedAt: Date.now(),
+        // 沿用的读数（Antigravity 没开）写它当初读到的时间。
+        fetchedAt: Number(data?.heldAt) || Date.now(),
         staleAfterMs: STALE_AFTER_MS[stateKey] || null,
         retryAt: null
       };
@@ -475,6 +479,7 @@ function refreshStateSlice(jobKey, stateKey, loadData, { formatError, onSettled 
       const retryAt = error?.status === 429 ? noteRateLimited(jobKey, error) : null;
       state[stateKey] = {
         ...state[stateKey],
+        ...(state[stateKey].restored && !keepsRestored(error) ? { data: null, fetchedAt: null } : {}),
         status: 'error',
         error: formatError ? formatError(error) : error.message,
         // 渲染层按错误码决定展示形态（例如 Claude 断连时给出「重新连接」）。
@@ -1880,7 +1885,10 @@ function refreshUsage() {
       fetchJson(RESET_CREDITS_URL, { headers })
         .catch((error) => ({ error: requestErrorMessage(error, 'Codex') }))
     ]);
-    const normalized = normalizeUsage(usage, resetCredits, state.usage?.data);
+    // 上一次的值只在同一个账号里沿用。
+    const { account } = codexIdentity(headers);
+    const normalized = normalizeUsage(usage, resetCredits, account && account === usageAccounts.codex ? state.usage?.data : null);
+    usageAccounts.codex = account;
     requestCodexReport(usage, headers);
     return normalized;
   }, {
@@ -2592,6 +2600,7 @@ async function fetchClaudeOfficialUsage(credentials) {
   }
   const livePlan = resolveClaudePlan(profile);
   if (livePlan) claudePlanSnapshot = livePlan;
+  usageAccounts.claude = claudeIdentity.key;
   return normalizeClaudeOfficialUsage(raw, {
     planType: livePlan || claudePlanSnapshot || resolveClaudePlan(null, credentials?.subscriptionType)
   });
@@ -2968,8 +2977,13 @@ const antigravityReader = createAntigravityActivityReader({
 let antigravityEntriesSnapshot = { entries: null, scannedAt: 0 };
 let antigravityEntriesInflight = null;
 
+const readAntigravityUsage = createAntigravityUsageReader({
+  file: path.join(app.getPath('userData'), 'antigravity-quota.json'),
+  seed: () => quotaFromSample(usageHistory.antigravity)
+});
+
 function refreshAntigravityUsage() {
-  return refreshStateSlice('antigravity-usage', 'antigravityUsage', () => readAntigravityUsage(), {
+  return refreshStateSlice('antigravity-usage', 'antigravityUsage', readAntigravityUsage, {
     formatError: antigravityErrorMessage,
     onSettled: () => {
       recordUsageSample('antigravity');
@@ -3972,10 +3986,13 @@ let alertState = { windows: {}, credentials: {}, status: {}, credits: {}, update
 let alertStateSaveTimer = null;
 
 const sampleAccounts = {};
+const sampleArchive = {};
 function selectSampleAccount(provider, key) {
   if (!key || key === sampleAccounts[provider]) return;
+  const { archive, samples } = swapSamples(sampleArchive[provider], usageHistory[provider], sampleAccounts[provider], key, Date.now() - USAGE_HISTORY_RETENTION_MS);
   if (sampleAccounts[provider]) {
-    usageHistory[provider] = [];
+    sampleArchive[provider] = archive;
+    usageHistory[provider] = samples;
     refreshUsageHistoryView(provider);
   }
   sampleAccounts[provider] = key;
@@ -3986,6 +4003,7 @@ async function loadUsageHistory() {
     const raw = JSON.parse(await fs.readFile(USAGE_HISTORY_PATH, 'utf8'));
     for (const id of ['claude','codex']) if (raw.accounts?.[id]) sampleAccounts[id] = raw.accounts[id];
     const cutoff = Date.now() - USAGE_HISTORY_RETENTION_MS;
+    for (const id of ['claude','codex']) sampleArchive[id] = normalizeArchive(raw.archived?.[id], cutoff);
     for (const provider of PROVIDER_IDS) {
       if (Array.isArray(raw?.[provider])) {
         usageHistory[provider] = raw[provider]
@@ -3993,6 +4011,7 @@ async function loadUsageHistory() {
           .sort((a, b) => a.t - b.t);
       }
     }
+    usageHistory.antigravity = dropPlaceholderSamples(usageHistory.antigravity);
     compactUsageHistory();
   } catch {
     // 首次运行没有历史文件，正常。
@@ -4004,8 +4023,50 @@ function queueUsageHistorySave() {
   if (usageHistorySaveTimer) return;
   usageHistorySaveTimer = setTimeout(() => {
     usageHistorySaveTimer = null;
-    writeFileAtomic(USAGE_HISTORY_PATH, JSON.stringify({ ...usageHistory, accounts: sampleAccounts })).catch(() => {});
+    writeFileAtomic(USAGE_HISTORY_PATH, serializeUsageHistory()).catch(() => {});
+    writeFileAtomic(LAST_USAGE_PATH, JSON.stringify(packUsageSlices())).catch(() => {});
   }, 30_000);
+}
+
+function serializeUsageHistory() {
+  return JSON.stringify({ ...usageHistory, accounts: sampleAccounts, archived: sampleArchive });
+}
+
+// 最后一次成功读到的额度（4.1.0）。Antigravity 按分组另存一份，见 src/antigravity.js。
+const LAST_USAGE_IDS = ['codex', 'claude', 'kimi', 'glm', 'minimax'];
+const usageAccounts = {};
+const usageKeyOf = (id) => (id === 'codex' ? 'usage' : `${id}Usage`);
+const keyAccount = (key) => (key ? createHash('sha256').update(`usage:${key}`).digest('hex').slice(0, 24) : null);
+
+function packUsageSlices() {
+  return packLastUsage(LAST_USAGE_IDS.map((id) => ({ id, account: usageAccounts[id], slice: state[usageKeyOf(id)] })));
+}
+
+async function restoreLastUsage() {
+  const raw = await readLocalJson(LAST_USAGE_PATH);
+  if (!raw) return;
+  for (const id of LAST_USAGE_IDS) {
+    if (!isProviderEnabled(id, settings.providerSettings)) continue;
+    const account = id === 'claude' ? claudeIdentity.key
+      : id === 'codex' ? await getCodexRequestHeaders().then((headers) => codexIdentity(headers).account).catch(() => null)
+        : keyAccount(await Promise.resolve(extraApiKey(id)).catch(() => null));
+    const key = usageKeyOf(id);
+    const slice = restoreSlice(raw, id, account, { staleAfterMs: STALE_AFTER_MS[key] || null });
+    if (!slice) continue;
+    usageAccounts[id] = account;
+    state[key] = slice;
+  }
+}
+
+// 退出前把排着队的采样和额度写下去，不丢最后半分钟。
+function flushUsageHistorySync() {
+  if (!usageHistorySaveTimer) return;
+  clearTimeout(usageHistorySaveTimer);
+  usageHistorySaveTimer = null;
+  try {
+    writeFileAtomicSync(USAGE_HISTORY_PATH, serializeUsageHistory());
+    writeFileAtomicSync(LAST_USAGE_PATH, JSON.stringify(packUsageSlices()));
+  } catch { /* 保留上一次完整的文件 */ }
 }
 
 // 超过 24 小时的样本压成 15 分钟一个（保留重置前的峰值），这样能留 30 天而文件不膨胀。
@@ -4050,6 +4111,8 @@ function recordUsageSample(provider) {
   checkCredentialAlerts(provider, slice);
   if (slice.status !== 'ok' || !slice.data) return;
   const usage = slice.data;
+  // 沿用的读数不是新的观察：不进曲线，也不触发提醒（4.1.0）。
+  if (usage.heldAt) return;
   if (!hasCapability(provider, 'usageHistory') || (provider === 'deepseek' && !usage.secondaryWindow)) return;
   const now = Date.now();
   const week = Number.isFinite(usage.secondaryWindow?.usedPercent) && !usage.secondaryWindow.stale ? usage.secondaryWindow.usedPercent : null;
@@ -4783,6 +4846,7 @@ async function readExtraUsage(id) {
   if (id === 'glm') return readGlmUsage();
   if (id === 'qwen') return { localOnly: true, extraWindows: [] };
   const key = await extraApiKey(id);
+  usageAccounts[id] = keyAccount(key);
   if (!key && id === 'deepseek') return { localOnly: true, extraWindows: [] };
   if (!key) throw extraError('no-api-key');
   const headers = { Authorization: 'Bearer ' + key };
@@ -4807,6 +4871,7 @@ function extraUsageErrorMessage(id, error) {
 
 async function readKimiUsage() {
   const apiKey = await extraApiKey('kimi');
+  usageAccounts.kimi = keyAccount(apiKey);
   if (!apiKey) throw extraError('no-api-key');
   const headers = { Authorization: `Bearer ${apiKey}`, 'User-Agent': 'KimiCLI/1.6' };
   let raw;
@@ -4833,6 +4898,7 @@ async function readRegionalUsage(id, urls, headers, normalize) {
 
 async function readGlmUsage() {
   const apiKey = await extraApiKey('glm');
+  usageAccounts.glm = keyAccount(apiKey);
   if (!apiKey) throw extraError('no-api-key');
   return readRegionalUsage('glm', GLM_QUOTA_URLS, { Authorization: apiKey }, normalizeGlmUsage);
 }
@@ -5366,6 +5432,7 @@ app.whenReady().then(async () => {
   await loadUsageHistory();
   const oauth = (await readLocalJson(path.join(os.homedir(), '.claude.json')))?.oauthAccount;
   selectClaudeIdentity(oauth?.accountUuid, oauth?.organizationUuid);
+  await restoreLastUsage();
   await refreshModelCatalog();
   await loadRadarCache();
   if (!state.radar.data) state.radar.data = normalizeRadar(null);
@@ -5436,6 +5503,7 @@ function runPeriodicChecks() {
 app.on('before-quit', () => {
   panelPresenter?.cancel();
   flushDailyStoreSync();
+  flushUsageHistorySync();
   if (priceTableTimer) clearInterval(priceTableTimer);
   if (modelCatalogTimer) clearInterval(modelCatalogTimer);
   if (sendStateTimer) clearTimeout(sendStateTimer);

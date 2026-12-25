@@ -659,6 +659,7 @@
     paceTickTipAhead: ['竖线是匀速位置（应剩 {v}%）；现在快了 {delta} 个点，约 {time} 用完', 'Tick marks even pace ({v}% left); {delta} pts ahead, runs out around {time}', '縦線は均等ペース（残り {v}%）。{delta} pt 速く、{time} 頃に上限'],
     resetPassed: ['已重置', 'Reset', 'リセット済み'],
     dataAsOf: ['数据截至 {time}', 'Data as of {time}', '{time} 時点のデータ'],
+    heldTip: ['Antigravity 没开，显示最后一次读到的额度，到了重置时间会自动恢复', 'Antigravity is closed. Showing its last reading, which refills at the reset time.', 'Antigravity が起動していないため、最後に取得した値を表示しています。リセット時刻になると自動で回復します'],
     dataStaleTip: ['最近几次刷新没有拿到新数据，显示的是上次成功的结果', 'Recent refreshes failed; showing the last good data', '最近の更新に失敗したため、前回取得したデータを表示しています'],
     retryAt: ['{time} 重试', 'retry {time}', '{time} に再試行'],
     serviceLevel_none: ['正常', 'Operational', '正常'],

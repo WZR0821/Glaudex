@@ -31,7 +31,13 @@ function planLabel(raw) {
 function normalizeUsage(raw, resetCredits, previous = null, { invalidMessage = 'Invalid usage response', now = Date.now } = {}) {
   if (!raw?.rate_limit || typeof raw.rate_limit !== 'object') throw new Error(invalidMessage);
   const rateLimit = raw?.rate_limit || {};
-  const resetCreditSummary = resetCredits?.error
+  // 重置卡接口这次没读到：张数没变就沿用上次的卡（去掉已过期的），不要把有卡显示成读不到（4.1.0）。
+  const kept = resetCredits?.error && !previous?.resetCredits?.error && previous?.resetCredits?.credits?.length ? previous.resetCredits : null;
+  const count = raw?.rate_limit_reset_credits?.available_count;
+  const live = kept?.credits.filter((credit) => !credit.expiresAt || Date.parse(credit.expiresAt) > now());
+  const resetCreditSummary = kept && live.length && (count ?? kept.availableCount) === kept.availableCount
+    ? { availableCount: Math.max(0, kept.availableCount - (kept.credits.length - live.length)), credits: live, error: null }
+    : resetCredits?.error
     ? {
         availableCount: raw?.rate_limit_reset_credits?.available_count ?? 0,
         credits: [],
