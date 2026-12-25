@@ -41,7 +41,6 @@ test('product surfaces collapse Chat and Work once while splitting Codex by mode
   ]);
   const data = normalizeDailyReport({ ...report(mixed), units: 'credits' });
   assert.deepEqual(data, days);
-  assert.match(cards.codexDayHtml(data[day].rows, 'zh-CN'), /Chat · Work 25%/);
 });
 
 test('no invented model cross-tab, unknown surfaces do not count as Work, incomplete attribution stays unclassified', () => {
@@ -63,7 +62,7 @@ test('empty or failed daily reports show local tokens and pending status without
   assert.equal(result.pending, 11);
   assert.ok(result.rows.every(row => row.points === null));
   const html = cards.codexBreakdownHtml(result, { lang: 'zh-CN' });
-  assert.match(html, /Chat · Work/);
+  assert.match(html, /对话 · Work|Chats · Work/);
   assert.match(html, /11% 待分配/);
   assert.match(html, /本机占比/);
   assert.match(html, /GPT-6.3 Astra/);
@@ -152,7 +151,7 @@ test('cloud equivalent tokens subtract local Work, replace earlier estimates and
   const rows = mergeChatWorkDays([], more, '2026-12-16', '2026-12-17');
   assert.equal(rows[0].tokens, 500);
   assert.equal(rows[0].threads, 0);
-  assert.match(cards.modelsHtml(merged, { lang: 'zh-CN' }), /Chat · Work 含云端估算/);
+  assert.match(cards.modelsHtml(merged, { lang: 'zh-CN' }), /对话 · Work 按 OpenAI 日报里的占比折算，不是实测。/);
 });
 
 test('the archive can regroup Work by source without duplicating or losing the original price', () => {
@@ -170,16 +169,15 @@ test('the archive can regroup Work by source without duplicating or losing the o
   assert.deepEqual(row.models.map(m => m.value), [1000000,1000000]);
 });
 
-test('mobile carries aggregate rows only and the same estimated Chat · Work legend', () => {
+test('mobile carries aggregate rows only and the same estimated Chats · Work legend', () => {
   const codexBreakdown = { ...week(24, local), raw: 'private' };
-  const activity = { windows: { week: { codexBreakdown } }, codexDays: { [day]: days[day].rows },
+  const activity = { windows: { week: { codexBreakdown } },
     days: mergeChatWorkDays([], { [day]: { tokens: 100, costUsd: 2 } }, day, '9999') };
   const mobile = createMobilePayload({ tokenActivity: { data: activity } }).providers.codex.activity.data;
   assert.deepEqual(mobile.windows.week.codexBreakdown.rows, codexBreakdown.rows);
-  assert.deepEqual(mobile.codexDays, activity.codexDays);
   assert.equal(mobile.days[0].chatWorkTokens, 100);
   assert.doesNotMatch(JSON.stringify(mobile), /private/);
-  assert.match(cards.modelsHtml(mobile.days[0], { lang: 'en-US' }), /equivalent tokens/);
+  assert.match(cards.modelsHtml(mobile.days[0], { lang: 'en-US' }), /Chats · Work is converted from OpenAI’s daily report/);
 });
 
 test('a report without a separate Chat surface cannot assert a zero Chat quota', () => {

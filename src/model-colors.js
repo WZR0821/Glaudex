@@ -39,6 +39,8 @@ function normalizeRegistry(raw) {
     if (legacy) models[COWORK_KEY] = legacy[1];
   }
   for (const [key, entry] of Object.entries(models)) {
+    // 4.0.4：Chat 不再按样本折 token，让出它占的号。
+    if (key === 'glaudex:chat-estimate') continue;
     if (!key || key !== TOKEN_WEEK.colorKey(key) || !entry || typeof entry !== 'object') continue;
     const family = TOKEN_WEEK.shadeFamily(key);
     if (entry.family !== family) continue;

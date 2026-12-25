@@ -2020,14 +2020,14 @@ function renderTokenActivity(tokenState) {
               tabindex="${day.day === (selectedDay || today).day && !day.future ? 0 : -1}"
               aria-pressed="${day.day === (selectedDay || today).day}"
               role="button"
-              data-level="${day.level}" data-has-chat="${activity.chatDays?.[day.day] && !day.tokens ? 1 : 0}"
+              data-level="${day.level}"
               data-day="${escapeHtml(day.day)}"
               data-tokens="${escapeHtml(T('usedAmount', { v: dayTokens(day) }))}"
               data-cost="${escapeHtml(cellSecondaryText(day))}"
               data-cache="${escapeHtml(T('cacheHitRate', { v: formatCacheHitRate(day.cachedInputTokens, day.inputTokens) }))}"
               data-cache-tone="${cacheHitTone(day.cachedInputTokens, day.inputTokens)}"
               data-models="${escapeHtml(JSON.stringify(CARDS.dayTooltipModels(day, series)))}"
-              data-threads="${escapeHtml(CARDS.sessionLabel(lang, activity.chatDays?.[day.day], cellMetaText(day), day.threads))}"
+              data-threads="${escapeHtml(CARDS.sessionLabel(lang, activity.chatDays?.[day.day], cellMetaText(day)))}"
               aria-label="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: dayTokens(day) })}`)}"
               title="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: dayTokens(day) })}`)}"
             >
@@ -2066,7 +2066,6 @@ function renderTokenActivity(tokenState) {
   const markup = `
     <section class="token-card">
       <div class="token-stats">${statsHtml}</div>
-      ${CARDS.chatActivityHtml(activity.chatDays?.[today.day], lang, true, today)}
       ${CARDS.pendingCloudHtml(totals, lang)}
       <div class="token-range-stage${chartView ? ' is-week' : ''}${tokenRangeEnter ? ' range-enter' : ''}">
         ${heatmapHtml}
@@ -2102,7 +2101,7 @@ function renderTokenActivity(tokenState) {
 function tokenDayDetailHtml(view, today, selectedDay, activity, series = null) {
   const totals = view.totals;
   const windowDays = view.dayCount;
-  const detailSessions = (activity.chatDays?.[selectedDay.day] ? 'Codex · ' : '') + T('sessionsCount', { n: Number(selectedDay.threads || 0) });
+  const detailSessions = T('sessionsCount', { n: Number(selectedDay.threads || 0) });
   const detailCache = T('cacheHitRate', {
     v: formatCacheHitRate(selectedDay.cachedInputTokens, selectedDay.inputTokens)
   });
@@ -2127,8 +2126,7 @@ function tokenDayDetailHtml(view, today, selectedDay, activity, series = null) {
     </dl>
     ${CARDS.hoursHtml(selectedDay, { lang, windows: activity.fiveHourWindows, fiveHourUnlimited: activity.fiveHourUnlimited })}
     ${series ? CARDS.modelsHtml(selectedDay, { lang, series }) : ''}
-    ${selectedDay.day === today.day ? '' : CARDS.chatActivityHtml(activity.chatDays?.[selectedDay.day], lang, false, selectedDay)}
-    ${CARDS.codexDayHtml(activity.codexDays?.[selectedDay.day], lang)}
+    ${CARDS.chatActivityHtml(activity.chatDays?.[selectedDay.day], lang)}
     ${projectBreakdownHtml(selectedDay)}
     <p class="detail-note">${escapeHtml(costLine)}</p>
     ${unpricedLine ? `<p class="detail-note">${escapeHtml(unpricedLine)}</p>` : ''}
@@ -2141,7 +2139,7 @@ function tokenDayDetailHtml(view, today, selectedDay, activity, series = null) {
 function tokenColumnAttrs({ bucket, series }, chatDays) {
   const totals = bucket.totals;
   const meta = bucket.kind === 'day'
-    ? CARDS.sessionLabel(lang, chatDays?.[bucket.key], cellMetaText(totals), totals.threads)
+    ? CARDS.sessionLabel(lang, chatDays?.[bucket.key], cellMetaText(totals))
     : CARDS.text(lang, 'activeDays', { n: totals.activeDays, total: totals.dayCount });
   return [
     `data-tokens="${escapeHtml(T('usedAmount', { v: CARDS.bucketTokenLabel(bucket, chatDays, formatTokenCount(totals.tokens)) }))}"`,
@@ -2217,7 +2215,6 @@ function createTokenHeatmap(rawDays) {
       day: dayKey,
       dayNumber: date.getDate(),
       chatWorkTokens: source.chatWorkEstimate?.tokens,
-      chatEstimate: source.chatEstimate,
       cloudPoints: source.coworkEstimate?.points,
       threads: Number(source.threads || 0),
       value: future ? 0 : value,
@@ -3432,7 +3429,7 @@ function cellMetaText(day) {
 // gpt-6.2-sol → GPT-6.2 Sol、claude-opus-5-5 → Opus 5.5，和雷达页的型号写法一致（规则在 token-week.js）。
 function formatModelName(value) {
   if (value === 'glaudex:folded-models') return CARDS.text(lang, 'modelsFolded');
-  if (String(value || '').startsWith('glaudex:cowork-estimate')) return CARDS.modelLabel(value, lang);
+  if (/^glaudex:(?:cowork-estimate|chat-work)/.test(String(value || ''))) return CARDS.modelLabel(value, lang);
   return TOKEN_WEEK.formatModelName(value);
 }
 

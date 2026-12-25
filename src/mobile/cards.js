@@ -29,30 +29,25 @@
   const ATTRIBUTION_ROWS = 3;
 
   const CHAT_WORK = 'glaudex:chat-work';
-  const CHAT_ESTIMATE = 'glaudex:chat-estimate';
   const TEXT = {
-    chatRecap: ['Chat 活跃 {n} 天。', 'Chat active on {n} days.', 'Chat の利用は {n} 日間です。'],
-    chatText: ['按文本估算', 'Visible text', '表示テキストから推定'],
-    chatSample: ['按样本粗估', 'Based on past turns', '過去の会話から概算'],
-    chatMixed: ['文本与样本估算', 'Text and past turns', 'テキストと履歴から推定'],
-    chatCombined: ['含 Work', 'Includes Work', 'Work 込み'],
-    chatEstimateNote: [
-      'Chat 估算已计入总量。可见消息按文本分词，缺少文本时按本账号的每轮样本粗估。不含隐藏推理、重复上下文或费用。',
-      'Chat estimates are included. Visible messages use tokenized text. Other activity uses typical tokens per turn for this account. This excludes hidden reasoning, repeated context and cost.',
-      'Chat の推定値は合計に含まれます。表示テキストのトークン数、またはこのアカウントの過去の会話から概算します。非公開の推論、文脈の再送、料金は含みません。'
-    ],
-    chatSessions: ['Chat · {n} 个会话', 'Chat · {n} conversations', 'Chat · 会話 {n} 件'],
-    chatActivity: [
-      'Chat · {n} 个会话 · Token 未单列',
-      'Chat · {n} recorded · Tokens unavailable separately',
-      'Chat · 会話記録 {n} 件 · 個別のトークン数は不明'
-    ],
-    chatToday: ['今天', 'Today', '今日'],
+    modelChatWork: ['对话 · Work', 'Chats · Work', 'チャット · Work'],
     chatWorkNote: [
-      'Chat · Work 含云端估算。按 OpenAI 日报和本机 Codex 用量折算等效 Token，已扣除本机 Work 记录。按额度变化、Chat 记录或时长分摊到本地日期。',
-      'Chat · Work includes equivalent tokens estimated from OpenAI’s UTC reports and local Codex logs. Daily estimates use local dates and exclude measured Work.',
-      'Chat · Work には OpenAI の日報（UTC）とこの Mac の Codex 利用量から推定したトークンを含みます。ローカル日付に配分し、計測済みの Work は除外します。'
+      '对话 · Work 按 OpenAI 日报里的占比折算，不是实测。',
+      'Chats · Work is converted from OpenAI’s daily report, not measured.',
+      'チャット · Work は OpenAI の日報の比率から換算した値で、実測ではありません。'
     ],
+    // 普通对话只记个数：OpenAI 的额度和日报里都没有它，折成 token 只能靠猜（4.0.4）。
+    chatCount: [
+      '普通对话 {n} 个，OpenAI 不提供用量。',
+      'Regular chats: {n}. OpenAI reports no usage for them.',
+      '通常のチャット {n} 件。OpenAI は使用量を公開していません。'
+    ],
+    chatRecap: [
+      '有普通对话的日子 {n} 天，OpenAI 不提供用量。',
+      'Regular chats on {n} days. OpenAI reports no usage for them.',
+      '通常のチャットを使った日は {n} 日。OpenAI は使用量を公開していません。'
+    ],
+    chatTip: ['普通对话 {n} 个', 'Regular chats: {n}', '通常のチャット {n} 件'],
     codexNote: [
       '按 OpenAI 日报估算各项用量，日报可能延迟。',
       'Usage is estimated from OpenAI’s daily reports, which may lag.',
@@ -64,7 +59,6 @@
     codexLocal: ['本机', 'Local', 'ローカル'],
     codexLocalCost: ['本机费用占比', 'Local cost share', 'ローカル費用比率'],
     codexLocalTokens: ['本机占比 · Token', 'Local share · Tokens', 'ローカル比率 · Token'],
-    codexDaily: ['同名 UTC 日的 OpenAI 日报占比', 'OpenAI shares for this UTC date', '同じ日付の OpenAI 日報（UTC）'],
     codexUnreported: ['未单列', 'Not reported', '内訳なし'],
     codexPendingShort: ['待更新', 'Pending', '集計待ち'],
     codexAwait: ['暂按本机 Token 显示占比，日报更新后换算周额度。', 'Showing local token shares until OpenAI reports the split.', '日報が届くまではこの Mac のトークン比率を表示します。'],
@@ -413,7 +407,6 @@
       estimated: Boolean(source.estimated),
       cloudPoints: num(source.coworkEstimate?.points ?? source.cloudPoints),
       chatWorkTokens: num(source.chatWorkEstimate?.tokens ?? source.chatWorkTokens),
-      chatEstimateTokens: num(source.chatEstimate?.tokens),
       pendingCloudPoints: num(source.pendingCloudPoints),
       unpricedTokens: num(source.unpricedTokens),
       unpricedModels: Array.isArray(source.unpricedModels) ? source.unpricedModels.map(String) : [],
@@ -465,7 +458,6 @@
       tokensEstimated: false,
       cloudPoints: 0,
       chatWorkTokens: 0,
-      chatEstimateTokens: 0,
       pendingCloudPoints: 0,
       unpricedTokens: 0,
       threads: 0,
@@ -493,7 +485,6 @@
       totals.threads += day.threads;
       totals.cloudPoints += day.cloudPoints || 0;
       totals.chatWorkTokens += day.chatWorkTokens || 0;
-      totals.chatEstimateTokens += day.chatEstimateTokens || 0;
       totals.pendingCloudPoints += day.pendingCloudPoints || 0;
       if (day.tokens > 0 || day.pendingCloudPoints > 0 || day.chatCount > 0) totals.activeDays += 1;
       for (const model of day.unpricedModels) unpricedModels.add(model);
@@ -661,7 +652,7 @@
       report.chatActiveDays ||= Object.keys(activity?.chatDays || {}).filter(day => day >= report.start && day <= report.end).length;
       if (report.chatActiveDays) report.activeDays = Math.max(report.activeDays, merged.activeDays);
       Object.assign(totals, {
-        chatWorkTokens: merged.chatWorkTokens, chatEstimateTokens: merged.chatEstimateTokens, cloudPoints: merged.cloudPoints,
+        chatWorkTokens: merged.chatWorkTokens, cloudPoints: merged.cloudPoints,
         tokens: report.tokens,
         ioTokens: report.ioTokens,
         inputTokens: report.inputTokens,
@@ -751,6 +742,7 @@
     if (name === 'glaudex:folded-models') return text(lang, 'modelsFolded');
     // 对话、Cowork 等云端入口按官方百分比折算的 token（3.0.2 起，src/cowork-estimate.js；3.0.8 起合成一项）。
     if (isCoworkModel(name)) return text(lang, 'modelCoworkEstimate');
+    if (name === CHAT_WORK) return text(lang, 'modelChatWork');
     return TOKEN_WEEK.formatModelName(name) || text(lang, 'modelUnknown');
   }
 
@@ -1225,14 +1217,14 @@
     return (Array.isArray(day?.models) ? day.models : [])
       .filter((model) => model?.model && TOKEN_WEEK.modelTokens(model) > 0)
       .map((model) => ({ model: model.model, value: TOKEN_WEEK.modelTokens(model), slot: series?.slots?.get(model.model) || 'other',
-        ...(model.model === CHAT_ESTIMATE || (model.model === CHAT_WORK && day.chatWorkTokens > 0) ? { estimated: true } : {}) }));
+        ...(model.model === CHAT_WORK && day.chatWorkTokens > 0 ? { estimated: true } : {}) }));
   }
 
   function tooltipModels(bucket, series) {
     return bucket.totals.models
       .filter((model) => model.model && model.value > 0)
       .map((model) => ({ model: model.model, value: model.value, slot: series.slots.get(model.model) || 'other',
-        ...(model.model === CHAT_ESTIMATE || (model.model === CHAT_WORK && bucket.totals.chatWorkTokens > 0) ? { estimated: true } : {}) }));
+        ...(model.model === CHAT_WORK && bucket.totals.chatWorkTokens > 0 ? { estimated: true } : {}) }));
   }
 
   // 桌面悬停、手机和云同步页点按共用相同的明细和配色。
@@ -1278,10 +1270,9 @@
       ${segments.map((segment) => {
         const share = Math.round((segment.value / day.tokens) * 1000) / 10;
         const name = bySlot.get(segment.slot);
-        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${isCoworkModel(name) || name === CHAT_ESTIMATE || (hasWorkEstimate && name === CHAT_WORK) ? '≈' : ''}${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
+        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${isCoworkModel(name) || (hasWorkEstimate && name === CHAT_WORK) ? '≈' : ''}${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
       }).join('')}
     </ul>
-    ${num(totals.chatEstimateTokens ?? totals.chatEstimate?.tokens) > 0 ? `<p class="detail-note cowork-note">${escapeHtml(text(lang, 'chatEstimateNote'))}</p>` : ''}
     ${hasWorkEstimate ? `<p class="detail-note cowork-note">${escapeHtml(text(lang, 'chatWorkNote'))}</p>` : ''}
     ${hasCowork ? `<p class="detail-note cowork-note">${escapeHtml(cloudPoints > 0 ? text(lang, 'cloudEquivalent', { n: Number(cloudPoints.toFixed(2)) }) : text(lang, 'coworkNote'))}</p>` : ''}
   `;
@@ -1518,9 +1509,9 @@
     return Object.keys(chatDays).some(d => chatDays[d] > 0 && d >= bucket.start && d <= bucket.end) ? '—' : formatted;
   }
 
-  function sessionLabel(lang, count, measured, threads) {
-    if (!(count > 0)) return measured;
-    return (threads > 0 ? 'Codex · ' + measured + ' · ' : '') + text(lang, 'chatSessions', { n: count });
+  // 悬停提示的最后一行：本机会话数，后面补一句当天的普通对话数。
+  function sessionLabel(lang, count, measured) {
+    return count > 0 ? `${measured} · ${text(lang, 'chatTip', { n: count })}` : measured;
   }
 
   function dayTokenLabel(day, chatDays, formatted) {
@@ -1533,26 +1524,10 @@
     return bucketTokenLabel({ start: view.rangeStart, end, totals: view.totals }, chatDays, formatted);
   }
 
-  function chatActivityHtml(n, lang, today = false, day = {}) {
+  // 单日明细里的一句话，只在当天有普通对话时出现。
+  function chatActivityHtml(n, lang) {
     if (!Number.isSafeInteger(n) || n < 1) return '';
-    const estimate = day.chatEstimate;
-    const tokens = num(estimate?.tokens);
-    const work = num(day.chatWorkTokens ?? day.chatWorkEstimate?.tokens);
-    let label = (today ? text(lang, 'chatToday') + ' · ' : '') + text(lang, tokens || work ? 'chatSessions' : 'chatActivity', { n });
-    if (tokens || work) {
-      const method = !tokens ? 'chatCombined' : estimate.visible === tokens ? 'chatText' : estimate.visible ? 'chatMixed' : 'chatSample';
-      label += ` · ≈${formatTokens(lang, tokens || work)} · ${text(lang, method)}`;
-    }
-    return `<p class="detail-note chat-activity${today ? ' chat-today' : ''}">${escapeHtml(label)}</p>`;
-  }
-
-  function codexDayHtml(rows, lang) {
-    if (!rows?.length) return '';
-    const items = rows.filter(row => row.share > 0).map(row => {
-      const name = row.model === '?' ? text(lang, 'codexOther') : modelLabel(row.model, lang);
-      return `${name} ${formatPercent(row.share * 100)}`;
-    });
-    return `<p class="detail-note">${escapeHtml(text(lang, 'codexDaily'))} · ${escapeHtml(items.join(' / '))}</p>`;
+    return `<p class="detail-note chat-activity">${escapeHtml(text(lang, 'chatCount', { n }))}</p>`;
   }
 
   function codexBreakdownHtml(breakdown, { lang } = {}) {
@@ -1651,7 +1626,6 @@
     dayTokenLabel,
     rangeTokenLabel,
     chatActivityHtml,
-    codexDayHtml,
     formatCacheHit,
     cacheHitTone,
     isoDate,

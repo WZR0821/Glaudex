@@ -199,8 +199,6 @@ function sanitizeEstimates(day) {
   if (day?.estimated) out.estimated = true;
   const work = safeNumber(day?.chatWorkEstimate?.tokens);
   if (work > 0) out.chatWorkTokens = work;
-  const chat = safeNumber(day?.chatEstimate?.tokens);
-  if (chat > 0) out.chatEstimate = { tokens: chat, visible: Math.min(chat, Math.max(0, safeNumber(day.chatEstimate.visible) || 0)) };
   const cloudPoints = safeNumber(day?.coworkEstimate?.points);
   if (cloudPoints > 0) out.cloudPoints = cloudPoints;
   const points = safeNumber(day?.pendingCloudPoints);
@@ -334,11 +332,6 @@ function sanitizeActivitySlice(slice) {
       ...(data.chatDays ? { chatDays: Object.fromEntries(Object.entries(data.chatDays)
         .filter(([day, n]) => ISO_DAY.test(day) && Number.isSafeInteger(n) && n > 0)
         .sort(([a], [b]) => a.localeCompare(b)).slice(-800)) } : {}),
-      ...(data.codexDays ? { codexDays: Object.fromEntries(Object.entries(data.codexDays)
-        .filter(([date, rows]) => ISO_DAY.test(date) && Array.isArray(rows)).sort(([a], [b]) => a.localeCompare(b)).slice(-30)
-        .map(([date, rows]) => [date, rows.map(row => ({
-          model: String(row?.model || '?').slice(0, 96), share: safeNumber(row?.share)
-        }))])) } : {}),
       days: Array.isArray(data.days) ? data.days.slice(-30).map(sanitizeActivityDay) : [],
       history: sanitizeActivityHistory(data.history),
       ...(Number.isInteger(data.scanProgress?.done) && data.scanProgress.total > 0

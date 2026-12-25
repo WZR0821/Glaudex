@@ -628,7 +628,6 @@ function main() {
   // 型号配色登记表（3.0.1）：和主进程一样，把三家的型号按天登记一遍，同一张表挂到三份活动数据上。
   state.manualCredits = Object.fromEntries(state.enabledProviders.map(id => [id, [{ count: 2, expiresAt: now + DAY_MS }]]));
   state.tokenActivity.data.windows.week.codexBreakdown = { startAt: now - DAY_MS, rows: [{ model: 'gpt-6.1-sol', tokens: 42000, points: 20 }] };
-  state.tokenActivity.data.codexDays = { [isoDay(new Date(now))]: [{ model: 'gpt-6.1-sol', share: 0.8 }] };
   state.deepseekStatus = { status: 'ok', data: { level: 'minor', home: 'https://status.deepseek.com/',
     components: [{ name: 'API', level: 'minor' }], incidents: [] }, fetchedAt: now };
   const models = { kimi: 'kimi-k2.5', deepseek: 'deepseek-v4-pro', glm: 'glm-4.7', qwen: 'qwen3-coder-plus', minimax: 'minimax-m2.5' };

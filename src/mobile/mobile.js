@@ -2003,7 +2003,6 @@ function renderActivity(activitySlice) {
         </dl>
         <div class="selected-day-detail" id="tokenDetail">${tokenDetailHtml(selectedDay)}</div>`
     : CARDS.bucketDetailHtml(view, selectedBucket, { lang, series: currentWeekSeries });
-  const todayChats = activity.chatDays?.[today.day];
   const summaryText = dayView
     ? `${formatDay(selectedDay.day)} · ${CARDS.dayTokenLabel(selectedDay, activity.chatDays, formatTokens(selectedDay.tokens))}`
     : CARDS.summaryText(selectedBucket, lang, view);
@@ -2013,7 +2012,7 @@ function renderActivity(activitySlice) {
   updateHtml(els.tokenCard, `
     <div class="token-summary">
       <div>
-        <span>${escapeHtml(T('todayUsed'))}${todayChats ? '<em class="chat-compact"> · Chat ' + (today.chatEstimate?.tokens ? '≈' + escapeHtml(formatTokens(today.chatEstimate.tokens, false)) : '×' + escapeHtml(todayChats)) + '</em>' : ''}</span>
+        <span>${escapeHtml(T('todayUsed'))}</span>
         <strong>${CARDS.dayTokenLabel(today, activity.chatDays, tokenValueHtml(today.tokens))}</strong>
       </div>
       <div>
@@ -2021,7 +2020,6 @@ function renderActivity(activitySlice) {
         <strong>${CARDS.rangeTokenLabel(view, activity.chatDays, tokenValueHtml(totals.tokens))}</strong>
       </div>
     </div>
-    ${CARDS.chatActivityHtml(todayChats, lang, true, today)}
     <div class="token-stage${chartView ? ' is-week' : ''}${tokenRangeEnter ? ' range-enter' : ''}">
     <div class="heatmap"${chartView ? ' inert aria-hidden="true"' : ''}>
       ${days.map((day, index) => `
@@ -2030,7 +2028,7 @@ function renderActivity(activitySlice) {
           type="button"
           data-day="${escapeHtml(day.day)}"
           aria-pressed="${day.day === (selectedDay || today).day}"
-          data-level="${dayLevels[index]}" data-has-chat="${activity.chatDays?.[day.day] && !day.tokens ? 1 : 0}"
+          data-level="${dayLevels[index]}"
           aria-label="${escapeHtml(day.day)}"
         >${escapeHtml(day.day.endsWith('-01') ? String(Number(day.day.slice(5, 7))) + '/1' : String(Number(day.day.slice(-2))))}</button>
       `).join('')}
@@ -2091,8 +2089,7 @@ function tokenDetailHtml(day) {
     windows: currentTokenActivity?.fiveHourWindows,
     fiveHourUnlimited: currentTokenActivity?.fiveHourUnlimited
   });
-  const chat = CARDS.chatActivityHtml(currentTokenActivity?.chatDays?.[day.day], lang, day.day === currentTokenView?.today, day);
-  return tokenDetailTemplate(day) + hours + models + chat + CARDS.codexDayHtml(currentTokenActivity?.codexDays?.[day.day], lang);
+  return tokenDetailTemplate(day) + hours + models + CARDS.chatActivityHtml(currentTokenActivity?.chatDays?.[day.day], lang);
 }
 
 function normalizeDays(rawDays) {
@@ -2112,7 +2109,6 @@ function normalizeDays(rawDays) {
     days.push({
       day: key,
       chatWorkTokens: source.chatWorkTokens,
-      chatEstimate: source.chatEstimate,
       cloudPoints: source.cloudPoints,
       tokens: Number(source.tokens ?? source.value ?? 0) || 0,
       ioTokens: Number(source.ioTokens || 0) || 0,
@@ -2129,7 +2125,7 @@ function normalizeDays(rawDays) {
 }
 
 function tokenDetailTemplate(day) {
-  const detailMeta = `${currentTokenActivity?.chatDays?.[day.day] ? 'Codex · ' : ''}${T('sessions', { count: day.threads })} · ${T('cost', { value: formatUsd(day.costUsd) })}`;
+  const detailMeta = `${T('sessions', { count: day.threads })} · ${T('cost', { value: formatUsd(day.costUsd) })}`;
   const cacheText = T('cacheHit', { value: formatCacheHitRate(day.cachedInputTokens, day.inputTokens) });
   // 日期和总量已经写在这一栏的标题行里，这里只补会话数、折算成本和命中率。
   return `
@@ -2553,7 +2549,7 @@ function normalizeModelKey(value) {
 function formatModelName(value) {
   // 快照太大时折叠的型号（第 09 项），和「未知型号」分开写。
   if (value === 'glaudex:folded-models') return CARDS.text(lang, 'modelsFolded');
-  if (String(value || '').startsWith('glaudex:cowork-estimate')) return CARDS.modelLabel(value, lang);
+  if (/^glaudex:(?:cowork-estimate|chat-work)/.test(String(value || ''))) return CARDS.modelLabel(value, lang);
   return TOKEN_WEEK.formatModelName(value) || 'Model';
 }
 
@@ -3026,7 +3022,7 @@ function showTokenTip(cell, totals, models, monthly = false, animate = true) {
   const label = monthly ? CARDS.bucketTokenLabel(bucket, chats, formatted) : CARDS.dayTokenLabel(totals, chats, formatted);
   const meta = monthly
     ? CARDS.text(lang, 'activeDays', { n: totals.activeDays, total: totals.dayCount })
-    : CARDS.sessionLabel(lang, chats?.[cell.dataset.day], T('sessions', { count: totals.threads || 0 }), totals.threads);
+    : CARDS.sessionLabel(lang, chats?.[cell.dataset.day], T('sessions', { count: totals.threads || 0 }));
   tipTarget?.removeAttribute('aria-describedby');
   tipTarget = cell;
   cell.setAttribute('aria-describedby', tokenTip.id);

@@ -284,8 +284,7 @@
       if (/^kimi-for-coding$/i.test(raw)) return 'Kimi Coding';
       return brand + raw.slice(brand.length).replace(/-([a-z0-9])/gi, (_, c) => ' ' + c.toUpperCase());
     }
-    if (raw === 'glaudex:chat-estimate') return 'Chat';
-    if (raw === 'glaudex:chat-work') return 'Chat · Work';
+    if (raw === 'glaudex:chat-work') return 'Chats · Work';
     const claudeMatch = raw.match(/^claude-([a-z]+)-(\d+(?:-\d+)*)(?:-(?:high|medium|low|max|xhigh|thinking))?$/i);
     if (claudeMatch) {
       const family = claudeMatch[1];

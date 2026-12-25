@@ -5,7 +5,7 @@ const { mkdtempSync, rmSync, existsSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { readChatActivity, accountKey, chatSince, mergeChatActivity, chatTokenEstimates, mergeChatTokenDays, CHAT_ESTIMATE } = require('../src/chat-activity');
+const { readChatActivity, accountKey, chatSince, mergeChatActivity } = require('../src/chat-activity');
 const cards = require('../src/mobile/cards');
 const { createMobilePayload } = require('../src/mobile-server');
 
@@ -23,10 +23,10 @@ test('catalog counts distinct Chat creations and latest updates on local days on
   const local = (d, h = 0) => new Date(2026, 11, d, h).getTime() / 1000;
   const start = local(14);
   const today = local(16);
-  insert.run('private', 'chatgpt', today, today + 1, 0);
-  insert.run('private', 'chatgpt', today, today + 2, 0);
-  insert.run('across', 'chatgpt', start, today, 0);
-  insert.run('older', 'chatgpt', start - 1, today, 0);
+  insert.run('private', 'chatgpt', today, today + 60, 0);
+  insert.run('private', 'chatgpt', today, today + 120, 0);
+  insert.run('across', 'chatgpt', start, today + 600, 0);
+  insert.run('older', 'chatgpt', start - 1, today + 1200, 0);
   insert.run('excluded', 'codex', today, today, 0);
   insert.run('missing', 'chatgpt', today, today, 1);
   insert.run('future', 'chatgpt', today + 3601, today + 3602, 0);
@@ -57,9 +57,10 @@ test('Chat without a report is visible on both clients without fabricating usage
   const mobile = createMobilePayload({ tokenActivity: { data: activity } }).providers.codex.activity.data;
   assert.deepEqual(mobile.chatDays, { [day]: 1 });
   assert.deepEqual(mobile.days, []);
-  assert.match(cards.chatActivityHtml(1, 'zh-CN', true), /今天 · Chat · 1 个会话 · Token 未单列/);
-  assert.match(cards.chatActivityHtml(1, 'en-US'), /Tokens unavailable/);
-  assert.match(cards.chatActivityHtml(1, 'ja-JP'), /トークン/);
+  assert.match(cards.chatActivityHtml(1, 'zh-CN'), /普通对话 1 个，OpenAI 不提供用量。/);
+  assert.match(cards.chatActivityHtml(1, 'en-US'), /Regular chats: 1\. OpenAI reports no usage/);
+  assert.match(cards.chatActivityHtml(1, 'ja-JP'), /チャット 1 件/);
+  assert.equal(cards.chatActivityHtml(0, 'zh-CN'), '');
   assert.equal(cards.chatActivityHtml(undefined, 'en-US'), '');
   assert.equal(cards.dayTokenLabel({ day, tokens: 0 }, mobile.chatDays, '0'), '—');
   assert.equal(cards.dayTokenLabel({ day, tokens: 0 }, {}, '0'), '0');
@@ -98,9 +99,10 @@ test('chat-only days count as active without a zero token label across ranges', 
     if (bucket) {
       assert.equal(cards.bucketTokenLabel(bucket,data.chatDays,'0'), '—');
       assert.match(cards.chartHtml(v, { lang:'zh-CN' }), /aria-label="[^"]* · —"/);
-    } else assert.match(cards.bucketDetailHtml(v,null,{ lang:'zh-CN' }), /Chat/);
+    } else assert.match(cards.bucketDetailHtml(v,null,{ lang:'zh-CN' }), /有普通对话的日子 1 天/);
   }
-  assert.match(cards.sessionLabel('zh-CN',1,'2 个会话',2), /Codex · 2 个会话 · Chat · 1 个会话/);
+  assert.match(cards.sessionLabel('zh-CN',1,'2 个会话'), /^2 个会话 · 普通对话 1 个$/);
+  assert.equal(cards.sessionLabel('zh-CN',0,'2 个会话'), '2 个会话');
 });
 
 test('a locked catalog yields no observation and retains the cached daily set', t => {
@@ -117,66 +119,57 @@ test('a locked catalog yields no observation and retains the cached daily set', 
   } finally { db.close(); }
 });
 
+// 2026-12-23 14:30：六个旧对话在 8 秒里一起被改了更新时间，4.0.3 把它们算成当天聊了六个。
+test('a batch rewrite of update times is not activity, creations and single updates are', t => {
+  const file = fixture(t);
+  const db = new DatabaseSync(file);
+  db.exec('CREATE TABLE local_thread_catalog(thread_id, source_kind, source_created_at, source_updated_at, missing_candidate, host_id)');
+  const insert = db.prepare("INSERT INTO local_thread_catalog VALUES (?, 'chatgpt', ?, ?, 0, 'chatgpt:a')");
+  const at = (d, h, m = 0, sec = 0) => new Date(2026, 11, d, h, m, sec).getTime() / 1000;
+  [0, 1.8, 3.6, 4.7, 5.8, 7.4].forEach((offset, i) => insert.run('batch' + i, at(17, 9 + i), at(23, 14, 30) + offset));
+  // 当天新建、随后也被这一批碰到的：新建那一刻仍然算。
+  insert.run('created-today', at(23, 10), at(23, 14, 30, 9));
+  insert.run('pair-1', at(20, 9), at(22, 9));
+  insert.run('pair-2', at(20, 10), at(22, 9, 0, 2));
+  db.close();
+  const now = at(24, 12) * 1000;
+  const events = readChatActivity(file, 0, { accountId: 'a', nowMs: now });
+  const { store, counts } = mergeChatActivity(null, events, now);
+  assert.deepEqual(counts, { '2026-12-17': 6, '2026-12-20': 2, '2026-12-22': 2, '2026-12-23': 1 });
+  assert.equal(store.version, 2);
+  // 再读一次结果不变，也不会把这一批补回来。
+  assert.deepEqual(mergeChatActivity(store, events, now), { store, counts });
+});
 
-test('visible Chat samples survive rescans and enter both daily and weekly totals exactly once', () => {
-  const day = '2026-12-10', id = 'aa11223344556677', key = day + '/' + id;
-  const through = new Date(2026, 11, 10, 14).getTime(), now = new Date(2026, 11, 16).getTime();
-  const saved = { version: 1, days: { [day]: [id] }, samples: {
-    [key]: { input: 42, output: 658, turns: 2, through, text: 'private' },
-    [day + '/bbbbbbbbbbbbbbbb']: { input: 10, output: 30, turns: 1, through }
-  } };
-  const { store, counts } = mergeChatActivity(saved, [{ day, id, at: through }], now);
-  assert.deepEqual(Object.keys(store.samples), [key]);
-  assert.ok(!JSON.stringify(store).includes('private'));
-  assert.deepEqual(mergeChatActivity(store, null, now).store, store);
-  const estimates = chatTokenEstimates(store, {});
-  const base = [{ day, tokens: 300, value: 300, costUsd: 2, models: [{ model: 'local', value: 300, costUsd: 2 }] }];
-  const apply = rows => mergeChatTokenDays(rows, estimates, day, '2026-12-11');
-  const days = apply(base);
-  assert.deepEqual(apply(days), days);
-  assert.equal(days[0].tokens, 1000);
-  assert.equal(days[0].costUsd, 2);
-  assert.equal(days[0].unpricedTokens, 700);
-  assert.equal(days[0].models.find(m => m.model === CHAT_ESTIMATE).value, 700);
-  const report = require('../src/usage-recap').buildWeeklyReport([], { now, mergedDays: days, chatDays: counts });
-  assert.equal(report.tokens, 1000);
-  assert.equal(report.costUsd, 2);
-  assert.equal(report.sessions, 0);
-  const mobile = createMobilePayload({ tokenActivity: { data: { chatDays: counts, days, weeklyReport: report } } }).providers.codex.activity.data;
-  assert.ok(!JSON.stringify(mobile).includes(id));
-  assert.deepEqual(mobile.days[0].chatEstimate, { tokens: 700, visible: 700 });
-  assert.match(cards.chatActivityHtml(1, 'zh-CN', true, mobile.days[0]), /≈700 token · 按文本估算/);
-  assert.match(cards.chatActivityHtml(1, 'en-US', true, mobile.days[0]), /Visible text/);
+test('upgrading a version 1 store drops batch updates and old token samples once', () => {
+  const now = new Date(2026, 11, 25).getTime();
+  const a = 'aaaaaaaaaaaaaaaa', b = 'bbbbbbbbbbbbbbbb', c = 'cccccccccccccccc';
+  const saved = { version: 1, days: { '2026-12-17': [a], '2026-12-23': [a, b, c] },
+    samples: { ['2026-12-17/' + a]: { input: 284, output: 3520, turns: 3, through: 1 } }, observations: { ['2026-12-23/' + b]: { at: 1, rounds: 1 } } };
+  const day = '2026-12-23';
+  const events = [{ day, id: a, at: 1, bulk: true }, { day, id: b, at: 1, bulk: true }, { day, id: b, at: 2 }];
+  // 库被锁住读不到时先不动，等下次读到了再清。
+  assert.deepEqual(mergeChatActivity(saved, null, now).store, { version: 1, days: saved.days });
+  const { store, counts } = mergeChatActivity(saved, events, now);
+  assert.deepEqual(store, { version: 2, days: { '2026-12-17': [a], [day]: [b, c] } });
+  assert.deepEqual(counts, { '2026-12-17': 1, [day]: 2 });
+  // 版本 2 里已经记下的真实活动，不会因为后来的批量刷新被删。
+  assert.deepEqual(mergeChatActivity(store, [{ day, id: c, at: 3, bulk: true }], now).store, store);
+});
+
+test('chats never add tokens, unpriced usage or an unknown model to any range', () => {
+  const day = '2026-12-10', now = new Date(2026, 11, 16);
+  const days = [{ day, tokens: 300, value: 300, costUsd: 2, threads: 1, models: [{ model: 'gpt-6.3-astra', value: 300, costUsd: 2 }] }];
+  const chatDays = { [day]: 3 };
+  const report = require('../src/usage-recap').buildWeeklyReport([], { now: now.getTime(), mergedDays: days, chatDays });
+  assert.equal(report.tokens, 300);
+  assert.equal(report.unpricedTokens, 0);
+  const mobile = createMobilePayload({ tokenActivity: { data: { chatDays, days, weeklyReport: report } } }).providers.codex.activity.data;
   for (const range of ['week', 'month', 'year', 'recap']) {
-    const view = cards.buildView(range, mobile, { now: new Date(now) });
-    assert.equal(view.totals.tokens, 1000);
-    assert.equal(view.totals.chatEstimateTokens, 700);
+    const view = cards.buildView(range, mobile, { now });
+    assert.equal(view.totals.tokens, 300, range);
+    assert.deepEqual(view.totals.models.map(row => row.model), ['gpt-6.3-astra'], range);
   }
-});
-
-test('activity after a sample uses account-specific tokens per turn without retroactively pricing old threads', () => {
-  const day = '2026-12-15', id = '1234567890abcdef', key = day + '/' + id;
-  const through = new Date(2026, 11, 15, 12).getTime(), now = new Date(2026, 11, 16, 20).getTime();
-  const saved = { version: 1, days: { [day]: [id], '2026-12-06': [id] },
-    samples: { [key]: { input: 100, output: 800, turns: 3, through } } };
-  const events = [{ day, id, at: through + 999 }, { day: '2026-12-16', id, at: now - 50000 }];
-  const { store } = mergeChatActivity(saved, events, now);
-  const again = mergeChatActivity(store, [...events, { day: '2026-12-16', id, at: now }], now);
-  assert.deepEqual(chatTokenEstimates(again.store, {}), { [day]: { tokens: 900, visible: 900 }, '2026-12-16': { tokens: 300, visible: 0 } });
-  assert.deepEqual(chatTokenEstimates(mergeChatActivity(null, events, now).store, {}), {});
-  assert.deepEqual(chatTokenEstimates(mergeChatActivity(store, [], now + 802 * 86400000).store, {}), {});
-  assert.match(cards.chatActivityHtml(1, 'zh-CN', true, { chatEstimate: { tokens: 300, visible: 0 } }), /按样本粗估/);
-});
-
-test('a cloud replacement or matching measured Work prevents double-counting Chat across local midnights', () => {
-  const day = '2026-12-16', through = new Date(2026, 11, 16, 1).getTime();
-  const id = require('node:crypto').createHash('sha256').update('session-a').digest('hex').slice(0, 16);
-  const store = { samples: { [day + '/' + id]: { input: 15, output: 45, turns: 1, through } } };
-  const utc = new Date(through).toISOString().slice(0,10);
-  assert.deepEqual(chatTokenEstimates(store, { [day]: { tokens: 100 } }), {});
-  assert.deepEqual(chatTokenEstimates(store, { '2026-12-15': { tokens: 100, utcSources: { [utc]: { tokens: 100 } } } }), {});
-  assert.deepEqual(chatTokenEstimates(store, {}, [{ chatWork: true, sessionId: 'session-a', ts: through, tokens: 50 }]), {});
-  const initial = mergeChatTokenDays([], chatTokenEstimates(store, {}), day, '2026-12-17');
-  assert.equal(initial[0].tokens, 60);
-  assert.deepEqual(mergeChatTokenDays(initial, {}, day, '2026-12-17'), []);
+  const recap = cards.recapDetailHtml(cards.buildView('recap', mobile, { now }), { lang: 'zh-CN' });
+  assert.doesNotMatch(recap, /未知型号|未定价/);
 });

@@ -18,7 +18,7 @@ const { mobileRoute } = require('./tailscale');
 const i18n = require('./i18n');
 const { normalizeManualCredits, changeManualCredits } = require('./manual-credits');
 const { createHash } = require('node:crypto');
-const { accountKey, chatSince, readChatActivity, mergeChatActivity, chatTokenEstimates, mergeChatTokenDays } = require('./chat-activity');
+const { accountKey, chatSince, readChatActivity, mergeChatActivity } = require('./chat-activity');
 const { CHAT_WORK, updateEstimates, createReportReader, weeklyBreakdown, estimateChatWork, mergeChatWorkDays } = require('./codex-breakdown');
 const { parseCodexRolloutLines } = require('./codex-token-activity');
 const { parseClaudeTranscriptLines } = require('./claude-token-activity');
@@ -1999,25 +1999,21 @@ async function attachChatWork(activity, entries) {
   }
   const days = report.days || {};
   const cutoff = activityWindowStartTs();
-  const recent = estimateChatWork(days, entries, entryCostUsd, cutoff, now, usageHistory.codex, events);
+  const recent = estimateChatWork(days, entries, entryCostUsd, cutoff, now, usageHistory.codex, events?.filter(event => !event.bulk));
   const view = new Date(now);
   view.setDate(view.getDate() - (HISTORY_VIEW_DAYS - 1));
   const fromDay = formatLocalIsoDate(view);
   const prior = saved?.version === 2 ? saved.days || {} : {};
   const estimates = updateEstimates(prior, recent, days, fromDay, formatLocalIsoDate(new Date(now)));
-  activity.codexDays = Object.fromEntries(Object.entries(days).map(([day, value]) => [day, value.rows]));
   if (saved?.version !== 2 || JSON.stringify(estimates) !== JSON.stringify(prior)) {
     await writeFileAtomic(file, JSON.stringify({ version: 2, days: estimates })).catch(() => {});
   }
-  const chatTokens = chatTokenEstimates(chat.store, estimates, entries);
-  if (!Object.keys(estimates).length && !Object.keys(chatTokens).length) return;
+  if (!Object.keys(estimates).length) return;
   const split = formatLocalIsoDate(new Date(cutoff));
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
   activity.days = mergeChatWorkDays(activity.days, estimates, split, formatLocalIsoDate(tomorrow));
   activity.history.days = mergeChatWorkDays(activity.history.days, estimates, fromDay, split);
-  activity.days = mergeChatTokenDays(activity.days, chatTokens, split, formatLocalIsoDate(tomorrow));
-  activity.history.days = mergeChatTokenDays(activity.history.days, chatTokens, fromDay, split);
   attachModelColors(activity, { days: {} }, activity.history.days);
 }
 
