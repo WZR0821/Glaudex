@@ -7,7 +7,7 @@
     const { quota = 'window', defaultEnabled = false, serviceStatus = false, envKeys } = options;
     return Object.freeze({
       id, label, switchLabel, tag, colorFamily, accentLight, accentDark, defaultEnabled,
-      optional: id !== 'codex', apiKey: Boolean(envKeys), envKeys, hintKey: id + 'Hint',
+      optional: id !== 'codex', apiKey: options.apiKey ?? Boolean(envKeys), envKeys, hintKey: id + 'Hint',
       capabilities: Object.freeze({
         quota, serviceStatus, usageHistory: quota !== 'none', localActivity: true,
         manualCredits: true, resetTab: true, radar: id === 'codex'
@@ -25,7 +25,7 @@
     }),
     platform('glm', 'GLM Coding', 'GLM', 'GLM', 'glm', '#0d9488', '#2dd4bf', { envKeys: ['GLM_API_KEY', 'ZHIPU_API_KEY'] }),
     platform('qwen', 'Qwen Code', 'Qwen', 'QW', 'qwen', '#4f46e5', '#818cf8', {
-      quota: 'none', envKeys: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY']
+      quota: 'none', apiKey: false, envKeys: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY']
     }),
     platform('minimax', 'MiniMax', 'MiniMax', 'MM', 'minimax', '#e11d48', '#fb7185', { envKeys: ['MINIMAX_API_KEY'] })
   ]);
@@ -37,7 +37,7 @@
   const withCapability = key => Object.freeze(PROVIDER_IDS.filter(id => hasCapability(id, key)));
   const ACTIVITY_PROVIDER_IDS = withCapability('localActivity');
   const MANUAL_CREDIT_PROVIDER_IDS = withCapability('manualCredits');
-  const HARNESS_IDS = Object.freeze(PROVIDER_IDS.filter(id => PROVIDER_BY_ID[id].apiKey));
+  const HARNESS_IDS = Object.freeze(PROVIDER_IDS.filter(id => PROVIDER_BY_ID[id].envKeys));
 
   function sliceFor(state, id, kind) {
     const legacy = { usage: 'usage', activity: 'tokenActivity', radar: 'radar' };
@@ -73,7 +73,7 @@
             : Boolean(entry.enabled);
       return [id, {
         enabled,
-        apiKey: provider.apiKey && typeof entry.apiKey === 'string' ? entry.apiKey.trim() : ''
+        apiKey: provider.envKeys && typeof entry.apiKey === 'string' ? entry.apiKey.trim() : ''
       }];
     }));
   }

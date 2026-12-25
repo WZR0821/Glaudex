@@ -17,26 +17,38 @@ function monthlyBudget(days, amount, currency, now = new Date()) {
   if (!(amount > 0) || !Array.isArray(days)) return null;
   const start = new Date(now.getFullYear(), now.getMonth(), 1);
   const resetAt = new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime();
-  let spent = 0;
+  let spent = 0, partial = false;
   for (const day of days) {
     const date = new Date(day.day + 'T00:00:00');
     if (!Number.isFinite(+date) || date < start || date > now) continue;
-    if (day.unpricedTokens || day.costUsd == null) return null;
-    // Reference costs, at peak list rates. CNY uses the model-specific
-    // published CNY/USD ratio, never an account balance delta.
-    if (currency === 'CNY') {
-      if (!day.models?.length) return null;
-      for (const row of day.models) {
-        if (row.costUsd == null || !/^deepseek-(?:v4-pro|(?:v4(?:\.1)?-)?flash)/i.test(row.model)) return null;
-        spent += row.costUsd * (/pro/i.test(row.model) ? 9 / 1.32 : 2 / 0.3);
-      }
-    } else spent += day.costUsd;
+    if (day.unpricedTokens || day.costUsd == null) partial = true;
+    if (currency !== 'CNY') { spent += day.costUsd || 0; continue; }
+    if (!day.models?.length && (day.tokens || day.costUsd)) partial = true;
+    for (const row of day.models || []) {
+      if (row.costUsd == null || !/^deepseek[-_]/i.test(row.model)) { partial = true; continue; }
+      // Reference currency ratios by model family. Override neither usage nor balance.
+      const ratio = /v4-pro/i.test(row.model) ? 9 / 1.32 : /flash/i.test(row.model) ? 2 / 0.30
+        : /-r1\b/i.test(row.model) ? 4 / 0.55 : /-v3$/i.test(row.model) ? 2 / 0.27 : 2 / 0.28;
+      spent += row.costUsd * ratio;
+    }
   }
   const usedPercent = clamp(Math.round(100 * spent / amount), 0, 100);
-  return { amount, spent, currency, resetAt, durationMs: resetAt - start.getTime(), usedPercent, remainingPercent: 100 - usedPercent };
+  return { amount, spent, currency, resetAt, partial, durationMs: resetAt - start.getTime(), usedPercent, remainingPercent: 100 - usedPercent };
 }
 
-function normalizeMiniMax(raw) {
+async function readQuotaEndpoints(urls, first, fetch, normalize) {
+  let failure;
+  for (let i = 0; i < urls.length; i++) {
+    const index = (first + i) % urls.length;
+    try {
+      const usage = normalize(await fetch(urls[index]));
+      if (usage) return { usage, index };
+    } catch (err) { failure ||= err; }
+  }
+  throw failure || Object.assign(new Error('Invalid quota response'), { code: 'bad-data' });
+}
+
+function normalizeMiniMax(raw, now = Date.now()) {
   const data = raw?.data || raw;
   const models = Array.isArray(data?.model_remains) ? data.model_remains : [data];
   const windows = { primaryWindow: null, secondaryWindow: null, extraWindows: [] };
@@ -49,20 +61,25 @@ function normalizeMiniMax(raw) {
       const remaining = toFiniteNumber(item[prefix + '_remaining_count'] ?? item[prefix + '_usage_count']);
       if (!(total > 0) || remaining === null) continue;
       const remainingPercent = clamp(Math.round(100 * remaining / total), 0, 100);
-      const resetAt = parseClaudeTimestamp(item[prefix + '_end_time'] ?? (span === 'weekly' ? item.weekly_end_time : item.end_time));
-      const win = { remainingPercent, usedPercent: 100 - remainingPercent, resetAt };
+      let resetAt = parseClaudeTimestamp(item[prefix + '_end_time'] ?? (span === 'weekly' ? item.weekly_end_time : item.end_time));
+      const remains = toFiniteNumber(item[prefix + '_remains_time'] ?? (span === 'weekly' ? item.weekly_remains_time : item.remains_time));
+      if (!resetAt && remains > 0) resetAt = now + remains;
+      const win = { remainingPercent, usedPercent: 100 - remainingPercent, resetAt, limitReached: remaining <= 0 };
       if (!windows[key]) windows[key] = win;
-      else windows.extraWindows.push({ ...win, name: String(item.model_name || 'Plan') + (span === 'weekly' ? ' 7d' : ' 5h'),
-        fold: span === 'weekly' ? 'week' : 'five' });
+      else {
+        const label = String(item.model_name || 'Plan').replace(/(?:\s*[·-]?\s*(?:5h|7d))+$/i,'');
+        windows.extraWindows.push({ ...win, label, name: label + (span === 'weekly' ? ' 7d' : ' 5h'),
+          fold: span === 'weekly' ? 'week' : 'five' });
+      }
     }
   }
   for (const pack of Array.isArray(data?.credit_packs) ? data.credit_packs : []) {
     const win = countBasedWindow(pack);
-    if (win) windows.extraWindows.push({ ...win, name: String(pack.name || 'Credits') });
+    if (win) windows.extraWindows.push({ ...win, creditPack: true, limitReached: win.remainingPercent === 0, name: String(pack.name || 'Credits') });
   }
   if (!windows.primaryWindow && !windows.secondaryWindow && !windows.extraWindows.length) return null;
   return { ...windows, planType: data.plan_name || data.plan || data.tier || null,
-    limitReached: [windows.primaryWindow, windows.secondaryWindow].some(w => w?.remainingPercent === 0) };
+    limitReached: [windows.primaryWindow, windows.secondaryWindow, ...windows.extraWindows].some(w => w?.remainingPercent === 0) };
 }
 
 function normalizeKimiUsage(raw) {
@@ -150,6 +167,7 @@ function kimiWindowName(window, detail) {
 }
 
 function normalizeGlmUsage(raw) {
+  if (raw?.success === false || (raw?.code != null && ![0, 200].includes(Number(raw.code)))) return null;
   const limits = Array.isArray(raw?.data?.limits)
     ? raw.data.limits
     : Array.isArray(raw?.limits)
@@ -157,8 +175,8 @@ function normalizeGlmUsage(raw) {
       : [];
   const tokenLimits = limits.filter((item) => item?.type === 'TOKENS_LIMIT');
   // number=5 的 TOKENS_LIMIT 是 5 小时窗，另一个是周窗，与 Codex/Claude 的双窗结构一致。
-  const fiveHour = tokenLimits.find((item) => Number(item?.number) === 5) || null;
-  const weekly = tokenLimits.find((item) => item !== fiveHour) || null;
+  const fiveHour = tokenLimits.find((item) => Number(item?.unit) === 3 || Number(item?.number) === 5) || null;
+  const weekly = tokenLimits.find(item => item !== fiveHour && Number(item.unit) === 6) || tokenLimits.find((item) => item !== fiveHour) || null;
   const mcp = limits.find((item) => item?.type === 'MCP_LIMIT' || item?.type === 'TIME_LIMIT') || null;
 
   const primaryWindow = glmWindow(fiveHour);
@@ -169,7 +187,7 @@ function normalizeGlmUsage(raw) {
 
   if (!primaryWindow && !secondaryWindow && !extraWindows.length) return null;
   return {
-    planType: null,
+    planType: raw?.data?.level || raw?.level || null,
     limitReached: [primaryWindow, secondaryWindow, ...extraWindows].some((item) => item && item.usedPercent >= 100),
     primaryWindow,
     secondaryWindow,
@@ -210,4 +228,4 @@ function glmUsedPercent(limit) {
   return percentage === null ? null : clamp(Math.round(percentage), 0, 100);
 }
 
-module.exports = { normalizeBalance, monthlyBudget, normalizeMiniMax, normalizeGlmUsage, normalizeKimiUsage, glmUsedPercent, countBasedWindow };
+module.exports = { readQuotaEndpoints, normalizeBalance, monthlyBudget, normalizeMiniMax, normalizeGlmUsage, normalizeKimiUsage, glmUsedPercent, countBasedWindow };

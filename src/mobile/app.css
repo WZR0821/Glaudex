@@ -1882,3 +1882,18 @@ body[data-provider="minimax"] { --accent: #be123c; --accent-text: #be123c; --acc
 body[data-provider="minimax"] { --accent: #fb7185; --accent-text: #fb7185; --accent-rgb: 251, 113, 133; --accent-thumb-text: #fb7185; }
 .series-minimax { --series-color: #fb7185; }
 }
+
+.heat-cell[data-has-chat="1"] {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  outline: 1px dotted currentColor;
+  outline-offset: -2px;
+}
+
+.mobile-surface .chat-compact { display: none; font-style: normal; }
+.mobile-surface .selected-day-detail .chat-today { display: none; }
+@media (max-height: 740px), (max-width: 350px) {
+  .mobile-surface .chat-compact { display: inline; }
+  .mobile-surface .token-card > .chat-today { display: none; }
+  .mobile-surface .selected-day-detail .chat-today { display: block; }
+}

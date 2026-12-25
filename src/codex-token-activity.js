@@ -27,7 +27,8 @@ function parseCodexRolloutLines(raw, state = {}) {
         state.hasSessionMeta = true;
         state.chatWork = record.payload?.originator === 'codex_work_desktop';
         state.isSubagentSession = Boolean(record.payload?.source?.subagent);
-        state.isReplayingParentHistory = state.isSubagentSession;
+        state.createdAt = Date.parse(record.payload?.timestamp || record.timestamp);
+        state.isReplayingParentHistory = false;
         // session_id 在 subagent rollout 里指向父线程，所以按它计数时子代理会并入发起它的
         // 会话，而不是各自算一个——和 Claude 侧 record.sessionId 的口径一致。
         state.sessionId = String(
@@ -37,16 +38,31 @@ function parseCodexRolloutLines(raw, state = {}) {
           || ''
         ).trim() || null;
         state.cwd = typeof record.payload?.cwd === 'string' && record.payload.cwd ? record.payload.cwd : null;
+      } else if (state.isSubagentSession && !state.ownTurn) {
+        state.isReplayingParentHistory = true;
+        state.parentMeta = true;
       }
       continue;
     }
 
+    if (state.isSubagentSession && Date.parse(record.timestamp) < state.createdAt) {
+      state.isReplayingParentHistory = true;
+      continue;
+    }
+
     if (record?.type === 'inter_agent_communication_metadata') {
-      if (state.isSubagentSession) state.isReplayingParentHistory = false;
+      if (state.isSubagentSession) {
+        state.isReplayingParentHistory = false;
+        state.ownTurn = true;
+      }
       continue;
     }
 
     if (record?.type === 'turn_context') {
+      if (state.isSubagentSession && (!state.parentMeta || record.payload?.turn_id && Date.parse(record.timestamp) >= state.createdAt)) {
+        state.isReplayingParentHistory = false;
+        state.ownTurn = true;
+      }
       const model = String(record.payload?.model || '').trim();
       if (model) state.model = model;
       if (!state.isReplayingParentHistory && typeof record.payload?.cwd === 'string' && record.payload.cwd) {

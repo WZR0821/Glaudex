@@ -124,7 +124,8 @@
     const list = [];
     const push = (key, windowValue, name) => {
       if (!windowValue || typeof windowValue !== 'object') return;
-      const durationMs = windowDurationMs(key, provider);
+      const durationMs = windowValue.durationMs > 0 ? windowValue.durationMs
+        : windowDurationMs(windowValue.fold === 'five' || windowValue.fold === 'week' ? windowValue.fold : key, provider);
       list.push({
         key,
         name: name || null,

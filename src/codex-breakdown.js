@@ -3,6 +3,7 @@
 // The usage dashboard reports relative activity (or credits), not token counts.
 // Normalize *within* each UTC day. Model totals and surface totals are two views
 // of the same activity, so never add them or count a Work model a second time.
+const { dayKey } = require('./chat-activity');
 const DAY = 86_400_000;
 const CHAT_WORK = 'glaudex:chat-work';
 const OTHER = '?';
@@ -89,7 +90,7 @@ function dayShares(day) {
   }
   const denominator = sum(models);
   if (!denominator || !Number.isFinite(denominator)) return null;
-  const local = ['desktop_app', 'vscode', 'cli', 'exec', 'jetbrains', 'sdk']
+  const local = ['desktop_app', 'vscode', 'cli', 'exec', 'jetbrains', 'sdk', 'codex']
     .reduce((v, key) => v + (surfaces.get(key) || 0), 0);
   const rows = [...models].map(([model, value]) => ({ model, share: value / denominator }))
     .sort((a, b) => b.share - a.share);
@@ -117,7 +118,7 @@ function createReportReader(fetchReport, now = Date.now) {
     const time = now();
     const end = utcDay(time);
     if (cache?.account === account && cache.end === end && time < cache.retryAt) return cache.promise;
-    const query = new URLSearchParams({ start_date: utcDay(time - 29 * DAY), end_date: end, group_by: 'day' });
+    const query = new URLSearchParams({ start_date: utcDay(time - 30 * DAY), end_date: end, group_by: 'day' });
     const entry = { account, end, retryAt: time + 10 * 60_000 };
     entry.promise = fetchReport(query, headers).then(normalizeDailyReport).catch(error => {
       entry.retryAt = Math.max(entry.retryAt, now() + (number(error?.retryAfterMs) || 0));
@@ -147,10 +148,14 @@ function weeklyBreakdown(entries, window, weekly, samples, days) {
   // Skip the mixed UTC day and pre-card logs, even if they have the same resetAt.
   let restart = 0;
   for (let i = 1; i < readings.length; i++) {
-    if (readings[i].week < readings[i - 1].week) restart = i;
+    if (readings[i - 1].week - readings[i].week >= 10 && readings[i + 1]?.week < readings[i - 1].week
+        && readings[i + 1].t > readings[i].t) restart = i;
   }
   const from = restart ? readings[restart].t : startAt;
-  if (restart) readings = readings.slice(restart);
+  if (restart) {
+    previous = readings[restart];
+    readings = readings.slice(restart + 1);
+  }
   for (const e of entries) {
     if (e.ts >= from && e.ts <= endAt) add(tokens, e.chatWork ? CHAT_WORK : modelKey(e.model), number(e.tokens));
   }
@@ -176,53 +181,152 @@ function weeklyBreakdown(entries, window, weekly, samples, days) {
 }
 
 
-// Use the same report's local surfaces as calibration. A pure Work day can
-// borrow the rate from other days of this response (never a different scale).
-// Keep estimates separate from token-daily.json so repeated scans replace them.
-function estimateChatWork(days, entries, costOf, cutoff, now) {
-  const local = new Map();
-  for (const entry of entries) {
-    if (entry.ts < cutoff || entry.ts > now) continue;
-    const day = utcDay(entry.ts);
-    if (!days?.[day]) continue;
-    const totals = local.get(day) || { tokens: 0, cost: 0, work: 0 };
-    if (entry.chatWork) totals.work += entry.tokens;
-    else {
-      totals.tokens += entry.tokens;
-      totals.cost += costOf(entry) || 0;
+// Keep reset cycles separate. A transient drop followed by a rebound cannot
+// create new points. A sample describes consumption up to its own timestamp.
+function quotaIncreases(samples, now) {
+  const increases = [];
+  const list = samples.filter(s => s.t <= now && Number.isFinite(s.week)).sort((a,b) => a.t - b.t);
+  let high = 0, cycle = 0;
+  for (let i = 0; i < list.length; i++) {
+    const sample = list[i], prev = list[i-1];
+    const value = sample.wp ?? sample.week;
+    const reset = prev?.weekReset && sample.weekReset && Math.abs(sample.weekReset - prev.weekReset) > 300000;
+    const drop = high - value >= 10 && list[i+1]?.week < high;
+    if (!prev || reset || drop) {
+      cycle++;
+      high = value;
+    } else if (value > high) {
+      increases.push({ ts: sample.t, delta: value - high, cycle });
+      high = value;
     }
-    local.set(day, totals);
   }
+  return increases;
+}
+
+// Split at real local midnights (including DST). No inferred future activity.
+function segmentsFor(start, end) {
+  const parts = [];
+  for (let at = start; at < end;) {
+    const date = new Date(at);
+    const next = Math.min(end, new Date(date.getFullYear(), date.getMonth(), date.getDate()+1).getTime());
+    parts.push({ day: dayKey(date), start: at, end: next, duration: next-at, points: 0, events: 0 });
+    at = next;
+  }
+  return parts;
+}
+
+function sumSources(sources) {
+  const parts = Object.values(sources);
+  const tokens = parts.reduce((n, p) => n + p.tokens, 0);
+  const costUsd = parts.reduce((n, p) => n + (p.costUsd || 0), 0);
+  const unpriced = parts.reduce((n, p) => n + (p.costUsd == null ? p.tokens : 0), 0);
+  return { tokens, costUsd: unpriced && unpriced === tokens ? null : costUsd,
+    ...(unpriced ? { unpricedTokens: unpriced } : {}), utcSources: sources };
+}
+
+function estimateChatWork(days, entries, costOf, cutoff, now, samples = [], events = []) {
+  const local = new Map(), anchors = new Map(), estimates = {};
   const basis = { tokens: 0, cost: 0, weight: 0 };
-  const anchors = new Map();
+  const first = Math.floor(cutoff / DAY) * DAY;
+  const byWeek = new Map();
+  const increases = quotaIncreases(samples, now).filter(s => s.ts >= first && s.ts < now && days?.[utcDay(s.ts)]);
+  // Calibrate the local share of each cycle independently of cloud-only days.
+  for (const point of increases) {
+    const report = days[utcDay(point.ts)];
+    if (!byWeek.has(point.cycle)) byWeek.set(point.cycle, { points: 0, cost: 0, weighted: 0 });
+    const group = byWeek.get(point.cycle);
+    group.points += point.delta * report.local / (report.local + report.work || 1);
+  }
+  const segmentMap = new Map();
+  for (const date of Object.keys(days || {})) {
+    const start = Date.parse(date);
+    if (start + DAY <= cutoff || start >= now) continue;
+    segmentMap.set(date, segmentsFor(start, Math.min(start + DAY, now)));
+  }
+  const partAt = ts => segmentMap.get(utcDay(ts))?.find(p => ts >= p.start && ts < p.end);
+  for (const point of increases) {
+    const part = partAt(point.ts);
+    if (part) part.points += point.delta;
+  }
+  for (const event of events || []) {
+    const ts = event.at ?? event;
+    if (!Number.isFinite(ts)) continue;
+    const part = partAt(ts);
+    if (part) part.events++;
+  }
+  const ranges = [];
+  for (const point of increases) {
+    if (ranges.at(-1)?.cycle !== point.cycle) ranges.push(point);
+  }
+  const charges = [];
+  for (const entry of entries) {
+    if (!Number.isFinite(entry.ts) || entry.ts < first || entry.ts >= now) continue;
+    const date = utcDay(entry.ts);
+    if (!segmentMap.has(date)) continue;
+    const totals = local.get(date) || { tokens: 0, cost: 0, work: 0 };
+    local.set(date, totals);
+    if (entry.chatWork) { totals.work += entry.tokens; continue; }
+    const cost = costOf(entry) || 0, weighted = entry.weighted || entry.tokens;
+    totals.tokens += entry.tokens;
+    totals.cost += cost;
+    const group = byWeek.get((ranges.findLast(r => r.ts <= entry.ts) || ranges[0])?.cycle);
+    if (group) {
+      group.cost += cost;
+      group.weighted += weighted;
+      charges.push({ part: partAt(entry.ts), group, cost, weighted });
+    }
+  }
+  for (const { part, group, cost, weighted } of charges) {
+    const fraction = group.cost ? cost / group.cost : weighted / (group.weighted || 1);
+    part.points = Math.max(0, part.points - group.points * fraction);
+  }
   for (const [date, totals] of local) {
     const weight = days[date].local;
-    // Never calibrate an entire report day against a truncated local log range.
     if (!totals.tokens || !weight || weight < days[date].work / 100 || Date.parse(date) < cutoff) continue;
-    const anchor = { ...totals, weight };
-    anchors.set(date, anchor);
+    anchors.set(date, { ...totals, weight });
     basis.tokens += totals.tokens;
     basis.cost += totals.cost;
     basis.weight += weight;
   }
-  const estimates = {};
-  for (const [date, day] of Object.entries(days || {})) {
-    if (Date.parse(date) < cutoff || Date.parse(date) > now || !day.work) continue;
-    // A near-zero local share is a poor conversion rate. Prefer the pooled
-    // rate when almost all of that day's reported activity was Chat / Work.
+  for (const [date, parts] of segmentMap) {
     const anchor = anchors.get(date) || basis;
-    const known = local.get(date)?.work || 0;
-    const gross = anchor.weight ? Math.round(day.work * anchor.tokens / anchor.weight) : 0;
-    if (anchor.weight > 0 && Number.isSafeInteger(gross)) {
-      const tokens = Math.max(0, gross - known);
-      estimates[date] = { tokens, costUsd: anchor.tokens > 0 && anchor.cost > 0 ? tokens * (anchor.cost / anchor.tokens) : null };
+    if (!days[date].work || !anchor.weight) continue;
+    const gross = Math.round(days[date].work * anchor.tokens / anchor.weight);
+    if (!Number.isSafeInteger(gross)) continue;
+    const net = Math.max(0, gross - (local.get(date)?.work || 0));
+    const field = ['points', 'events', 'duration'].find(key => parts.some(p => p[key] > 0.005));
+    const total = parts.reduce((n,p) => n + p[field], 0);
+    let assigned = 0, weight = 0;
+    for (const p of parts) {
+      weight += p[field];
+      const cumulative = Math.round(net * (weight / total));
+      const tokens = cumulative - assigned;
+      assigned = cumulative;
+      if (!tokens && net) continue;
+      const costUsd = anchor.cost > 0 ? tokens * (anchor.cost / anchor.tokens) : null;
+      estimates[p.day] = sumSources({ ...estimates[p.day]?.utcSources, [date]: { tokens, costUsd } });
     }
   }
   return estimates;
 }
 
-// Input always consists of raw local days. Report dates are UTC, so use their
-// date labels without inventing an hour, session, project or cache hit.
+// Replace only refreshed UTC contributions, never the entire adjacent local day.
+function updateEstimates(saved, recent, days, fromDay, today) {
+  const result = {};
+  const replaced = new Set(Object.values(recent).flatMap(e => Object.keys(e.utcSources)));
+  for (const date of new Set([...Object.keys(saved), ...Object.keys(recent)])) {
+    if (date < fromDay || date > today) continue;
+    const sources = { ...saved[date]?.utcSources };
+    for (const utc of Object.keys(sources)) {
+      if (replaced.has(utc) || days?.[utc]?.work === 0) delete sources[utc];
+    }
+    Object.assign(sources, recent[date]?.utcSources);
+    const value = sumSources(sources);
+    if (value.tokens > 0) result[date] = value;
+  }
+  return result;
+}
+
 function mergeChatWorkDays(days, estimates, fromDay, toDay) {
   const byDay = new Map(days.map(day => [day.day, day]));
   for (const [key, estimate] of Object.entries(estimates || {})) {
@@ -235,18 +339,22 @@ function mergeChatWorkDays(days, estimates, fromDay, toDay) {
     const value = number(day.value) - number(previous?.value);
     const weighted = Math.round(extra * (tokens > 0 && value > 0 ? value / tokens : 1));
     const costUsd = estimate.costUsd == null ? null : number(estimate.costUsd);
-    const costDelta = costUsd - number(previous?.costUsd);
+    const costDelta = (costUsd || 0) - number(previous?.costUsd);
+    const unpriced = estimate.unpricedTokens ?? (costUsd === null ? extra : 0);
+    const unpricedTokens = Math.max(0, (day.unpricedTokens || 0) - (previous?.unpricedTokens || 0)) + unpriced;
+    const unpricedModels = (day.unpricedModels || []).filter(name => name !== CHAT_WORK);
+    if (unpriced) unpricedModels.push(CHAT_WORK);
     const models = (day.models || []).filter(m => m.model !== CHAT_WORK);
     const local = day.models?.find(m => m.model === CHAT_WORK);
     models.push({ model: CHAT_WORK, value: number(local?.value) - number(previous?.tokens) + extra,
       costUsd: local?.costUsd === null || costUsd === null ? null : number(local?.costUsd) + costDelta });
     models.sort((a, b) => b.value - a.value);
     byDay.set(key, { ...day, tokens: tokens + extra, value: value + weighted, models,
-      costUsd: day.costUsd === null || costUsd === null ? null : number(day.costUsd) + costDelta,
+      costUsd: day.costUsd == null && costUsd === null ? null : number(day.costUsd) + costDelta, unpricedTokens, unpricedModels,
       ...(day.costEstimated ? { costUsdHigh: number(day.costUsdHigh) + costDelta } : {}),
-      chatWorkEstimate: { tokens: extra, value: weighted, costUsd } });
+      chatWorkEstimate: { tokens: extra, value: weighted, costUsd, unpricedTokens } });
   }
   return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
 
-module.exports = { CHAT_WORK, normalizeDailyReport, createReportReader, weeklyBreakdown, estimateChatWork, mergeChatWorkDays };
+module.exports = { updateEstimates, CHAT_WORK, normalizeDailyReport, createReportReader, weeklyBreakdown, estimateChatWork, mergeChatWorkDays };

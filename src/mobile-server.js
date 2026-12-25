@@ -87,6 +87,11 @@ function sanitizeWindow(windowValue) {
   if (!windowValue || typeof windowValue !== 'object') return null;
   return {
     name: String(windowValue.name || ''),
+    ...(windowValue.creditPack ? { creditPack: true } : {}),
+    ...(windowValue.limitReached != null ? { limitReached: Boolean(windowValue.limitReached) } : {}),
+    ...(windowValue.amount != null ? { amount: safeNumber(windowValue.amount), spent: safeNumber(windowValue.spent),
+      currency: windowValue.currency === 'USD' ? 'USD' : 'CNY', durationMs: safeNumber(windowValue.durationMs),
+      partial: Boolean(windowValue.partial) } : {}),
     remainingPercent: safeNumber(windowValue.remainingPercent),
     usedPercent: safeNumber(windowValue.usedPercent),
     resetAt: safeNumber(windowValue.resetAt),
@@ -112,10 +117,12 @@ function sanitizeUsageSlice(slice) {
     retryAt: safeNumber(slice?.retryAt),
     data: data ? {
       fiveHourUnlimited: Boolean(data.fiveHourUnlimited),
+      ...(data.localOnly != null ? { localOnly: Boolean(data.localOnly) } : {}),
+      ...(data.limitReached != null ? { limitReached: Boolean(data.limitReached) } : {}),
       ...(data.balance ? { balance: {
         currency: data.balance.currency === 'USD' ? 'USD' : 'CNY', total: safeNumber(data.balance.total),
         granted: safeNumber(data.balance.granted), toppedUp: safeNumber(data.balance.toppedUp)
-      }, limitReached: Boolean(data.limitReached) } : {}),
+      } } : {}),
       planType: data.planType ? String(data.planType) : null,
       primaryWindow: sanitizeWindow(data.primaryWindow),
       secondaryWindow: sanitizeWindow(data.secondaryWindow),
@@ -192,6 +199,8 @@ function sanitizeEstimates(day) {
   if (day?.estimated) out.estimated = true;
   const work = safeNumber(day?.chatWorkEstimate?.tokens);
   if (work > 0) out.chatWorkTokens = work;
+  const chat = safeNumber(day?.chatEstimate?.tokens);
+  if (chat > 0) out.chatEstimate = { tokens: chat, visible: Math.min(chat, Math.max(0, safeNumber(day.chatEstimate.visible) || 0)) };
   const cloudPoints = safeNumber(day?.coworkEstimate?.points);
   if (cloudPoints > 0) out.cloudPoints = cloudPoints;
   const points = safeNumber(day?.pendingCloudPoints);
@@ -267,6 +276,7 @@ function sanitizeWeeklyReport(report) {
     costUsd: safeNumber(report.costUsd) || 0,
     unpricedTokens: safeNumber(report.unpricedTokens) || 0,
     sessions: safeNumber(report.sessions) || 0,
+    chatActiveDays: safeNumber(report.chatActiveDays) || 0,
     activeDays: safeNumber(report.activeDays) || 0,
     busiestDay,
     busiestHour: Number.isInteger(hour) && hour >= 0 && hour < 24 ? { hour, tokens: safeNumber(report.busiestHour.tokens) || 0 } : null,
@@ -319,6 +329,11 @@ function sanitizeActivitySlice(slice) {
         week: sanitizeActivityWindow(data.windows.week),
         extras: sanitizeExtraActivityWindows(data.windows.extras)
       } : null,
+      ...(Array.isArray(data.harnesses) ? { harnesses: data.harnesses.filter(id =>
+        ['kimi-code','dsh','qwen-code','mmx','opencode','custom','claude-code','codex'].includes(id)) } : {}),
+      ...(data.chatDays ? { chatDays: Object.fromEntries(Object.entries(data.chatDays)
+        .filter(([day, n]) => ISO_DAY.test(day) && Number.isSafeInteger(n) && n > 0)
+        .sort(([a], [b]) => a.localeCompare(b)).slice(-800)) } : {}),
       ...(data.codexDays ? { codexDays: Object.fromEntries(Object.entries(data.codexDays)
         .filter(([date, rows]) => ISO_DAY.test(date) && Array.isArray(rows)).sort(([a], [b]) => a.localeCompare(b)).slice(-30)
         .map(([date, rows]) => [date, rows.map(row => ({

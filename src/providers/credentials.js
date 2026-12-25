@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { PROVIDER_BY_ID } = require('../provider-config');
-const { roots } = require('./local-activity');
+const { roots, qwenRoots } = require('./local-activity');
 
 async function read(file) {
   try {
@@ -20,68 +20,116 @@ function officialUrl(value, id) {
   try { return origins[id]?.includes(new URL(value).origin); } catch { return false; }
 }
 
-async function claudeGlmKey(home = os.homedir()) {
-  try {
-    const { env } = JSON.parse(await read(path.join(home, '.claude/settings.json')));
-    const url = new URL(env.ANTHROPIC_BASE_URL);
-    if (!['https://open.bigmodel.cn', 'https://api.z.ai'].includes(url.origin)
-      || !/^\/api\/anthropic\/?$/.test(url.pathname)) return '';
-    const key = env.ANTHROPIC_AUTH_TOKEN;
-    return typeof key === 'string' && !/[\s$]/.test(key.trim()) ? key.trim() : '';
-  } catch { return ''; }
-}
+const valid = value => typeof value === 'string' && !/[\s$]/.test(value.trim()) ? value.trim() : '';
 
-function keyFromConfig(text, id) {
-  const valid = value => typeof value === 'string' && !/[\s$]/.test(value.trim()) ? value.trim() : '';
-  try {
-    const parsed = JSON.parse(text);
-    const section = parsed[id] || parsed;
-    if (!officialUrl(section.base_url || section.baseUrl, id)) return '';
-    return valid(section.apiKey || section.api_key || section.oauth?.access_token);
-  } catch {}
-  // Never take a different provider's key from a multi-provider file.
-  for (const block of text.split(/(?=^\s*\[)/m)) {
-    const section = block.trim().match(/^\[([^\]]+)\]/)?.[1];
-    if (section && !section.toLowerCase().includes(id)) continue;
-    const host = block.match(/^\s*(?:base_url|baseUrl)\s*[:=]\s*["']?([^"'\s]+)/m)?.[1];
-    if (!officialUrl(host, id)) continue;
-    const key = valid(block.match(/^\s*(?:api_key|apiKey|access_token)\s*[:=]\s*["']?([^"'\s#]+)/m)?.[1]);
-    if (key) return key;
+async function claudeGlmKey(home = os.homedir(), env = process.env) {
+  const dir = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  for (const name of ['settings.local.json','settings.json']) {
+    try {
+      const config = JSON.parse(await read(path.join(dir, name))).env;
+      const url = new URL(config.ANTHROPIC_BASE_URL);
+      if (!['https://open.bigmodel.cn','https://api.z.ai'].includes(url.origin)
+        || !/^\/api\/anthropic\/?$/.test(url.pathname)) continue;
+      const key = valid(config.ANTHROPIC_AUTH_TOKEN) || valid(config.ANTHROPIC_API_KEY);
+      if (key) return key;
+    } catch {}
   }
   return '';
 }
 
-async function discoverKey(id, home = os.homedir(), env = process.env) {
-  const dsh = env.DSH_HOME || path.join(home, '.dsh');
-  const files = {
-    kimi: [path.join(env.KIMI_CODE_HOME || path.join(home, '.kimi-code'), 'config.toml'), path.join(env.KIMI_DATA_DIR || path.join(home, '.kimi'), 'config.toml')],
-    deepseek: [path.join(dsh, 'config.json'), path.join(dsh, 'config.yaml')],
-    minimax: ['config.json', 'config.toml', 'config.yaml'].map(name => path.join(home, '.mmx', name))
-  };
-  if (id === 'deepseek') {
-    const key = await read(path.join(home, '.config/deepseek/api_key'));
-    if (key && !/\s/.test(key)) return key;
+// Only direct fields from the same provider block can be paired. Do not
+// interpret YAML anchors, interpolations or arrays as credentials.
+function configCandidates(text, id) {
+  const aliases = id === 'kimi' ? ['kimi','kimi-code','kimi_code','moonshot','moonshotai'] : [id];
+  const blocks = [];
+  try {
+    const json = JSON.parse(text);
+    if (json && typeof json === 'object') {
+      for (const name of aliases) blocks.push(json.providers?.[name], json[name]);
+      if (!json.providers && (!json.provider || aliases.includes(json.provider))) blocks.push(json);
+    }
+  } catch {
+    const stack = [];
+    let section = '';
+    const root = {};
+    for (const line of text.split(/\r?\n/)) {
+      const header = line.match(/^\s*\[([^\]]+)\]/);
+      if (header) {
+        section = header[1].toLowerCase().replace(/["']/g,'');
+        stack.length = 0;
+        stack.push({ level: -1, path: section, block: {} });
+        if (aliases.includes(section.replace(/^providers?\./,''))) blocks.push(stack[0].block);
+        continue;
+      }
+      const m = line.match(/^( *)["']?([\w-]+)["']?\s*[:=]\s*(.*?)\s*(?:#.*)?$/);
+      if (!m) continue;
+      const [, indent, key, raw] = m;
+      while (stack.length && stack.at(-1).level >= indent.length) stack.pop();
+      const parent = stack.at(-1);
+      if (!raw) {
+        const name = (parent ? parent.path + '.' : '') + key.toLowerCase();
+        const block = {};
+        stack.push({ level: indent.length, path: name, block });
+        if (aliases.includes(name.replace(/^providers?\./,''))) blocks.push(block);
+      } else if (parent || (!section && !indent)) {
+        (parent?.block || root)[key] = raw.replace(/^["']|["']$/g,'');
+      }
+    }
+    if (!blocks.length && (!root.provider || aliases.includes(root.provider))) blocks.push(root);
   }
-  for (const file of files[id] || []) {
-    const key = keyFromConfig(await read(file), id);
-    if (key) return key;
+  const candidates = [];
+  for (const section of blocks) {
+    if (!section) continue;
+    const url = section.base_url || section.baseUrl;
+    const key = valid(section.apiKey || section.api_key || section.access_token || section.oauth?.access_token);
+    if (!key || !officialUrl(url, id)) continue;
+    candidates.push({ key, coding: id === 'kimi' && url && new URL(url).origin === 'https://api.kimi.com' });
   }
-  return PROVIDER_BY_ID[id]?.envKeys?.map(name => env[name]?.trim()).find(Boolean) || '';
+  return candidates;
 }
 
-async function detectLocal(home = os.homedir(), env = process.env) {
-  const status = {};
-  for (const [id, , dir] of roots(home, env)) {
-    if (!id || status[id]?.logs) continue;
-    const logs = (await fs.stat(dir).catch(() => null))?.isDirectory();
-    status[id] = { logs: logs ? dir.replace(home, '~') : null };
+function keyFromConfig(text, id) {
+  const keys = configCandidates(text, id);
+  return (keys.find(k => k.coding) || keys[0])?.key || '';
+}
+
+function configFiles(home, env) {
+  const dsh = env.DSH_HOME || path.join(home, '.dsh');
+  return {
+    kimi: [path.join(env.KIMI_CODE_HOME || path.join(home, '.kimi-code'), 'config.toml'), path.join(env.KIMI_DATA_DIR || path.join(home, '.kimi'), 'config.toml')],
+    deepseek: [path.join(dsh, 'config.json'), path.join(dsh, 'config.yaml'), path.join(home, '.config/deepseek/api_key')],
+    qwen: qwenRoots(home, env).map(dir => path.join(dir, 'settings.json')),
+    minimax: ['config.json', 'config.toml', 'config.yaml'].map(name => path.join(home, '.mmx', name))
+  };
+}
+
+async function discoverKey(id, home = os.homedir(), env = process.env) {
+  if (id === 'kimi' && valid(env.KIMI_CODING_API_KEY)) return valid(env.KIMI_CODING_API_KEY);
+  const candidates = [];
+  for (const file of configFiles(home, env)[id] || []) {
+    const content = await read(file);
+    if (id === 'deepseek' && path.basename(file) === 'api_key') {
+      if (valid(content)) return valid(content);
+    } else candidates.push(...configCandidates(content, id));
   }
-  for (const id of ['kimi', 'deepseek', 'glm', 'minimax', 'qwen']) {
+  return (candidates.find(k => k.coding) || candidates[0])?.key
+    || PROVIDER_BY_ID[id]?.envKeys?.map(name => valid(env[name])).find(Boolean) || '';
+}
+
+async function detectLocal(home = os.homedir(), env = process.env, custom = {}) {
+  const status = {};
+  for (const [id, , dir] of roots(home, env, custom)) {
+    if (!id) continue;
+    const logs = (await fs.stat(dir).catch(() => null))?.isDirectory();
+    status[id] ||= { logs: null };
+    if (logs && (!status[id].logs || custom[id])) status[id].logs = dir.replace(home, '~');
+  }
+  const files = configFiles(home, env);
+  for (const id of ['kimi','deepseek','glm','minimax','qwen']) {
     status[id] ||= {};
-    status[id].configured = Boolean(PROVIDER_BY_ID[id].envKeys.some(k => env[k]));
-    const files = { kimi: [env.KIMI_CODE_HOME || path.join(home, '.kimi-code'), 'config.toml'],
-      deepseek: [home, '.config/deepseek/api_key'], qwen: [home, '.qwen/settings.json'], minimax: [home, '.mmx'] };
-    if (files[id]) status[id].configured ||= Boolean(await fs.stat(path.join(...files[id])).catch(() => null));
+    status[id].configured = PROVIDER_BY_ID[id].envKeys.some(k => Boolean(valid(env[k])));
+    if (id === 'glm') status[id].configured ||= Boolean(await claudeGlmKey(home, env));
+    for (const file of files[id] || []) status[id].configured ||= Boolean((await fs.stat(file).catch(() => null))?.isFile());
   }
   return status;
 }

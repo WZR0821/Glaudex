@@ -107,7 +107,7 @@ test('keeps replay state across incrementally appended chunks', () => {
   const state = {};
   const imported = parseCodexRolloutLines(jsonl(
     sessionMeta({ subagent: { thread_spawn: { parent_thread_id: 'parent' } } }),
-    tokenCount({ input: 90_000, cached: 80_000, output: 1_000 })
+    tokenCount({ timestamp: '2026-07-18T03:27:00Z', input: 90_000, cached: 80_000, output: 1_000 })
   ), state);
 
   assert.deepEqual(imported, []);
@@ -164,4 +164,13 @@ test('Work desktop session origin survives incremental reads without replacing t
   assert.equal(work.model, 'gpt-6.3-astra');
   meta.payload.originator = 'Codex Desktop';
   assert.equal(parseCodexRolloutLines(jsonl(meta, call))[0].chatWork, undefined);
+});
+
+test('standalone subagent calls need no replay boundary, including incremental logs', () => {
+  const state = {};
+  const child = sessionMeta({ subagent: { thread_spawn: {} } });
+  parseCodexRolloutLines(jsonl(child), state);
+  const usage = tokenCount({ input: 24000, cached: 0, output: 820 });
+  assert.equal(parseCodexRolloutLines(jsonl(turnContext('gpt-child'),usage), state)[0].tokens, 24820);
+  assert.equal(parseCodexRolloutLines(jsonl(child,usage))[0].tokens, 24820);
 });

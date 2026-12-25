@@ -29,11 +29,29 @@
   const ATTRIBUTION_ROWS = 3;
 
   const CHAT_WORK = 'glaudex:chat-work';
+  const CHAT_ESTIMATE = 'glaudex:chat-estimate';
   const TEXT = {
+    chatRecap: ['Chat 活跃 {n} 天。', 'Chat active on {n} days.', 'Chat の利用は {n} 日間です。'],
+    chatText: ['按文本估算', 'Visible text', '表示テキストから推定'],
+    chatSample: ['按样本粗估', 'Based on past turns', '過去の会話から概算'],
+    chatMixed: ['文本与样本估算', 'Text and past turns', 'テキストと履歴から推定'],
+    chatCombined: ['含 Work', 'Includes Work', 'Work 込み'],
+    chatEstimateNote: [
+      'Chat 估算已计入总量。可见消息按文本分词，缺少文本时按本账号的每轮样本粗估。不含隐藏推理、重复上下文或费用。',
+      'Chat estimates are included. Visible messages use tokenized text. Other activity uses typical tokens per turn for this account. This excludes hidden reasoning, repeated context and cost.',
+      'Chat の推定値は合計に含まれます。表示テキストのトークン数、またはこのアカウントの過去の会話から概算します。非公開の推論、文脈の再送、料金は含みません。'
+    ],
+    chatSessions: ['Chat · {n} 个会话', 'Chat · {n} conversations', 'Chat · 会話 {n} 件'],
+    chatActivity: [
+      'Chat · {n} 个会话 · Token 未单列',
+      'Chat · {n} recorded · Tokens unavailable separately',
+      'Chat · 会話記録 {n} 件 · 個別のトークン数は不明'
+    ],
+    chatToday: ['今天', 'Today', '今日'],
     chatWorkNote: [
-      'Chat · Work 含云端估算。按 OpenAI 日报和本机 Codex 用量折算等效 Token，已扣除本机 Work 记录。日报按 UTC 日期归档。',
-      'Chat · Work includes equivalent tokens estimated from OpenAI’s UTC reports and local Codex logs. Local Work is counted once.',
-      'Chat · Work には OpenAI の日報（UTC）とこの Mac の Codex 利用量から推定したトークンを含みます。ローカルの Work は重複しません。'
+      'Chat · Work 含云端估算。按 OpenAI 日报和本机 Codex 用量折算等效 Token，已扣除本机 Work 记录。按额度变化、Chat 记录或时长分摊到本地日期。',
+      'Chat · Work includes equivalent tokens estimated from OpenAI’s UTC reports and local Codex logs. Daily estimates use local dates and exclude measured Work.',
+      'Chat · Work には OpenAI の日報（UTC）とこの Mac の Codex 利用量から推定したトークンを含みます。ローカル日付に配分し、計測済みの Work は除外します。'
     ],
     codexNote: [
       '按 OpenAI 日报估算各项用量，日报可能延迟。',
@@ -46,7 +64,7 @@
     codexLocal: ['本机', 'Local', 'ローカル'],
     codexLocalCost: ['本机费用占比', 'Local cost share', 'ローカル費用比率'],
     codexLocalTokens: ['本机占比 · Token', 'Local share · Tokens', 'ローカル比率 · Token'],
-    codexDaily: ['OpenAI 日报占比（UTC）', 'OpenAI daily shares (UTC)', 'OpenAI 日報の内訳（UTC）'],
+    codexDaily: ['同名 UTC 日的 OpenAI 日报占比', 'OpenAI shares for this UTC date', '同じ日付の OpenAI 日報（UTC）'],
     codexUnreported: ['未单列', 'Not reported', '内訳なし'],
     codexPendingShort: ['待更新', 'Pending', '集計待ち'],
     codexAwait: ['暂按本机 Token 显示占比，日报更新后换算周额度。', 'Showing local token shares until OpenAI reports the split.', '日報が届くまではこの Mac のトークン比率を表示します。'],
@@ -395,6 +413,7 @@
       estimated: Boolean(source.estimated),
       cloudPoints: num(source.coworkEstimate?.points ?? source.cloudPoints),
       chatWorkTokens: num(source.chatWorkEstimate?.tokens ?? source.chatWorkTokens),
+      chatEstimateTokens: num(source.chatEstimate?.tokens),
       pendingCloudPoints: num(source.pendingCloudPoints),
       unpricedTokens: num(source.unpricedTokens),
       unpricedModels: Array.isArray(source.unpricedModels) ? source.unpricedModels.map(String) : [],
@@ -420,6 +439,11 @@
     for (const source of activity?.days || []) {
       if (isIsoDay(source?.day) && !source.future) days.set(source.day, normalizeDay(source));
     }
+    for (const [day, count] of Object.entries(activity?.chatDays || {})) {
+      if (!isIsoDay(day) || !(count > 0)) continue;
+      if (!days.has(day)) days.set(day, normalizeDay({ day }));
+      days.get(day).chatCount = count;
+    }
     return days;
   }
 
@@ -441,6 +465,7 @@
       tokensEstimated: false,
       cloudPoints: 0,
       chatWorkTokens: 0,
+      chatEstimateTokens: 0,
       pendingCloudPoints: 0,
       unpricedTokens: 0,
       threads: 0,
@@ -468,8 +493,9 @@
       totals.threads += day.threads;
       totals.cloudPoints += day.cloudPoints || 0;
       totals.chatWorkTokens += day.chatWorkTokens || 0;
+      totals.chatEstimateTokens += day.chatEstimateTokens || 0;
       totals.pendingCloudPoints += day.pendingCloudPoints || 0;
-      if (day.tokens > 0 || day.pendingCloudPoints > 0) totals.activeDays += 1;
+      if (day.tokens > 0 || day.pendingCloudPoints > 0 || day.chatCount > 0) totals.activeDays += 1;
       for (const model of day.unpricedModels) unpricedModels.add(model);
       for (const model of day.models) {
         const item = models.get(model.model) || { model: model.model, value: 0, costUsd: 0, priced: true };
@@ -556,6 +582,7 @@
     }
     return {
       range: key,
+      chatDays: activity?.chatDays,
       today: isoDate(today),
       rangeStart: isoDate(rangeStart),
       dayCount: totals.dayCount,
@@ -610,6 +637,7 @@
       unpricedTokens: num(raw.unpricedTokens),
       sessions: num(raw.sessions),
       activeDays: num(raw.activeDays),
+      chatActiveDays: num(raw.chatActiveDays),
       busiestDay: raw.busiestDay && isIsoDay(raw.busiestDay.day) && num(raw.busiestDay.tokens) > 0
         ? { day: raw.busiestDay.day, tokens: num(raw.busiestDay.tokens) }
         : null,
@@ -629,7 +657,11 @@
     const report = normalizeReport(activity?.weeklyReport);
     const totals = sumRange(days, today, addDays(today, -1));
     if (report) {
+      const merged = sumRange(days, new Date(report.start + 'T00:00:00'), new Date(report.end + 'T00:00:00'));
+      report.chatActiveDays ||= Object.keys(activity?.chatDays || {}).filter(day => day >= report.start && day <= report.end).length;
+      if (report.chatActiveDays) report.activeDays = Math.max(report.activeDays, merged.activeDays);
       Object.assign(totals, {
+        chatWorkTokens: merged.chatWorkTokens, chatEstimateTokens: merged.chatEstimateTokens, cloudPoints: merged.cloudPoints,
         tokens: report.tokens,
         ioTokens: report.ioTokens,
         inputTokens: report.inputTokens,
@@ -649,6 +681,7 @@
     }
     return {
       range: 'recap',
+      chatDays: activity?.chatDays,
       today: isoDate(today),
       rangeStart: report ? report.start : isoDate(today),
       dayCount: 7,
@@ -702,9 +735,9 @@
     if (view?.range === 'recap') {
       const report = view.report;
       if (!report) return text(lang, 'nameRecap');
-      return `${text(lang, 'nameRecap')} ${shortDay(report.start)}–${shortDay(report.end)} · ${formatTokens(lang, report.tokens)}`;
+      return `${text(lang, 'nameRecap')} ${shortDay(report.start)}–${shortDay(report.end)} · ${rangeTokenLabel(view, view.chatDays, formatTokens(lang, report.tokens))}`;
     }
-    return `${bucketTitle(bucket, lang)} · ${formatTokens(lang, bucket?.totals?.tokens || 0)}`;
+    return `${bucketTitle(bucket, lang)} · ${bucketTokenLabel(bucket, view?.chatDays, formatTokens(lang, bucket?.totals?.tokens || 0))}`;
   }
 
   // 云端估算（对话 · Cowork）。3.0.3–3.0.7 分过 Fable / Opus 两段，旧快照里的那两个名字也按同一项写。
@@ -809,7 +842,7 @@
         '<div class="local-note">' + notice + '</div>' + list;
     }
     const b = usage.balance;
-    const money = n => n == null ? '—' : (b.currency === 'USD' ? '$' : '¥') + Number(n).toFixed(2);
+    const money = n => n == null ? '—' : (n < 0 ? '-' : '') + (b.currency === 'USD' ? '$' : '¥') + Math.abs(n).toFixed(2);
     const balance = !b ? tokens('7d', week) : box(t('账户余额', 'Balance', '残高'), money(b.total),
       t('充值 ', 'Paid ', '入金 ') + money(b.toppedUp) + ' · ' + t('赠金 ', 'Gift ', '特典 ') + money(b.granted), usage.limitReached);
     const budget = usage.secondaryWindow;
@@ -819,7 +852,9 @@
         new Date(budget.resetAt).toLocaleDateString(lang), budget.remainingPercent <= 5)
       : box(t('近 7 天 · 本机估算', 'Local est. · 7d', '7日間・推定'), costs?.costUsd != null && !costs.unpricedTokens
         ? '$' + Number(costs.costUsd).toFixed(2) : '—', t('缓存命中 ', 'Cache hit ', 'キャッシュ ') + hit);
-    return balance + detail + list;
+    const warning = budget?.partial ? t('预算仅含已定价且已读取的用量', 'Budget excludes unpriced or unread usage', '予算には取得済みの価格付き利用量のみを含みます') : '';
+    const notice = [error, warning].filter(Boolean).join(' · ');
+    return balance + detail + (notice ? '<div class="local-note">' + escapeHtml(notice) + '</div>' : '') + list;
   }
 
   function toggleHtml(active, lang, buttonClass) {
@@ -921,7 +956,7 @@
           const { bucket, segments } = row;
           const selected = index === selectedIndex;
           const title = bucket.kind === 'day' ? bucket.start : bucketTitle(bucket, lang);
-          const aria = `${bucket.kind === 'day' ? shortDay(bucket.start) : title} · ${formatTokens(lang, bucket.totals.tokens)}`;
+          const aria = `${bucket.kind === 'day' ? shortDay(bucket.start) : title} · ${bucketTokenLabel(bucket, view.chatDays, formatTokens(lang, bucket.totals.tokens))}`;
           const dataKey = bucket.kind === 'day' ? `data-day="${escapeHtml(bucket.key)}"` : `data-bucket="${escapeHtml(bucket.key)}"`;
           const extra = typeof columnAttrs === 'function' ? ` ${columnAttrs({ bucket, segments, series: colors, index })}` : '';
           return `
@@ -1010,7 +1045,7 @@
         ${rows.map((bucket, index) => {
           const selected = index === selectedIndex;
           const title = bucketTitle(bucket, lang);
-          const aria = `${title} · ${formatTokens(lang, bucket.totals.tokens)}`;
+          const aria = `${title} · ${bucketTokenLabel(bucket, view.chatDays, formatTokens(lang, bucket.totals.tokens))}`;
           const extra = typeof columnAttrs === 'function' ? ` ${columnAttrs({ bucket, series: colors, index })}` : '';
           return `
           <${names.tag} class="${names.col} line-col${selected ? ` ${names.selected}` : ''}${covered[index] ? '' : ' is-uncovered'}" ${interactive} aria-pressed="${selected}" data-bucket="${escapeHtml(bucket.key)}" data-title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}" style="--y:${heights[index].toFixed(1)}%"${extra}>
@@ -1103,6 +1138,7 @@
     if (!report) return `<p class="detail-note">${escapeHtml(text(lang, 'recapMissing'))}</p>`;
     const name = text(lang, 'nameRecap');
     const notes = [
+      report.chatActiveDays ? text(lang, 'chatRecap', { n: report.chatActiveDays }) : '',
       text(lang, 'recapCostLine', { usd: formatUsd(report.costUsd) }),
       report.unpricedTokens > 0 ? text(lang, 'recapUnpriced', { v: formatTokens(lang, report.unpricedTokens) }) : '',
       text(lang, 'recapNote'),
@@ -1189,14 +1225,14 @@
     return (Array.isArray(day?.models) ? day.models : [])
       .filter((model) => model?.model && TOKEN_WEEK.modelTokens(model) > 0)
       .map((model) => ({ model: model.model, value: TOKEN_WEEK.modelTokens(model), slot: series?.slots?.get(model.model) || 'other',
-        ...(model.model === CHAT_WORK && day.chatWorkTokens > 0 ? { estimated: true } : {}) }));
+        ...(model.model === CHAT_ESTIMATE || (model.model === CHAT_WORK && day.chatWorkTokens > 0) ? { estimated: true } : {}) }));
   }
 
   function tooltipModels(bucket, series) {
     return bucket.totals.models
       .filter((model) => model.model && model.value > 0)
       .map((model) => ({ model: model.model, value: model.value, slot: series.slots.get(model.model) || 'other',
-        ...(model.model === CHAT_WORK && bucket.totals.chatWorkTokens > 0 ? { estimated: true } : {}) }));
+        ...(model.model === CHAT_ESTIMATE || (model.model === CHAT_WORK && bucket.totals.chatWorkTokens > 0) ? { estimated: true } : {}) }));
   }
 
   // 桌面悬停、手机和云同步页点按共用相同的明细和配色。
@@ -1242,9 +1278,10 @@
       ${segments.map((segment) => {
         const share = Math.round((segment.value / day.tokens) * 1000) / 10;
         const name = bySlot.get(segment.slot);
-        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${isCoworkModel(name) || (hasWorkEstimate && name === CHAT_WORK) ? '≈' : ''}${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
+        return `<li><i class="range-dot series-${segment.slot}" aria-hidden="true"></i><span>${escapeHtml(name ? modelLabel(name, lang) : text(lang, 'modelUnknown'))}</span><em>${escapeHtml(`${share}%`)}</em><b>${isCoworkModel(name) || name === CHAT_ESTIMATE || (hasWorkEstimate && name === CHAT_WORK) ? '≈' : ''}${escapeHtml(formatTokens(lang, segment.value))}</b></li>`;
       }).join('')}
     </ul>
+    ${num(totals.chatEstimateTokens ?? totals.chatEstimate?.tokens) > 0 ? `<p class="detail-note cowork-note">${escapeHtml(text(lang, 'chatEstimateNote'))}</p>` : ''}
     ${hasWorkEstimate ? `<p class="detail-note cowork-note">${escapeHtml(text(lang, 'chatWorkNote'))}</p>` : ''}
     ${hasCowork ? `<p class="detail-note cowork-note">${escapeHtml(cloudPoints > 0 ? text(lang, 'cloudEquivalent', { n: Number(cloudPoints.toFixed(2)) }) : text(lang, 'coworkNote'))}</p>` : ''}
   `;
@@ -1476,6 +1513,39 @@
     return `${number > 0 && number < 1 ? '<1' : Math.round(number)}%`;
   }
 
+  function bucketTokenLabel(bucket, chatDays, formatted) {
+    if (!bucket || bucket.totals?.tokens || !chatDays) return formatted;
+    return Object.keys(chatDays).some(d => chatDays[d] > 0 && d >= bucket.start && d <= bucket.end) ? '—' : formatted;
+  }
+
+  function sessionLabel(lang, count, measured, threads) {
+    if (!(count > 0)) return measured;
+    return (threads > 0 ? 'Codex · ' + measured + ' · ' : '') + text(lang, 'chatSessions', { n: count });
+  }
+
+  function dayTokenLabel(day, chatDays, formatted) {
+    return chatDays?.[day.day] > 0 && !day.tokens ? '—' : formatted;
+  }
+
+  function rangeTokenLabel(view, chatDays, formatted) {
+    if (view.totals.tokens || !chatDays) return formatted;
+    const end = view.range === 'recap' ? view.report?.end : view.today;
+    return bucketTokenLabel({ start: view.rangeStart, end, totals: view.totals }, chatDays, formatted);
+  }
+
+  function chatActivityHtml(n, lang, today = false, day = {}) {
+    if (!Number.isSafeInteger(n) || n < 1) return '';
+    const estimate = day.chatEstimate;
+    const tokens = num(estimate?.tokens);
+    const work = num(day.chatWorkTokens ?? day.chatWorkEstimate?.tokens);
+    let label = (today ? text(lang, 'chatToday') + ' · ' : '') + text(lang, tokens || work ? 'chatSessions' : 'chatActivity', { n });
+    if (tokens || work) {
+      const method = !tokens ? 'chatCombined' : estimate.visible === tokens ? 'chatText' : estimate.visible ? 'chatMixed' : 'chatSample';
+      label += ` · ≈${formatTokens(lang, tokens || work)} · ${text(lang, method)}`;
+    }
+    return `<p class="detail-note chat-activity${today ? ' chat-today' : ''}">${escapeHtml(label)}</p>`;
+  }
+
   function codexDayHtml(rows, lang) {
     if (!rows?.length) return '';
     const items = rows.filter(row => row.share > 0).map(row => {
@@ -1576,6 +1646,11 @@
     formatCostRange,
     surfaceBreakdownHtml,
     codexBreakdownHtml,
+    bucketTokenLabel,
+    sessionLabel,
+    dayTokenLabel,
+    rangeTokenLabel,
+    chatActivityHtml,
     codexDayHtml,
     formatCacheHit,
     cacheHitTone,

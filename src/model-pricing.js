@@ -31,10 +31,19 @@ const MODEL_PRICES = [
   // USD per million, reference rates. DeepSeek uses peak prices, not invoice totals.
   [/^deepseek-(?:v4(?:\.1)?-)?flash(?:-|$)/i, openai(0.30, 0.006, 1.20)],
   [/^deepseek-v4-pro(?:-|$)/i, openai(1.32, 0.044, 3.96)],
+  [/^deepseek-(?:chat|reasoner|v3\.2)(?:-|$)/i, openai(0.28, 0.028, 0.42)],
+  [/^deepseek-v3(?:-|$)/i, openai(0.27, 0.07, 1.10)],
+  [/^deepseek-r1(?:-|$)/i, openai(0.55, 0.14, 2.19)],
+  [/^qwen3-coder-plus(?:-|$)/i, openai(1, 0.2, 5)],
+  [/^qwen3-coder-flash(?:-|$)/i, openai(0.3, 0.06, 1.5)],
+  [/^qwen-plus(?:-|$)/i, openai(0.4, 0.08, 1.2)],
+  [/^qwen-turbo(?:-|$)/i, openai(0.05, 0.01, 0.2)],
+  [/^kimi-k2\.7-code$/i, openai(0.95, 0.19, 4)],
+  [/^kimi-k2\.6$/i, openai(0.95, 0.16, 4)],
   [/^kimi-k2\.5(?:-|$)/i, openai(0.60, 0.10, 3)],
   [/^kimi-k2(?:-0711-preview|-0905-preview)?$/i, openai(0.60, 0.15, 2.50)],
-  [/^glm-4\.7$/i, openai(0.60, 0.11, 2.20)],
-  [/^minimax-m2\.5$/i, { ...openai(0.30, 0.03, 1.20), cacheWrite5m: 0.375 }],
+  [/^glm-4\.[567](?:-\d{8})?$/i, openai(0.60, 0.11, 2.20)],
+  [/^minimax-m2(?:\.[15])?$/i, { ...openai(0.30, 0.03, 1.20), cacheWrite5m: 0.375 }],
   [/^claude-(fable|mythos)-5-2/i, claude(8, 40, 0.025)],
   [/^claude-(fable|mythos)-5-1/i, claude(10, 50, 0.025)],
   [/^claude-(fable|mythos)-5(?!-\d)/i, claude(10, 50, 0.1)],
@@ -210,9 +219,9 @@ function entryCostUsd(entry) {
 
 // ---- LiteLLM 价格表 ----
 
-const LITELLM_PROVIDERS = new Set(['anthropic', 'openai', 'deepseek', 'moonshot', 'zai', 'dashscope', 'qwencloud', 'minimax']);
+const LITELLM_PROVIDERS = new Set(['anthropic', 'openai', 'deepseek', 'moonshot', 'zai', 'zhipuai', 'dashscope', 'qwencloud', 'minimax']);
 const LITELLM_MODES = new Set(['chat', 'responses']);
-const LITELLM_NAME = /^(claude|gpt|o\d|codex|chatgpt|kimi|moonshot|deepseek|glm|qwen|qwq|minimax|abab)[\w.-]*$/i;
+const LITELLM_NAME = /^(claude|gpt|o\d|codex|chatgpt|kimi|moonshot|deepseek|glm|chatglm|codegeex|qwen|qwq|qvq|minimax|abab)[\w.-]*$/i;
 
 function perMillion(value) {
   const number = Number(value);
@@ -271,19 +280,32 @@ function normalizeLiteLlmTable(raw) {
   const models = {};
   const entries = {};
   for (const [fullName, entry] of Object.entries(raw)) {
-    const name = fullName.replace(/^(moonshot|deepseek|zai|dashscope|qwencloud|minimax)\//i, '');
-    if (name !== fullName && !name.toLowerCase().startsWith(({ moonshot: 'kimi', zai: 'glm', dashscope: 'qwen',
-      qwencloud: 'qwen', minimax: 'minimax', deepseek: 'deepseek' })[entry?.litellm_provider])) continue;
+    const name = fullName.replace(/^(moonshot|deepseek|zai|zhipuai|dashscope|qwencloud|minimax)\//i, '');
+    const families = { moonshot: /^(kimi|moonshot)/i, zai: /^(glm|chatglm|codegeex)/i,
+      zhipuai: /^(glm|chatglm|codegeex)/i, dashscope: /^(qwen|qwq|qvq)/i, qwencloud: /^(qwen|qwq|qvq)/i,
+      minimax: /^(minimax|abab)/i, deepseek: /^deepseek/i };
+    if (name !== fullName && !families[entry?.litellm_provider]?.test(name)) continue;
     if (!entry || typeof entry !== 'object' || !LITELLM_NAME.test(name)) continue;
     if (!LITELLM_PROVIDERS.has(entry.litellm_provider)) continue;
     if (entry.mode && !LITELLM_MODES.has(entry.mode)) continue;
-    const price = litellmEntryToPrice(entry);
+    const rows = Array.isArray(entry.tiered_pricing) ? entry.tiered_pricing.slice(0, 16) : [];
+    const price = litellmEntryToPrice(entry) || (rows[0]?.range?.[0] === 0 && litellmEntryToPrice(rows[0]));
     if (!price) continue;
+    if (rows.length > 1) {
+      const tiers = [];
+      for (const tier of rows.slice(1)) {
+        const above = tier?.range?.[0], rates = tier && litellmEntryToPrice(tier);
+        if (rates && Number.isSafeInteger(above) && above > (tiers.at(-1)?.above || 0)) tiers.push({ ...rates, above });
+      }
+      if (tiers.length) price.tiers = tiers;
+    }
     models[name.toLowerCase()] = price;
     const kept = {};
     for (const [key, value] of Object.entries(entry)) {
       if (key === 'litellm_provider' || key === 'mode' || /_cost(?:_|$)/.test(key)) kept[key] = value;
     }
+    if (rows.length) kept.tiered_pricing = rows.map(row => Object.fromEntries(
+      Object.entries(row || {}).filter(([key]) => key === 'range' || /_cost(?:_|$)/.test(key))));
     entries[fullName] = kept;
   }
   return Object.keys(models).length ? { models, entries } : null;

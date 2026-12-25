@@ -5,7 +5,8 @@ const { HARNESS_IDS } = require('../provider-config');
 
 function normalizeModel(value) {
   if (typeof value !== 'string') return null;
-  const name = value.trim().split('/').pop().toLowerCase();
+  const name = value.trim().split(/[/:]/).pop().toLowerCase().replaceAll('_', '-')
+    .replace(/^glm(?=\d)/, 'glm-').replace(/^k2p5\b/, 'k2.5');
   return /^k[23](?:[.-]|$)/.test(name) ? 'kimi-' + name : name || null;
 }
 

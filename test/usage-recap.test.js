@@ -107,3 +107,46 @@ test('five-hour windows come from the reset times in the samples, with the highe
   assert.deepEqual(recap.fiveHourWindows(samples, { since: at(11, 22, 18) }).map((item) => item.peak), [34]);
   assert.deepEqual(recap.fiveHourWindows(null), []);
 });
+
+test('cloud and chat activity belong to the correct recap with no invented hours or projects', () => {
+  const report = recap.buildWeeklyReport([{ts:at(12,8,16), tokens:10,model:'local'}], {
+    now:at(12,16),costOf:()=>1,chatDays:{'2026-12-13':1,'2026-12-09':2},
+    mergedDays:[{day:'2026-12-06',chatWorkEstimate:{tokens:130,costUsd:4}},
+      {day:'2026-12-08',coworkEstimate:{tokens:40,costUsd:3}},
+      {day:'2026-12-09',chatWorkEstimate:{tokens:70,costUsd:null}}] });
+  assert.equal(report.tokens,120);
+  assert.equal(report.costUsd,4);
+  assert.equal(report.unpricedTokens,70);
+  assert.equal(report.previousTokens,130);
+  assert.equal(report.busiestDay.day,'2026-12-09');
+  assert.equal(report.busiestHour.tokens,10);
+  assert.equal(report.activeDays,3);
+  assert.equal(report.chatActiveDays,2);
+  assert.equal(report.models[0].model,'glaudex:chat-work');
+});
+
+test('recap matches archived days plus cloud even when some local files disappear', () => {
+  const report = recap.buildWeeklyReport([
+    { ts: at(12, 8, 16), tokens: 10, model: 'local', sessionId: 'live' },
+    { ts: at(12, 6, 10), tokens: 5, model: 'local' }
+  ], {
+    now: at(12, 16), costOf: () => 1,
+    mergedDays: [
+      { day: '2026-12-06', tokens: 80, models: [], chatWorkEstimate: { tokens: 10 } },
+      { day: '2026-12-08', archived: true, tokens: 60, costUsd: 5, ioTokens: 9, chatWorkEstimate: { tokens: 20, costUsd: 2 },
+        models: [{ model: 'local', value: 40, costUsd: 3 }, { model: 'glaudex:chat-work', value: 20, costUsd: 2 }] },
+      { day: '2026-12-09', archived: true, tokens: 11, unpricedTokens: 11, models: [{ model: 'unknown', value: 11, costUsd: null }] }
+    ]
+  });
+  assert.equal(report.tokens, 71);
+  assert.equal(report.previousTokens, 80);
+  assert.equal(report.costUsd, 5);
+  assert.equal(report.ioTokens, 9);
+  assert.equal(report.unpricedTokens, 11);
+  assert.equal(report.activeDays, 2);
+  assert.equal(report.busiestDay.tokens, 60);
+  assert.equal(report.busiestHour.tokens, 10);
+  assert.equal(report.sessions, 1);
+  assert.deepEqual(report.models.map(m => m.tokens), [40, 20, 11]);
+  assert.equal(report.projects[0].tokens, 10);
+});

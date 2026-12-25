@@ -249,6 +249,7 @@ function tierTotal(tiers) {
 // 同一来源同一天逐分量取大，所以同一批再并一次不算变化；只覆盖到这一天一部分的批次（统计窗口起点那天）也不会把已存的压小。
 function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infinity, toTs = Infinity } = {}) {
   const batch = new Map();
+  const aliases = new Map();
   for (const entry of entries || []) {
     const ts = Number(entry?.ts);
     if (!Number.isFinite(ts) || ts < fromTs || ts >= toTs) continue;
@@ -257,6 +258,12 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
     const day = localIsoDate(ts);
     const sourceName = entry.source || entry.sessionId || entry.sourceFile || '?';
     const sourceKey = sourceKeyOf(sourceName);
+    if (entry.harness === 'opencode' && sourceName === 'opencode:' + entry.sessionId) {
+      if (!aliases.has(day)) aliases.set(day, new Set());
+      const keys = aliases.get(day);
+      keys.add(sourceKeyOf('opencode:db:' + entry.sessionId));
+      if (entry.legacySource) keys.add(sourceKeyOf(entry.legacySource));
+    }
     let dayBatch = batch.get(day);
     if (!dayBatch) {
       dayBatch = new Map();
@@ -266,7 +273,10 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
     if (!source) {
       source = { i: shortHash(entry.sessionId || sourceName), m: dict() };
       // Claude 桌面端 Cowork 的会话（3.0.2 起才统计），见 recomputeDay。
-      if (entry.cowork === true) source.c = 1;
+      if (entry.cowork === true) {
+        source.c = 1;
+        if (entry.coworkAccount) source.account = entry.coworkAccount;
+      }
       if (entry.chatWork === true) source.chatWork = true;
       dayBatch.set(sourceKey, source);
     }
@@ -287,6 +297,12 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
       providerStore.days[day] = record;
     }
     record.src ||= dict();
+    for (const old of aliases.get(day) || []) {
+      if (record.src[old] && !sources.has(old)) {
+        delete record.src[old];
+        dayChanged = true;
+      }
+    }
     for (const [sourceKey, incoming] of sources) {
       const stored = record.src[sourceKey];
       if (!stored) {
@@ -296,6 +312,10 @@ function ingestEntries(providerStore, entries, { provider = null, fromTs = -Infi
       }
       if (incoming.chatWork && !stored.chatWork) {
         stored.chatWork = true;
+        dayChanged = true;
+      }
+      if (incoming.account && stored.account !== incoming.account) {
+        stored.account = incoming.account;
         dayChanged = true;
       }
       if (incoming.c && !stored.c) {
@@ -363,7 +383,8 @@ function normalizeSource(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const models = cleanModels(raw.m);
   if (!Object.keys(models).length) return null;
-  return { i: typeof raw.i === 'string' ? raw.i.slice(0, 64) : '', m: models, ...(raw.chatWork === true ? { chatWork: true } : {}), ...(raw.c === 1 ? { c: 1 } : {}) };
+  return { i: typeof raw.i === 'string' ? raw.i.slice(0, 64) : '', m: models, ...(raw.chatWork === true ? { chatWork: true } : {}), ...(raw.c === 1 ? { c: 1 } : {}),
+    ...(/^[a-f0-9]{24}$/.test(raw.account) ? { account: raw.account } : {}) };
 }
 
 /**
@@ -380,6 +401,19 @@ function removeSource(providerStore, sourceKey, provider) {
     else recomputeDay(record, provider);
   }
   return changed;
+}
+
+// Filter only the display projection. Do not delete other accounts' sources
+// when changing the active workspace or rebuilding an incomplete catalog.
+function scopedCoworkHistory(store, account, provider) {
+  const days = {};
+  for (const [date, day] of Object.entries(store.days)) {
+    const sources = Object.entries(day.src || {});
+    const visible = sources.filter(([, row]) => !row.c || account && row.account === account);
+    if (visible.length === sources.length) days[date] = day;
+    else if (visible.length || day.lb) days[date] = recomputeDay({ ...day, src: Object.fromEntries(visible) }, provider);
+  }
+  return { ...store, days };
 }
 
 function normalizeStore(raw) {
@@ -427,7 +461,7 @@ function normalizeStore(raw) {
     }
     store.providers[provider] = next;
   }
-  migrateHarnessHistory(store);
+  if (migrateHarnessHistory(store)) Object.defineProperty(store, 'migrated', { value: true });
   return store;
 }
 
@@ -463,7 +497,9 @@ function migrateHarnessHistory(store) {
       if (changed && !recomputeDay(record, id).t) delete provider.days[day];
     }
   }
-  if (Object.keys(moved.providers).length) mergeStores(store, moved);
+  if (!Object.keys(moved.providers).length) return false;
+  mergeStores(store, moved);
+  return true;
 }
 
 // 两份存储合并（改名迁移时新旧两个目录都有历史）：同一天同一来源逐分量取大，旧版基线也逐分量取大。
@@ -490,6 +526,10 @@ function mergeStores(target, incoming) {
         if (source.chatWork && !existing.chatWork) {
           existing.chatWork = true;
           dayChanged = true;
+        }
+        if (source.account && !existing.account) {
+          existing.account = source.account;
+          changed = true;
         }
         if (source.c && !existing.c) {
           existing.c = 1;
@@ -708,6 +748,7 @@ module.exports = {
   DAILY_STORE_VERSION,
   DAILY_STORE_MAX_DAYS,
   buildDayRecords,
+  scopedCoworkHistory,
   ingestEntries,
   mergeStores,
   normalizeStore,

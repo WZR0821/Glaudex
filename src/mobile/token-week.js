@@ -32,14 +32,14 @@
 
   // 型号属于哪一家：决定能不能用这一家的代表色。gpt-oss 也算 OpenAI（在 Antigravity 里会用到）。
   function modelFamily(value) {
-    const raw = String(value || '').toLowerCase();
+    const raw = String(value || '').toLowerCase().split(/[/:]/).pop().replaceAll('_', '-');
     if (/^claude-/.test(raw)) return 'claude';
     if (/^(gpt-|o\d|codex-)/.test(raw)) return 'gpt';
     if (/^gemini-/.test(raw)) return 'google';
-    if (/^(kimi|moonshot)(-|$)/.test(raw)) return 'kimi';
+    if (/^(?:(?:kimi|moonshot)(?:-|$)|k[23](?:[.p-]|$))/.test(raw)) return 'kimi';
     if (/^deepseek(-|$)/.test(raw)) return 'deepseek';
-    if (/^(glm|codegeex)(-|$)/.test(raw)) return 'glm';
-    if (/^(qwen|qwq)/.test(raw)) return 'qwen';
+    if (/^(?:chatglm|glm|codegeex)(?:\d|-|$)/.test(raw)) return 'glm';
+    if (/^(qwen|qwq|qvq)/.test(raw)) return 'qwen';
     if (/^(minimax|abab)/.test(raw)) return 'minimax';
     return null;
   }
@@ -67,7 +67,7 @@
     if (['kimi', 'glm', 'qwen', 'minimax'].includes(modelFamily(raw))) {
       const tier = /coder-plus/.test(raw) ? 9 : /pro|max$/.test(raw) ? 8 : /thinking|plus/.test(raw) ? 6
         : /flash|turbo/.test(raw) ? 1 : /air/.test(raw) ? 2 : 4;
-      return versionScore(raw.match(/\d+(?:\.\d+)?/)?.[0]) * 10 + tier;
+      return versionScore(raw.replace(/\d+(?:\.\d+)?b\b/gi, '').match(/\d+(?:\.\d+)?/)?.[0]) * 10 + tier;
     }
     let match = raw.match(/^claude-([a-z]+)-(\d+(?:-\d+)*)/);
     if (match) return (CLAUDE_TIERS[match[1]] || 2) * 10_000 + versionScore(match[2]);
@@ -275,12 +275,16 @@
   // 型号写法和雷达页一致：gpt-6.2-sol → GPT-6.2 Sol，claude-opus-5-5 → Opus 5.5。
   function formatModelName(value) {
     const raw = String(value || '').replace(/-(\d{8})$/, '');
+    const alias = raw.match(/^(moonshot|qwq|qvq|codegeex|abab|chatglm)/i);
+    if (alias) return ({ moonshot: 'Moonshot', qwq: 'QwQ', qvq: 'QVQ', codegeex: 'CodeGeeX', abab: 'ABAB', chatglm: 'ChatGLM' })[alias[1].toLowerCase()]
+      + raw.slice(alias[1].length).replace(/[-_]([a-z0-9])/gi, (_, c) => ' ' + c.toUpperCase()).replace(/(\d)b\b/gi, '$1B');
     const brand = { kimi: 'Kimi', deepseek: 'DeepSeek', glm: 'GLM', qwen: 'Qwen', minimax: 'MiniMax' }[modelFamily(raw)];
     if (brand && raw.toLowerCase().startsWith(brand.toLowerCase())) {
       if (/^deepseek-reasoner$/i.test(raw)) return 'DeepSeek R1';
       if (/^kimi-for-coding$/i.test(raw)) return 'Kimi Coding';
       return brand + raw.slice(brand.length).replace(/-([a-z0-9])/gi, (_, c) => ' ' + c.toUpperCase());
     }
+    if (raw === 'glaudex:chat-estimate') return 'Chat';
     if (raw === 'glaudex:chat-work') return 'Chat · Work';
     const claudeMatch = raw.match(/^claude-([a-z]+)-(\d+(?:-\d+)*)(?:-(?:high|medium|low|max|xhigh|thinking))?$/i);
     if (claudeMatch) {

@@ -1315,7 +1315,7 @@ function buildMobileQuotaOptions(usage, currentProvider, kind, activityWindows) 
   const matchingExtras = scopedList.filter((item) => (
     isFive
       ? item.fold === 'five'
-      : item.fold === 'week' || (!item.fold && currentProvider !== 'antigravity')
+      : item.fold === 'week' || (!item.fold && !['antigravity','minimax'].includes(currentProvider))
   ));
   const mainLabel = currentProvider === 'antigravity'
     ? displayGroupName(baseWindow.group, currentProvider)
@@ -1450,7 +1450,7 @@ function renderUsage(usageSlice, activitySlice) {
   extraWindows.forEach((windowValue, index) => {
     const name = scopedWindowName(windowValue);
     if (!handledExtras.has(windowValue)) {
-      const prefix = windowValue.fold === 'five' ? T('label5h') : T('labelWeek');
+      const prefix = windowValue.creditPack ? '' : windowValue.fold === 'five' ? T('label5h') : T('labelWeek');
       slimRows.push(quotaSlimRowTemplate(windowValue, name || T('labelWeek'), name && !compact ? prefix : ''));
     }
   });
@@ -1608,7 +1608,7 @@ function paceWindowName(entry) {
     if (entry.window?.fold === 'week') return group ? `${T('windowNameWeek')} · ${group}` : T('windowNameWeek');
   }
   if (entry.key === 'five') return T('windowName5h');
-  if (entry.key === 'week') return T('windowNameWeek');
+  if (entry.key === 'week') return provider === 'deepseek' ? CARDS.budgetLabel(lang) : T('windowNameWeek');
   return T('windowNameScoped', { name: entry.name || '' });
 }
 
@@ -1733,10 +1733,10 @@ function miniTrendSeries(usage, points) {
     return series.filter((item) => points.some((point) => finiteOrNull(item.read(point)) !== null));
   }
   if (!usage.fiveHourUnlimited && usage.primaryWindow) series.push({ key: 'five', cls: 'five', label: cardLabel(T('label5h'), usage.primaryWindow), read: (point) => point.five });
-  if (usage.secondaryWindow) series.push({ key: 'week', cls: 'week', label: cardLabel(T('labelWeek'), usage.secondaryWindow), read: (point) => point.week });
+  if (usage.secondaryWindow) series.push({ key: 'week', cls: 'week', label: provider === 'deepseek' ? CARDS.budgetLabel(lang) : cardLabel(T('labelWeek'), usage.secondaryWindow), read: (point) => point.week });
   // 专项周限额只画一条：两条同色的线分不清，第二条以后只看卡片。
   const scoped = (usage.extraWindows || []).find((item) => item && !item.inactive && String(item.name || '').trim());
-  if (provider === 'claude' && scoped) {
+  if (scoped) {
     const name = String(scoped.name).trim();
     series.push({ key: `extra:${name}`, cls: 'scoped', label: scopedWindowName(scoped), read: (point) => point.ex?.[name] });
   }
@@ -2003,8 +2003,9 @@ function renderActivity(activitySlice) {
         </dl>
         <div class="selected-day-detail" id="tokenDetail">${tokenDetailHtml(selectedDay)}</div>`
     : CARDS.bucketDetailHtml(view, selectedBucket, { lang, series: currentWeekSeries });
+  const todayChats = activity.chatDays?.[today.day];
   const summaryText = dayView
-    ? `${formatDay(selectedDay.day)} · ${formatTokens(selectedDay.tokens)}`
+    ? `${formatDay(selectedDay.day)} · ${CARDS.dayTokenLabel(selectedDay, activity.chatDays, formatTokens(selectedDay.tokens))}`
     : CARDS.summaryText(selectedBucket, lang, view);
 
   // 深浅按这 30 天里的排名分五档（3.0.0，和桌面同一个函数），见 token-week.js 的 heatLevels。
@@ -2012,14 +2013,15 @@ function renderActivity(activitySlice) {
   updateHtml(els.tokenCard, `
     <div class="token-summary">
       <div>
-        <span>${escapeHtml(T('todayUsed'))}</span>
-        <strong>${tokenValueHtml(today.tokens)}</strong>
+        <span>${escapeHtml(T('todayUsed'))}${todayChats ? '<em class="chat-compact"> · Chat ' + (today.chatEstimate?.tokens ? '≈' + escapeHtml(formatTokens(today.chatEstimate.tokens, false)) : '×' + escapeHtml(todayChats)) + '</em>' : ''}</span>
+        <strong>${CARDS.dayTokenLabel(today, activity.chatDays, tokenValueHtml(today.tokens))}</strong>
       </div>
       <div>
         <span class="token-stat-label"><span>${escapeHtml(CARDS.statLabel(view, lang))}</span>${CARDS.changeHtml(view, lang)}</span>
-        <strong>${tokenValueHtml(totals.tokens)}</strong>
+        <strong>${CARDS.rangeTokenLabel(view, activity.chatDays, tokenValueHtml(totals.tokens))}</strong>
       </div>
     </div>
+    ${CARDS.chatActivityHtml(todayChats, lang, true, today)}
     <div class="token-stage${chartView ? ' is-week' : ''}${tokenRangeEnter ? ' range-enter' : ''}">
     <div class="heatmap"${chartView ? ' inert aria-hidden="true"' : ''}>
       ${days.map((day, index) => `
@@ -2028,7 +2030,7 @@ function renderActivity(activitySlice) {
           type="button"
           data-day="${escapeHtml(day.day)}"
           aria-pressed="${day.day === (selectedDay || today).day}"
-          data-level="${dayLevels[index]}"
+          data-level="${dayLevels[index]}" data-has-chat="${activity.chatDays?.[day.day] && !day.tokens ? 1 : 0}"
           aria-label="${escapeHtml(day.day)}"
         >${escapeHtml(day.day.endsWith('-01') ? String(Number(day.day.slice(5, 7))) + '/1' : String(Number(day.day.slice(-2))))}</button>
       `).join('')}
@@ -2089,7 +2091,8 @@ function tokenDetailHtml(day) {
     windows: currentTokenActivity?.fiveHourWindows,
     fiveHourUnlimited: currentTokenActivity?.fiveHourUnlimited
   });
-  return tokenDetailTemplate(day) + hours + models + CARDS.codexDayHtml(currentTokenActivity?.codexDays?.[day.day], lang);
+  const chat = CARDS.chatActivityHtml(currentTokenActivity?.chatDays?.[day.day], lang, day.day === currentTokenView?.today, day);
+  return tokenDetailTemplate(day) + hours + models + chat + CARDS.codexDayHtml(currentTokenActivity?.codexDays?.[day.day], lang);
 }
 
 function normalizeDays(rawDays) {
@@ -2109,6 +2112,7 @@ function normalizeDays(rawDays) {
     days.push({
       day: key,
       chatWorkTokens: source.chatWorkTokens,
+      chatEstimate: source.chatEstimate,
       cloudPoints: source.cloudPoints,
       tokens: Number(source.tokens ?? source.value ?? 0) || 0,
       ioTokens: Number(source.ioTokens || 0) || 0,
@@ -2125,7 +2129,7 @@ function normalizeDays(rawDays) {
 }
 
 function tokenDetailTemplate(day) {
-  const detailMeta = `${T('sessions', { count: day.threads })} · ${T('cost', { value: formatUsd(day.costUsd) })}`;
+  const detailMeta = `${currentTokenActivity?.chatDays?.[day.day] ? 'Codex · ' : ''}${T('sessions', { count: day.threads })} · ${T('cost', { value: formatUsd(day.costUsd) })}`;
   const cacheText = T('cacheHit', { value: formatCacheHitRate(day.cachedInputTokens, day.inputTokens) });
   // 日期和总量已经写在这一栏的标题行里，这里只补会话数、折算成本和命中率。
   return `
@@ -2676,7 +2680,7 @@ function resetScheduleRows(usage) {
   (usage.extraWindows || []).forEach((windowValue) => {
     const name = scopedWindowName(windowValue);
     const base = T(windowValue.fold === 'five' ? 'label5h' : 'labelWeek');
-    rows.push({ title: name ? `${base} · ${name}` : base, window: windowValue, tone: 'week' });
+    rows.push({ title: windowValue.creditPack ? name : name ? `${base} · ${name}` : base, window: windowValue, tone: 'week' });
   });
   return rows;
 }
@@ -3016,15 +3020,19 @@ function dismissTokenTip() {
 
 function showTokenTip(cell, totals, models, monthly = false, animate = true) {
   if (!cell || !totals) return;
+  const bucket = monthly ? currentTokenView?.buckets.find(b => b.key === cell.dataset.bucket) : null;
+  const chats = currentTokenActivity?.chatDays;
+  const formatted = formatTokens(totals.tokens);
+  const label = monthly ? CARDS.bucketTokenLabel(bucket, chats, formatted) : CARDS.dayTokenLabel(totals, chats, formatted);
   const meta = monthly
     ? CARDS.text(lang, 'activeDays', { n: totals.activeDays, total: totals.dayCount })
-    : T('sessions', { count: totals.threads || 0 });
+    : CARDS.sessionLabel(lang, chats?.[cell.dataset.day], T('sessions', { count: totals.threads || 0 }), totals.threads);
   tipTarget?.removeAttribute('aria-describedby');
   tipTarget = cell;
   cell.setAttribute('aria-describedby', tokenTip.id);
   tokenTip.innerHTML = CARDS.tokenTooltipHtml({
     lang, title: cell.dataset.title || cell.dataset.day,
-    used: CARDS.text(lang, 'usedAmount', { v: formatTokens(totals.tokens) }),
+    used: CARDS.text(lang, 'usedAmount', { v: label }),
     io: totals.ioTokens > 0 ? T('io', { value: formatTokens(totals.ioTokens) }) : '',
     cache: T('cacheHit', { value: formatCacheHitRate(totals.cachedInputTokens, totals.inputTokens) }),
     tone: cacheHitTone(totals.cachedInputTokens, totals.inputTokens), models, meta
@@ -3163,7 +3171,7 @@ function activateTokenCell(cell) {
     return;
   }
   selectedDayByProvider[provider] = day.day;
-  if (selectedLabel) selectedLabel.textContent = `${formatDay(day.day)} · ${formatTokens(day.tokens)}`;
+  if (selectedLabel) selectedLabel.textContent = `${formatDay(day.day)} · ${CARDS.dayTokenLabel(day, currentTokenActivity?.chatDays, formatTokens(day.tokens))}`;
   const detail = document.getElementById('tokenDetail');
   if (detail) detail.innerHTML = tokenDetailHtml(day);
   showTokenTip(cell, day, CARDS.dayTooltipModels(day, currentWeekSeries), false, animate);

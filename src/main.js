@@ -1,4 +1,4 @@
-const { normalizeBalance, monthlyBudget, normalizeMiniMax, normalizeGlmUsage, normalizeKimiUsage } = require('./providers/usage');
+const { readQuotaEndpoints, normalizeBalance, monthlyBudget, normalizeMiniMax, normalizeGlmUsage, normalizeKimiUsage } = require('./providers/usage');
 const { discoverKey, detectLocal, claudeGlmKey } = require('./providers/credentials');
 const { createScanner } = require('./providers/local-activity');
 const { routeEntries } = require('./core/harness-router');
@@ -18,7 +18,8 @@ const { mobileRoute } = require('./tailscale');
 const i18n = require('./i18n');
 const { normalizeManualCredits, changeManualCredits } = require('./manual-credits');
 const { createHash } = require('node:crypto');
-const { CHAT_WORK, createReportReader, weeklyBreakdown, estimateChatWork, mergeChatWorkDays } = require('./codex-breakdown');
+const { accountKey, chatSince, readChatActivity, mergeChatActivity, chatTokenEstimates, mergeChatTokenDays } = require('./chat-activity');
+const { CHAT_WORK, updateEstimates, createReportReader, weeklyBreakdown, estimateChatWork, mergeChatWorkDays } = require('./codex-breakdown');
 const { parseCodexRolloutLines } = require('./codex-token-activity');
 const { parseClaudeTranscriptLines } = require('./claude-token-activity');
 const { readAntigravityUsage, createAntigravityActivityReader } = require('./antigravity');
@@ -48,7 +49,7 @@ const {
   pricingInfo
 } = require('./model-pricing');
 const {
-  ingestEntries, sourceKeyOf,
+  ingestEntries, sourceKeyOf, scopedCoworkHistory,
   mergeStores: mergeDailyStores,
   DAILY_STORE_MAX_DAYS,
   DAILY_STORE_VERSION,
@@ -264,6 +265,8 @@ const STALE_AFTER_MS = {
   usage: 3 * USAGE_REFRESH_MS,
   claudeUsage: 3 * CLAUDE_USAGE_REFRESH_MS,
   antigravityUsage: 3 * ANTIGRAVITY_USAGE_REFRESH_MS,
+  deepseekUsage: 3 * EXTRA_USAGE_REFRESH_MS,
+  minimaxUsage: 3 * EXTRA_USAGE_REFRESH_MS,
   kimiUsage: 3 * EXTRA_USAGE_REFRESH_MS,
   glmUsage: 3 * EXTRA_USAGE_REFRESH_MS,
   qwenUsage: 3 * EXTRA_USAGE_REFRESH_MS
@@ -450,11 +453,16 @@ function refreshStateSlice(jobKey, stateKey, loadData, { formatError, onSettled 
       error: null
     };
     sendState();
+    const loading = state[stateKey];
+    const superseded = () => state[stateKey] !== loading && (jobKey.startsWith('extra-')
+      || (jobKey.endsWith('-activity') && !isProviderEnabled(jobKey.slice(0, -9), settings.providerSettings)));
 
     try {
+      const data = await loadData();
+      if (superseded()) return state[stateKey];
       state[stateKey] = {
         status: 'ok',
-        data: await loadData(),
+        data,
         error: null,
         errorCode: null,
         fetchedAt: Date.now(),
@@ -463,6 +471,7 @@ function refreshStateSlice(jobKey, stateKey, loadData, { formatError, onSettled 
       };
       refreshBackoff.delete(jobKey);
     } catch (error) {
+      if (superseded()) return state[stateKey];
       const retryAt = error?.status === 429 ? noteRateLimited(jobKey, error) : null;
       state[stateKey] = {
         ...state[stateKey],
@@ -1007,7 +1016,14 @@ function createSettingsWindow() {
   });
 }
 
+async function redetectHarnesses() {
+  const dirs = settings.harnessDirs;
+  const found = await detectLocal(os.homedir(), process.env, dirs);
+  if (dirs === settings.harnessDirs) { localDetection = found; sendSettings(); }
+}
+
 function openSettingsWindow() {
+  redetectHarnesses().catch(() => {});
   if (panel?.isVisible()) hidePanelAnimated();
   if (!settingsWindow || settingsWindow.isDestroyed()) createSettingsWindow();
 
@@ -1087,9 +1103,10 @@ async function commitSettings(nextSettings) {
     const patch = nextSettings.providerSettings?.[id];
     if (patch && typeof patch.enabled === 'boolean') providerSettings[id] = { ...providerSettings[id], enabled: patch.enabled };
   }
-  const next = normalizeSettings({ ...previous, ...nextSettings, providerSettings });
+  const next = normalizeSettings({ ...previous, ...nextSettings, providerSettings, harnessDirs: { ...previous.harnessDirs, ...nextSettings.harnessDirs } });
   await writeSettingsFile(next);
   settings = next;
+  if (nextSettings.harnessDirs) redetectHarnesses().catch(() => {});
   syncStateWithSettings();
   if (previous.appearance !== settings.appearance) applyAppearance();
   if (previous.openAtLogin !== settings.openAtLogin) applySystemSettings();
@@ -1125,7 +1142,9 @@ async function commitSettings(nextSettings) {
       else recordUsageSample(id);
     }
     if (nowEnabled && (!wasEnabled || previous.harnessDirs?.[id] !== settings.harnessDirs?.[id])) {
-      refreshProvider(id).catch(() => {});
+      if (!wasEnabled && hasCapability(id, 'serviceStatus')) refreshServiceStatus(id).catch(() => {});
+      historyScanAt.delete(id);
+      refreshProvider(id, { force: true }).catch(() => {});
     } else if (!nowEnabled && wasEnabled) {
       clearProviderState(id);
     }
@@ -1826,14 +1845,23 @@ const readCodexReport = createReportReader((query, headers) =>
   fetchJson(`${CODEX_USAGE_URL}/daily-token-usage-breakdown?${query}`, { headers, cache: 'no-store' }));
 let codexReport = null;
 
+function codexIdentity(headers, raw = {}) {
+  let claims;
+  try { claims = JSON.parse(Buffer.from(headers.Authorization.split('.')[1], 'base64url'))['https://api.openai.com/auth']; } catch {}
+  const accountId = raw.account_id || headers['ChatGPT-Account-Id'] || claims?.chatgpt_account_id;
+  const userId = claims?.chatgpt_user_id;
+  return { accountId, userId, account: accountKey(accountId, userId || stableUser(headers.Authorization)) };
+}
+
 function requestCodexReport(raw, headers) {
-  const account = createHash('sha256').update(JSON.stringify([
-    raw.account_id || headers['ChatGPT-Account-Id'], raw.user_id || stableUser(headers.Authorization)
-  ])).digest('hex').slice(0, 24);
+  const identity = codexIdentity(headers, raw);
+  const { account } = identity;
+  if (!account) return;
+  selectSampleAccount('codex', account);
   const request = readCodexReport(account, headers);
   if (codexReport?.request === request) return;
   const previous = codexReport?.account === account ? codexReport : null;
-  const report = { account, request, days: previous?.days, estimates: previous?.estimates };
+  const report = { ...identity, authKey: codexIdentity(headers).account, request, days: previous?.days };
   codexReport = report;
   request.then(async days => {
     if (codexReport !== report) return;
@@ -1942,40 +1970,54 @@ async function readCodexLocalActivity() {
   return attachRecap('codex', activity, entries, state.usage?.data);
 }
 
-// 与 Claude 一样，估算单独保存，绝不写回本机日志汇总。每次用同一份日报替换对应日期。
+async function readLocalJson(file) {
+  try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
+}
+
 async function attachChatWork(activity, entries) {
-  const report = codexReport;
-  if (!report) return;
-  const file = path.join(app.getPath('userData'), `codex-chat-work-${report.account}.json`);
-  if (!report.estimates) {
-    try {
-      const saved = JSON.parse(await fs.readFile(file, 'utf8'));
-      if (saved?.version === 1 && saved.days && typeof saved.days === 'object') report.estimates = saved.days;
-    } catch { /* First run or invalid cache. */ }
-    report.estimates ||= {};
-  }
-  if (codexReport !== report) return;
+  const headers = await getCodexRequestHeaders().catch(async () => {
+    const tokens = (await readLocalJson(AUTH_PATH))?.tokens;
+    return tokens?.account_id ? { 'ChatGPT-Account-Id': tokens.account_id, Authorization: tokens.id_token || '' } : null;
+  });
+  if (!headers) return;
+  const identity = codexIdentity(headers);
+  if (codexReport && codexReport.authKey !== identity.account) codexReport = null;
+  const report = codexReport || identity;
+  const { account, accountId, userId } = report;
+  if (!account) return;
+  selectSampleAccount('codex', account);
   const now = Date.now();
+  const dir = app.getPath('userData');
+  const chatFile = path.join(dir, `chat-activity-${account}.json`);
+  const file = path.join(dir, `codex-chat-work-${account}.json`);
+  const [old, saved] = await Promise.all([readLocalJson(chatFile), readLocalJson(file)]);
+  const events = readChatActivity(path.join(os.homedir(), '.codex/sqlite/codex.db'), chatSince(now), { accountId, userId, nowMs: now });
+  const chat = mergeChatActivity(old, events, now);
+  activity.chatDays = chat.counts;
+  if (events && JSON.stringify(old) !== JSON.stringify(chat.store)) {
+    await writeFileAtomic(chatFile, JSON.stringify(chat.store)).catch(() => {});
+  }
+  const days = report.days || {};
   const cutoff = activityWindowStartTs();
-  const recent = estimateChatWork(report.days, entries, entryCostUsd, cutoff, now);
-  const view = new Date();
+  const recent = estimateChatWork(days, entries, entryCostUsd, cutoff, now, usageHistory.codex, events);
+  const view = new Date(now);
   view.setDate(view.getDate() - (HISTORY_VIEW_DAYS - 1));
   const fromDay = formatLocalIsoDate(view);
-  activity.codexDays = Object.fromEntries(Object.entries(report.days || {}).map(([day, value]) => [day, value.rows]));
-  const estimates = { ...report.estimates, ...recent };
-  for (const date of Object.keys(estimates)) {
-    if (date < fromDay || !(estimates[date]?.tokens > 0) || (report.days?.[date] && !report.days[date].work)) delete estimates[date];
+  const prior = saved?.version === 2 ? saved.days || {} : {};
+  const estimates = updateEstimates(prior, recent, days, fromDay, formatLocalIsoDate(new Date(now)));
+  activity.codexDays = Object.fromEntries(Object.entries(days).map(([day, value]) => [day, value.rows]));
+  if (saved?.version !== 2 || JSON.stringify(estimates) !== JSON.stringify(prior)) {
+    await writeFileAtomic(file, JSON.stringify({ version: 2, days: estimates })).catch(() => {});
   }
-  if (JSON.stringify(estimates) !== JSON.stringify(report.estimates)) {
-    await writeFileAtomic(file, JSON.stringify({ version: 1, days: estimates })).catch(() => {});
-    report.estimates = estimates;
-  }
-  if (!Object.keys(estimates).length) return;
+  const chatTokens = chatTokenEstimates(chat.store, estimates, entries);
+  if (!Object.keys(estimates).length && !Object.keys(chatTokens).length) return;
   const split = formatLocalIsoDate(new Date(cutoff));
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
   activity.days = mergeChatWorkDays(activity.days, estimates, split, formatLocalIsoDate(tomorrow));
   activity.history.days = mergeChatWorkDays(activity.history.days, estimates, fromDay, split);
+  activity.days = mergeChatTokenDays(activity.days, chatTokens, split, formatLocalIsoDate(tomorrow));
+  activity.history.days = mergeChatTokenDays(activity.history.days, chatTokens, fromDay, split);
   attachModelColors(activity, { days: {} }, activity.history.days);
 }
 
@@ -1985,7 +2027,7 @@ function attachRecap(provider, activity, entries, usage) {
   const samples = usageHistory[provider] || [];
   const since = activityWindowStartTs();
   const durationMs = pace.windowDurationMs('five', provider) || undefined;
-  activity.weeklyReport = buildWeeklyReport(entries, { now: Date.now(), costOf: entryCostUsd, createProjectResolver, samples });
+  activity.weeklyReport = buildWeeklyReport(entries, { now: Date.now(), costOf: entryCostUsd, createProjectResolver, samples, mergedDays: activity.days, chatDays: activity.chatDays });
   let windows = fiveHourWindows(samples, { since, durationMs });
   // Antigravity 付费档的 Claude/GPT 5 小时窗口存在 sample.ex['... · 5h'] 里：
   // 一并还原出来，单日按小时直方图下方也能看到 Claude/GPT 的 5 小时额度峰值。
@@ -2313,25 +2355,35 @@ function refreshClaudeUsage() {
 // 对话、Cowork 这些在云端跑的入口不在本机留日志：每次读到官方额度，记下 Claude Code 以外各入口合起来占周额度的点数涨了多少，
 // 按本机 Claude Code「每个点多少 token / 美元」折算，作为型号 glaudex:cowork-estimate（界面写「对话 · Cowork」，是估算注在统计详情里）并进 Token 活动。
 // 3.0.7 以前只算 Cowork 一行、还分 Fable / Opus：用户的用量在「对话」那一行，一直不显示（12-11）。
-const COWORK_ESTIMATE_PATH = path.join(app.getPath('userData'), 'cowork-estimate.json');
+const legacyCoworkPath = path.join(app.getPath('userData'), 'cowork-estimate.json');
+let claudeIdentity = {};
+function selectClaudeIdentity(account, org) {
+  const key = accountKey(account, org);
+  if (!key || key === claudeIdentity.key) return;
+  claudeIdentity = { key, account, org, file: path.join(app.getPath('userData'), 'cowork-estimate-' + key + '.json') };
+  selectSampleAccount('claude', key);
+  claudePlanSnapshot = null;
+  invalidateClaudeEntrySnapshot();
+  coworkEstimateStore = coworkEstimateLoad = null;
+  historyScanAt.delete('claude');
+}
 let coworkEstimateStore = null;
 let coworkEstimateLoad = null;
 
-function ensureCoworkEstimate() {
-  if (coworkEstimateStore) return Promise.resolve(coworkEstimateStore);
-  if (!coworkEstimateLoad) {
-    coworkEstimateLoad = fs.readFile(COWORK_ESTIMATE_PATH, 'utf8')
-      .catch((error) => {
-        if (error.code !== 'ENOENT') throw error;
-        return 'null';
-      })
-      .then((raw) => (coworkEstimateStore = normalizeCoworkStore(JSON.parse(raw))))
-      .catch(async () => {
-        await fs.rename(COWORK_ESTIMATE_PATH, COWORK_ESTIMATE_PATH + '.unreadable-' + Date.now()).catch(() => {});
-        return (coworkEstimateStore = normalizeCoworkStore(null));
-      })
-      .finally(() => { coworkEstimateLoad = null; });
-  }
+async function ensureCoworkEstimate() {
+  const identity = claudeIdentity;
+  if (!identity.key) return normalizeCoworkStore(null);
+  if (coworkEstimateStore) return coworkEstimateStore;
+  if (!coworkEstimateLoad) coworkEstimateLoad = (async () => {
+    // Migrate once. An existing account file always wins.
+    const file = identity.file;
+    if (!await fs.stat(file).catch(() => null)) {
+      await fs.rename(legacyCoworkPath, file).catch(() => {});
+    }
+    const store = normalizeCoworkStore(await readLocalJson(file));
+    if (identity === claudeIdentity) coworkEstimateStore = store;
+    return store;
+  })();
   return coworkEstimateLoad;
 }
 
@@ -2341,11 +2393,13 @@ async function noteCoworkUsage() {
   const reading = cloudObservation(usage, slice.fetchedAt, usageHistory.claude);
   if (!reading) return;
   const { breakdown, weekly, windowStart, at: now, samples, resetAt } = reading;
+  const identity = claudeIdentity;
+  if (!identity.key) return;
   const saved = await ensureCoworkEstimate();
   if (saved.lastAt !== null && now <= saved.lastAt) return;
   // 只由成功的额度刷新触发。扫描晚于读数也只采用读数时刻之前的日志。
   const entries = await collectClaudeEntries({ force: true, requireComplete: true });
-  if (!entries) return;
+  if (!entries || identity !== claudeIdentity) return;
   const store = structuredClone(saved);
   // 周中用了重置卡（3.0.6）：周额度在同一个周期里归零、各入口份额从 0 重算，本机用量也要从归零时刻算起，
   // 不然每点合多少美元会被归零前的本机用量带偏。归零从额度采样里认（recordUsageSample 已先记下这次读数）。
@@ -2381,7 +2435,9 @@ async function noteCoworkUsage() {
     })
   });
   if (!result.changed) return;
-  await writeFileAtomic(COWORK_ESTIMATE_PATH, `${JSON.stringify(store)}\n`);
+  if (identity !== claudeIdentity) return;
+  await writeFileAtomic(identity.file, `${JSON.stringify(store)}\n`);
+  if (identity !== claudeIdentity) return;
   coworkEstimateStore = store;
   if (result.daysChanged && isProviderEnabled('claude', settings.providerSettings)) {
     // 等使用旧存档构建的活动刷新结束，再公布包含这次读数的快照。
@@ -2533,6 +2589,11 @@ async function fetchClaudeOfficialUsage(credentials) {
     // 套餐只是标题上的一个标注，读不到或太慢都不能拖住额度本身。
     fetchJson(CLAUDE_PROFILE_URL, { headers, requestTimeoutMs: 8_000 }).catch(() => null)
   ]);
+  const priorIdentity = claudeIdentity;
+  selectClaudeIdentity(profile?.account?.uuid, profile?.organization?.uuid);
+  if (priorIdentity !== claudeIdentity) {
+    Promise.resolve(refreshJobs.get('claude-activity')).then(() => refreshClaudeActivity()).catch(() => {});
+  }
   const livePlan = resolveClaudePlan(profile);
   if (livePlan) claudePlanSnapshot = livePlan;
   return normalizeClaudeOfficialUsage(raw, {
@@ -2569,6 +2630,7 @@ async function collectClaudeEntries({ force = false, requireComplete = false } =
 async function collectClaudeEntriesNow() {
   // mtime 早于统计窗口起点的日志不可能含窗口内的记录（记录先产生、后写盘），不必每次启动都整份重读。
   const cutoffTs = activityWindowStartTs();
+  const scope = claudeIdentity;
   const files = [];
   let complete = true;
   let paths;
@@ -2603,7 +2665,8 @@ async function collectClaudeEntriesNow() {
       complete = false;
       fileEntries = claudeTranscriptCache.get(file)?.entries || [];
     }
-    labelClaudeEntries(fileEntries, file, birthMs);
+    if (scope !== claudeIdentity) return collectClaudeEntriesNow();
+    labelClaudeEntries(fileEntries, file, birthMs, seen);
     for (const entry of fileEntries) {
       if (entry.id) {
         if (seen.has(entry.id)) continue;
@@ -2626,19 +2689,20 @@ function isCoworkTranscript(file) {
 }
 
 // 给一个文件读出来的条目标上来源、会话和「是否抄来的」。整份都早于创建时间的（从备份恢复、整盘迁移过来的）不算抄来的。
-function labelClaudeEntries(fileEntries, file, birthMs) {
+function labelClaudeEntries(fileEntries, file, birthMs, seen) {
   const source = `claude:${file.replace(/\.jsonl$/, '')}`;
   const fallbackSessionId = transcriptBaseName(file);
   const cowork = isCoworkTranscript(file);
   const copiedBefore = birthMs - CLAUDE_COPY_SLACK_MS;
-  const hasOwn = fileEntries.some((entry) => !(entry.ts < copiedBefore));
+  const ownSession = fileEntries.find(e => e.ts >= copiedBefore && e.sessionId)?.sessionId;
   for (const entry of fileEntries) {
     entry.source = source;
     if (!entry.sessionId) entry.sessionId = fallbackSessionId;
-    entry.copied = hasOwn && entry.ts < copiedBefore;
+    entry.copied = Boolean(entry.id && seen?.has(entry.id) || ownSession && entry.sessionId !== ownSession && entry.ts < copiedBefore);
     if (cowork) {
       entry.cwd = COWORK_PROJECT_LABEL;
       entry.cowork = true;
+      entry.coworkAccount = claudeIdentity.key;
     }
   }
   return fileEntries;
@@ -2663,9 +2727,14 @@ async function listCoworkProjectDirs({ strict = false } = {}) {
       return [];
     }
   };
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  claudeIdentity.unverifiedDirs = false;
   for (const account of await readDirs(COWORK_SESSIONS_DIR)) {
     if (account.name === 'skills-plugin') continue;
+    if (uuid.test(account.name) && account.name !== claudeIdentity.account) continue;
     for (const org of await readDirs(path.join(COWORK_SESSIONS_DIR, account.name))) {
+      if (uuid.test(org.name) && org.name !== claudeIdentity.org) continue;
+      if (!uuid.test(account.name) || !uuid.test(org.name)) claudeIdentity.unverifiedDirs = true;
       for (const task of await readDirs(path.join(COWORK_SESSIONS_DIR, account.name, org.name))) {
         if (!task.name.startsWith('local_')) continue;
         const projects = path.join(COWORK_SESSIONS_DIR, account.name, org.name, task.name, '.claude', 'projects');
@@ -2833,7 +2902,7 @@ async function collectCodexEntriesNow() {
 
 // 压缩档解压一次要几秒到几十秒（近 30 天约 0.5 GB），解析结果落盘，重启后按文件身份直接复用。
 const CODEX_ARCHIVE_CACHE_PATH = path.join(app.getPath('userData'), 'codex-archive-cache.json');
-const CODEX_ARCHIVE_CACHE_VERSION = 2;
+const CODEX_ARCHIVE_CACHE_VERSION = 3;
 let codexArchiveCacheLoaded = false;
 let codexArchiveCacheStale = false;
 
@@ -2880,9 +2949,14 @@ function activityWindowStartTs() {
 }
 
 async function readClaudeActivity() {
+  const identity = claudeIdentity;
   const entries = await collectClaudeEntries();
+  if (identity !== claudeIdentity) { invalidateClaudeEntrySnapshot(); return readClaudeActivity(); }
   const activity = await attachHistory('claude', buildLocalActivity(entries, 'claude_local', state.claudeUsage?.data), entries);
-  const merged = await attachCoworkEstimate(attachRecap('claude', activity, entries, state.claudeUsage?.data));
+  const merged = await attachCoworkEstimate(activity);
+  if (identity !== claudeIdentity) return readClaudeActivity();
+  if (claudeIdentity.unverifiedDirs) merged.coworkScopeUnverified = true;
+  attachRecap('claude', merged, entries, state.claudeUsage?.data);
   if (!entries.length && !merged.days.length && !merged.history?.days?.length) throw new Error(tr('errNoLocalClaude'));
   // Cowork 估算的几段也登记进配色表：7 天、30 天、1 年里同一段永远同一个颜色（不登记的话每张图临时挑号，会对不上）。
   if (merged.days.some((day) => day.coworkEstimate) || merged.history?.days?.some((day) => day.coworkEstimate)) {
@@ -3114,7 +3188,10 @@ function buildWindowsWithAttribution(entries, usage, provider = null) {
     const startAt = windows.week.codexBreakdown?.startAt || windows.week.startAt;
     if (startAt > windows.week.startAt) Object.assign(windows.week, buildActivityWindows(entries.filter(e => e.ts >= startAt), usage).week, { startAt });
     windows.week.attribution = attributeWindow(entries.filter(entry => !entry.chatWork), { ...windows.week, startAt });
-  } else if (windows.week) windows.week.attribution = attributeWindow(entries, windows.week);
+  } else if (windows.week) {
+    const local = provider === 'claude' && usage?.surfaceBreakdown ? entries.filter(entry => !entry.cowork) : entries;
+    windows.week.attribution = attributeWindow(local, windows.week);
+  }
   if (provider === 'claude') {
     const extras = {};
     for (const extra of usage?.extraWindows || []) {
@@ -3147,15 +3224,14 @@ function attributeWindow(entries, windowSummary) {
   let unpricedTokens = 0;
   for (const entry of inWindow) {
     const cost = entryCostUsd(entry);
-    if (cost === null) {
-      unpricedTokens += Number(entry.tokens) || 0;
-      continue;
+    if (cost === null) unpricedTokens += Number(entry.tokens) || 0;
+    else {
+      costUsd += cost;
+      pricedTokens += Number(entry.tokens) || 0;
     }
-    costUsd += cost;
-    pricedTokens += Number(entry.tokens) || 0;
     const project = projectOf(entry.cwd);
     const item = projects.get(project.key) || { name: project.name, costUsd: 0, tokens: 0 };
-    item.costUsd += cost;
+    item.costUsd += cost || 0;
     item.tokens += Number(entry.tokens) || 0;
     projects.set(project.key, item);
   }
@@ -3222,7 +3298,7 @@ async function ensureDailyStore() {
           .catch(() => {});
       }
       dailyStore = pruneDailyStore(normalizeDailyStore(raw));
-      if (raw && Number(raw.version) !== DAILY_STORE_VERSION) queueDailyStoreSave(0);
+      if (dailyStore.migrated || raw && Number(raw.version) !== DAILY_STORE_VERSION) queueDailyStoreSave(0);
       return dailyStore;
     })().finally(() => {
       dailyStoreLoading = null;
@@ -3275,11 +3351,13 @@ function mergeArchivedDaysIntoActivity(activity, providerStore, cutoffDay) {
 // 统计窗口（30 天）内的天由日志现算，同时写进存储；窗口之前的天从存储里取，费用按当前价格表重算。
 async function attachHistory(provider, activity, entries) {
   const store = await ensureDailyStore();
-  const providerStore = store.providers[provider];
+  const archive = store.providers[provider];
   const cutoffTs = activityWindowStartTs();
   // 抄来的记录（续接会话时复制的旧记录）不进存档，见 labelClaudeEntries。
   const own = (entries || []).filter((entry) => !entry.copied);
-  if (ingestEntries(providerStore, own, { fromTs: cutoffTs, provider })) queueDailyStoreSave();
+  if (ingestEntries(archive, own, { fromTs: cutoffTs, provider })) queueDailyStoreSave();
+  const providerStore = provider === 'claude' || HARNESS_IDS.includes(provider)
+    ? scopedCoworkHistory(archive, claudeIdentity.key, provider) : archive;
   const cutoffDay = formatLocalIsoDate(new Date(cutoffTs));
   mergeArchivedDaysIntoActivity(activity, providerStore, cutoffDay);
   const viewStart = new Date();
@@ -3354,7 +3432,7 @@ async function runHistoryBackfills() {
       }
       historyBackfill.running = null;
       // 新增用量或补扫状态变化都要通知界面，包括空日志完成首次扫描。
-      if (!changed) continue;
+      if (!changed || !isProviderEnabled(provider, settings.providerSettings)) continue;
       refreshActivity(provider).catch(() => {});
     }
   } finally {
@@ -3363,7 +3441,7 @@ async function runHistoryBackfills() {
   }
 }
 
-const CLAUDE_HISTORY_DEDUPE = 1;
+const CLAUDE_HISTORY_DEDUPE = 2;
 
 // 按创建时间排（先读原会话、后读续接出来的），读不到时间的排最后、保持原顺序。
 async function sortByBirth(files) {
@@ -3401,7 +3479,12 @@ async function backfillProviderHistory(provider) {
   let changed = false;
   let progressed = false;
   if (HARNESS_IDS.includes(provider)) {
-    const buckets = await scanHarnessHistory(enabledExtraIds(), options.fromTs, settings.harnessDirs);
+    const buckets = await scanHarnessHistory(enabledExtraIds(), options.fromTs, settings.harnessDirs,
+      { owner: provider, scanned: providerStore.scanned });
+    if (!buckets.failures.size && !buckets.sharedFailures.size) {
+      progressed = JSON.stringify(providerStore.scanned) !== JSON.stringify(buckets.scanned);
+      providerStore.scanned = buckets.scanned;
+    }
     complete = !buckets.failures?.has(provider);
     changed = ingestEntries(providerStore, buckets.get(provider) || [], options);
   } else if (provider === 'antigravity') {
@@ -3410,6 +3493,7 @@ async function backfillProviderHistory(provider) {
     changed = ingestEntries(providerStore, entries, options);
   } else {
     const isClaude = provider === 'claude';
+    const scope = claudeIdentity;
     let files;
     let listComplete = true;
     try {
@@ -3459,7 +3543,8 @@ async function backfillProviderHistory(provider) {
       // 整个文件都在窗口内的，交给现扫：Codex 看文件名里的创建时间，Claude 看文件的创建时间。
       inWindow: (file, info) => !rebuild && (isClaude ? claudeBirthMs(info) >= cutoffTs : (codexRolloutStartTs(file) ?? 0) >= cutoffTs),
       prepare: (raw, file, info) => {
-        if (isClaude) labelClaudeEntries(raw, file, claudeBirthMs(info));
+        if (isClaude && scope !== claudeIdentity) throw new Error('Changed Claude account during history scan');
+        if (isClaude) labelClaudeEntries(raw, file, claudeBirthMs(info), seenIds);
         const seen = isClaude ? seenIds : new Set();
         const entries = [];
         for (const entry of raw) {
@@ -3735,7 +3820,7 @@ function checkServiceStatusAlert(provider) {
   queueAlertStateSave();
   const serious = ['major', 'critical'].includes(summary.level);
   if (!serious || ['major', 'critical'].includes(previous) || !alertsActive()) return;
-  const name = provider === 'claude' ? 'Claude' : 'Codex';
+  const name = PROVIDER_BY_ID[provider]?.label || provider;
   const affected = summary.components.filter((item) => item.level !== 'none').map((item) => item.name);
   const detail = summary.incidents[0]?.name || affected.join(' / ') || summary.pageDescription;
   notify(tr('notifyStatusTitle', { name }), tr('notifyStatusBody', { detail }));
@@ -3890,9 +3975,20 @@ let usageHistoryCompactedAt = 0;
 let alertState = { windows: {}, credentials: {}, status: {}, credits: {}, update: {} };
 let alertStateSaveTimer = null;
 
+const sampleAccounts = {};
+function selectSampleAccount(provider, key) {
+  if (!key || key === sampleAccounts[provider]) return;
+  if (sampleAccounts[provider]) {
+    usageHistory[provider] = [];
+    refreshUsageHistoryView(provider);
+  }
+  sampleAccounts[provider] = key;
+  queueUsageHistorySave();
+}
 async function loadUsageHistory() {
   try {
     const raw = JSON.parse(await fs.readFile(USAGE_HISTORY_PATH, 'utf8'));
+    for (const id of ['claude','codex']) if (raw.accounts?.[id]) sampleAccounts[id] = raw.accounts[id];
     const cutoff = Date.now() - USAGE_HISTORY_RETENTION_MS;
     for (const provider of PROVIDER_IDS) {
       if (Array.isArray(raw?.[provider])) {
@@ -3912,7 +4008,7 @@ function queueUsageHistorySave() {
   if (usageHistorySaveTimer) return;
   usageHistorySaveTimer = setTimeout(() => {
     usageHistorySaveTimer = null;
-    writeFileAtomic(USAGE_HISTORY_PATH, JSON.stringify(usageHistory)).catch(() => {});
+    writeFileAtomic(USAGE_HISTORY_PATH, JSON.stringify({ ...usageHistory, accounts: sampleAccounts })).catch(() => {});
   }, 30_000);
 }
 
@@ -4396,7 +4492,7 @@ async function writeSettingsFile(value = settings) {
 // 启动时：旧版本存在设置文件里的明文密钥搬进钥匙串，搬成功才从文件里删；搬不动就先照旧用文件里的。
 async function loadExtraApiKeys() {
   let migrated = false;
-  for (const id of API_KEY_PROVIDER_IDS) {
+  for (const id of [...API_KEY_PROVIDER_IDS, 'qwen']) {
     const legacy = settings.providerSettings[id]?.apiKey || '';
     if (legacy) {
       try {
@@ -4415,7 +4511,7 @@ async function loadExtraApiKeys() {
 }
 
 async function setExtraApiKey(id, rawKey) {
-  if (!API_KEY_PROVIDER_IDS.includes(id)) return { ok: false, error: 'unknown provider', settings: getSettingsSnapshot() };
+  if (!API_KEY_PROVIDER_IDS.includes(id) && !(id === 'qwen' && rawKey === '')) return { ok: false, error: 'unknown provider', settings: getSettingsSnapshot() };
   const key = typeof rawKey === 'string' ? rawKey.trim() : '';
   try {
     if (key) await writeExtraKeychain(id, key);
@@ -4424,10 +4520,15 @@ async function setExtraApiKey(id, rawKey) {
     return { ok: false, error: tr('errKeychainWrite'), settings: getSettingsSnapshot() };
   }
   extraKeyStore.set(id, key);
+  state[id + 'Usage'] = idleSlice();
+  refreshBackoff.delete('extra-' + id);
+  sendState();
   if (settings.providerSettings[id]?.apiKey) {
     settings.providerSettings[id].apiKey = '';
     await writeSettingsFile().catch(() => {});
   }
+  await refreshJobs.get('extra-' + id);
+  refreshBackoff.delete('extra-' + id);
   if (isProviderEnabled(id, settings.providerSettings)) refreshProvider(id).catch(() => {});
   sendSettings();
   return { ok: true, settings: getSettingsSnapshot() };
@@ -4625,24 +4726,24 @@ const harnessEntries = new Map();
 
 function applyBudget(id) {
   if (id !== 'deepseek') return;
-  const usage = state.deepseekUsage.data;
+  const slice = state.deepseekUsage;
   const activity = state.deepseekActivity.data;
-  if (!usage || !activity) return;
-  if (activity.history?.status !== 'ready' && new Date().getDate() > ACTIVITY_WINDOW_DAYS) {
-    usage.secondaryWindow = null;
-    return;
-  }
-  usage.secondaryWindow = monthlyBudget([...(activity.history?.days || []), ...activity.days],
+  if (!activity) return;
+  const budget = monthlyBudget([...(activity.history?.days || []), ...activity.days],
     settings.monthlyBudget, settings.budgetCurrency);
+  if (budget && (activity.incomplete || activity.history?.status !== 'ready' && new Date().getDate() > ACTIVITY_WINDOW_DAYS)) budget.partial = true;
+  if (!slice.data && !budget) return;
+  slice.data ||= { localOnly: true, extraWindows: [] };
+  slice.data.secondaryWindow = budget;
 }
 
-function refreshActivity(id) {
+function refreshActivity(id, { force = false } = {}) {
   if (id === 'codex') return refreshTokenActivity();
   if (id === 'claude') return refreshClaudeActivity();
   if (id === 'antigravity') return refreshAntigravityActivity();
   return refreshStateSlice(id + '-activity', id + 'Activity', async () => {
     const [native] = await Promise.all([
-      scanHarnesses(enabledExtraIds(), activityWindowStartTs(), settings.harnessDirs),
+      scanHarnesses(enabledExtraIds(), activityWindowStartTs(), settings.harnessDirs, { force }),
       collectClaudeEntries(), collectCodexEntries()
     ]);
     const entries = [native, claudeEntriesSnapshot.buckets, codexEntriesSnapshot.buckets]
@@ -4651,6 +4752,7 @@ function refreshActivity(id) {
     const usage = usageSliceFor(id)?.data;
     const activity = await attachHistory(id, buildLocalActivity(entries, id + '_local', usage), entries);
     activity.harnesses = [...new Set(entries.map(entry => entry.harness))];
+    activity.incomplete = native.failures.has(id) || native.sharedFailures.size > 0;
     if (native.failures?.has(id)) activity.history.status = 'pending';
     return attachRecap(id, activity, entries, usage);
   }, {
@@ -4676,8 +4778,8 @@ function refreshExtraUsage(id) {
   });
 }
 
-function refreshEnabledExtras() {
-  return Promise.all(enabledExtraIds().map(id => refreshProvider(id)));
+function refreshEnabledExtras(options) {
+  return Promise.all(enabledExtraIds().map(id => refreshProvider(id, options)));
 }
 
 async function readExtraUsage(id) {
@@ -4695,15 +4797,8 @@ async function readExtraUsage(id) {
     return usage;
   }
   if (id === 'minimax') {
-    let lastError;
-    for (const host of ['api.minimax.io', 'api.minimaxi.com']) {
-      try {
-        const usage = normalizeMiniMax(await fetchJson('https://' + host + '/v1/token_plan/remains', { headers }));
-        if (usage) return usage;
-        lastError = extraError('bad-data');
-      } catch (error) { lastError = error; }
-    }
-    throw lastError;
+    return readRegionalUsage('minimax', ['https://api.minimax.io/v1/token_plan/remains',
+      'https://api.minimaxi.com/v1/token_plan/remains'], headers, normalizeMiniMax);
   }
   throw extraError('bad-data');
 }
@@ -4730,29 +4825,24 @@ async function readKimiUsage() {
   return usage;
 }
 
-let glmQuotaUrlIndex = 0;
+const regionalEndpoints = new Map();
+async function readRegionalUsage(id, urls, headers, normalize) {
+  const file = path.join(app.getPath('userData'), id + '-endpoint.json');
+  const first = regionalEndpoints.get(id) ?? ((await readLocalJson(file))?.index === 1 ? 1 : 0);
+  const { usage, index } = await readQuotaEndpoints(urls, first, url => fetchJson(url, { headers }), normalize);
+  regionalEndpoints.set(id, index);
+  if (first !== index) await writeFileAtomic(file, JSON.stringify({ index })).catch(() => {});
+  return usage;
+}
 
 async function readGlmUsage() {
   const apiKey = await extraApiKey('glm');
   if (!apiKey) throw extraError('no-api-key');
-  // 智谱的额度接口直接把 API Key 放 Authorization（无 Bearer 前缀），国内/国际站路径相同。
-  const headers = { Authorization: apiKey };
-  const first = GLM_QUOTA_URLS[glmQuotaUrlIndex];
-  const second = GLM_QUOTA_URLS[1 - glmQuotaUrlIndex];
-  let raw;
-  try {
-    raw = await fetchJson(first, { headers });
-  } catch (error) {
-    try {
-      raw = await fetchJson(second, { headers });
-      glmQuotaUrlIndex = 1 - glmQuotaUrlIndex;
-    } catch {
-      throw error;
-    }
-  }
-  const usage = normalizeGlmUsage(raw);
-  if (!usage) throw extraError('bad-data');
-  return usage;
+  return readRegionalUsage('glm', GLM_QUOTA_URLS, { Authorization: apiKey }, normalizeGlmUsage);
+}
+
+function formatBalance(balance) {
+  return (balance.total < 0 ? '-' : '') + (balance.currency === 'USD' ? '$' : '¥') + Math.abs(balance.total).toFixed(2);
 }
 
 function updateTrayTitle() {
@@ -4762,7 +4852,7 @@ function updateTrayTitle() {
     const usage = state[`${state.provider}Usage`].data;
     const parts = [];
     const balance = usage?.balance;
-    if (balance) parts.push((balance.currency === 'USD' ? '$' : '¥') + balance.total.toFixed(2));
+    if (balance) parts.push(formatBalance(balance));
     const primary = usage?.primaryWindow?.remainingPercent;
     const secondary = usage?.secondaryWindow?.remainingPercent;
     if (Number.isFinite(primary)) parts.push(tr('trayFive', { p: `${primary}%` }));
@@ -4879,7 +4969,7 @@ function handleTouchBarHelperOutput(chunk) {
     if (message === 'touchbar-open-panel') {
       touchBarLog(message);
       revealPanel();
-      refreshProvider(state.provider).catch((error) => touchBarLog(`refresh failed: ${error.message}`));
+      refreshProvider(state.provider, { force: true }).catch((error) => touchBarLog(`refresh failed: ${error.message}`));
     }
     if (message.startsWith('touchbar-provider:')) {
       touchBarLog(message);
@@ -5062,11 +5152,11 @@ function createTouchBarProviderPayload(label, usage, iqItems, provider) {
     ? [...firstPage, ...secondPage]
     : iqItems.slice().sort((a, b) => compareModelVersions(a.modelLabel, b.modelLabel)).slice(0, 6);
 
-  if (provider === 'qwen' || provider === 'deepseek') {
+  if (provider === 'qwen' || provider === 'deepseek' || (HARNESS_IDS.includes(provider) && !usage)) {
     const windows = sliceFor(state, provider, 'activity')?.data?.windows;
     const tokenBlock = (name, w) => ({ label: name, display: w ? Intl.NumberFormat('en', { notation: 'compact' }).format(w.tokens) + ' tok' : '--' });
     return { label, iq: [], usage: {
-      five: usage?.balance ? { label: 'DS', display: (usage.balance.currency === 'USD' ? '$' : '¥') + usage.balance.total.toFixed(2) } : tokenBlock('5h', windows?.fiveHour),
+      five: usage?.balance ? { label: 'DS', display: formatBalance(usage.balance) } : tokenBlock('5h', windows?.fiveHour),
       week: usage?.secondaryWindow ? touchBarQuota('1m', usage.secondaryWindow, { key: 'week', provider }) : tokenBlock('7d', windows?.week)
     } };
   }
@@ -5184,9 +5274,10 @@ function flushState() {
   }
 }
 
-function refreshProvider(provider) {
+function refreshProvider(provider, { force = false } = {}) {
   if (HARNESS_IDS.includes(provider)) {
-    return Promise.all([refreshExtraUsage(provider), refreshActivity(provider)]);
+    if (force) { invalidateCodexEntrySnapshot(); invalidateClaudeEntrySnapshot(); }
+    return Promise.all([refreshExtraUsage(provider), refreshActivity(provider, { force })]);
   }
   if (provider === 'claude') {
     // 3.0.0 起雷达只有 GPT 有：Claude 雷达站已停更，不再请求（refreshClaudeRadar 留着，站点恢复时可以接回来）。
@@ -5207,7 +5298,7 @@ async function selectProvider(provider, { source = 'manual' } = {}) {
   if (provider === 'claude') invalidateClaudeEntrySnapshot();
   if (provider === 'codex') invalidateCodexEntrySnapshot();
   if (provider === 'antigravity') antigravityEntriesSnapshot.scannedAt = 0;
-  refreshProvider(provider).catch(() => {});
+  refreshProvider(provider, { force: true }).catch(() => {});
   return state;
 }
 
@@ -5244,12 +5335,14 @@ function refreshAll() {
 }
 
 function refreshAllForRemote() {
+  invalidateCodexEntrySnapshot();
+  invalidateClaudeEntrySnapshot();
   const jobs = [
     refreshServiceStatuses(),
     refreshUsage(),
     refreshRadar(),
     refreshTokenActivity(),
-    refreshEnabledExtras()
+    refreshEnabledExtras({ force: true })
   ];
   if (isProviderEnabled('claude', settings.providerSettings)) {
     jobs.push(refreshClaudeUsage(), refreshClaudeActivity());
@@ -5261,10 +5354,10 @@ function refreshAllForRemote() {
 }
 
 app.whenReady().then(async () => {
-  detectLocal().then(result => { localDetection = result; sendSettings(); }).catch(() => {});
   nativeTheme.themeSource = 'light';
   await session.defaultSession.setProxy({ mode: 'system' });
   await loadSettings();
+  redetectHarnesses().catch(() => {});
   // 改名后第一次启动：开机启动项要按新的应用重新登记（旧的那项指向已经不在的 Codex Menu Meter.app）。
   if (migratedLegacyUserData && settings.openAtLogin) applySystemSettings();
   watchPendingLegacyMigration();
@@ -5275,6 +5368,8 @@ app.whenReady().then(async () => {
   setInterval(checkManualReminders, 60_000).unref?.();
   if (settings.priceAutoUpdate) await loadCachedPriceTable();
   await loadUsageHistory();
+  const oauth = (await readLocalJson(path.join(os.homedir(), '.claude.json')))?.oauthAccount;
+  selectClaudeIdentity(oauth?.accountUuid, oauth?.organizationUuid);
   await refreshModelCatalog();
   await loadRadarCache();
   if (!state.radar.data) state.radar.data = normalizeRadar(null);
@@ -5381,7 +5476,7 @@ app.on('before-quit', () => {
     clearTimeout(usageHistorySaveTimer);
     usageHistorySaveTimer = null;
     try {
-      writeFileAtomicSync(USAGE_HISTORY_PATH, JSON.stringify(usageHistory));
+      writeFileAtomicSync(USAGE_HISTORY_PATH, JSON.stringify({ ...usageHistory, accounts: sampleAccounts }));
     } catch {
       // 退出时保存失败可以接受，下次会重新采样。
     }
@@ -5427,12 +5522,12 @@ ipcMain.on('panel:content-height', (event, height) => {
   panelHeightShrinkTimer.unref?.();
 });
 ipcMain.handle('state:refresh', async () => {
-  if (state.provider === 'claude') invalidateClaudeEntrySnapshot();
-  else if (state.provider === 'codex') invalidateCodexEntrySnapshot();
+  if (state.provider === 'claude' || HARNESS_IDS.includes(state.provider)) invalidateClaudeEntrySnapshot();
+  if (state.provider === 'codex' || HARNESS_IDS.includes(state.provider)) invalidateCodexEntrySnapshot();
   antigravityEntriesSnapshot.scannedAt = 0;
   for (const id of enabledProviderIds(settings.providerSettings)) if (id !== state.provider) refreshActivity(id).catch(() => {});
   await refreshModelCatalog();
-  await refreshProvider(state.provider);
+  await refreshProvider(state.provider, { force: true });
   return state;
 });
 ipcMain.handle('claude:reconnect', async () => {

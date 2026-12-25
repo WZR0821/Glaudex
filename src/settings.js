@@ -17,6 +17,10 @@ for (const id of PROVIDERS.HARNESS_IDS) {
     '<select id="budgetCurrency"><option>CNY</option><option>USD</option></select></span></label>' : '') +
     (['deepseek', 'glm'].includes(id) ? '<label class="setting-row"><strong data-i18n="logPath"></strong>' +
     '<input class="key-input" id="' + id + 'Dir" placeholder="/path/to/logs"></label>' : '') + '</div>';
+  if (!meta.apiKey) {
+    const clear = row.querySelector('.key-clear');
+    row.querySelector('#' + id + 'KeyRow').replaceWith(clear);
+  }
   document.getElementById('harnessRows').append(row);
 }
 
@@ -115,7 +119,7 @@ els.updateCheckEnabled.addEventListener('change', () => updateSetting({ updateCh
 els.priceAutoUpdate.addEventListener('change', () => updateSetting({ priceAutoUpdate: els.priceAutoUpdate.checked }));
 els.updateAction.addEventListener('click', handleUpdateAction);
 els.copyDiagnostics.addEventListener('click', () => runAction('diagnosticsCopied', () => window.codexMeter.copyDiagnostics()));
-for (const input of [els.webhookUrl, ...Object.values(providerEls).map(row => row.key)]) {
+for (const input of [els.webhookUrl, ...document.querySelectorAll('#monthlyBudget, #deepseekDir, #glmDir'), ...Object.values(providerEls).map(row => row.key)]) {
   input?.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing) input.blur();
   });
@@ -343,7 +347,7 @@ function render(settings) {
     if (input !== document.activeElement) input.value = field.endsWith('Dir')
       ? settings.harnessDirs?.[id] || '' : settings[field] || (field === 'budgetCurrency' ? 'CNY' : '');
     input.onchange = () => updateSetting(field.endsWith('Dir')
-      ? { harnessDirs: { ...currentSettings.harnessDirs, [id]: input.value.trim() } } : { [field]: input.value });
+      ? { harnessDirs: { [id]: input.value.trim() } } : { [field]: input.value });
   }
   for (const id of PROVIDERS.OPTIONAL_PROVIDER_IDS) {
     const controls = providerEls[id];
@@ -356,7 +360,6 @@ function render(settings) {
     }
     if (controls.keyClear) controls.keyClear.hidden = !stored;
     if (id === 'glm') document.getElementById('glmImport').hidden = stored;
-    if (id === 'qwen') controls.key?.closest('.key-row')?.setAttribute('hidden', '');
     if (controls.keyRow) controls.keyRow.hidden = !controls.enabled.checked;
   }
   applyLanguage(els.language.value);
@@ -426,6 +429,7 @@ async function resetCloudSyncPairing() {
 
 function mergePatch(base, patch) {
   const next = { ...(base || {}), ...patch };
+  if (patch?.harnessDirs) next.harnessDirs = { ...base?.harnessDirs, ...patch.harnessDirs };
   if (base?.providerSettings || patch?.providerSettings) {
     next.providerSettings = { ...(base?.providerSettings || {}) };
     for (const [id, value] of Object.entries(patch?.providerSettings || {})) {
@@ -444,7 +448,12 @@ function withoutSaved(pending, saved) {
   if (!pending) return null;
   const next = { ...pending };
   for (const key of Object.keys(saved || {})) {
-    if (key !== 'providerSettings') delete next[key];
+    if (key !== 'providerSettings' && key !== 'harnessDirs') delete next[key];
+  }
+  if (pending.harnessDirs && saved?.harnessDirs) {
+    next.harnessDirs = { ...pending.harnessDirs };
+    for (const id of Object.keys(saved.harnessDirs)) delete next.harnessDirs[id];
+    if (!Object.keys(next.harnessDirs).length) delete next.harnessDirs;
   }
   if (pending.providerSettings && saved?.providerSettings) {
     const providers = {};

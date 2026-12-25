@@ -106,7 +106,7 @@ app.whenReady().then(async () => {
       for (const [id, value] of Object.entries(patch?.providerSettings || {})) {
         providerSettings[id] = { ...providerSettings[id], enabled: Boolean(value?.enabled) };
       }
-      settings = { ...settings, ...patch, providerSettings };
+      settings = { ...settings, ...patch, providerSettings, harnessDirs: { ...settings.harnessDirs, ...patch.harnessDirs } };
       qaSave.disk = JSON.parse(JSON.stringify(settings));
       return settings;
     });
@@ -267,6 +267,16 @@ async function checkSettingsWrites(window) {
   const toggle = (id) => page(`(() => { const box = document.getElementById(${JSON.stringify(id)}); box.click(); return box.checked; })()`);
   const checked = (id) => page(`document.getElementById(${JSON.stringify(id)}).checked`);
 
+  if (await page("Boolean(document.querySelector('#qwenKeyRow, #qwenKey'))")) fail('unexpected Qwen key field', {});
+  qaSave.delayNext = 170;
+  for (const [id, value] of [['monthlyBudget','65'], ['deepseekDir','/test/dsh'], ['glmDir','/test/glm']]) {
+    await page(`document.getElementById('${id}').focus()`);
+    await window.webContents.insertText(value);
+    await page(`document.getElementById('${id}').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter'}))`);
+  }
+  await wait(500);
+  if (Number(settings.monthlyBudget) !== 65 || settings.harnessDirs?.deepseek !== '/test/dsh'
+    || settings.harnessDirs?.glm !== '/test/glm') fail('budget or nested directory save', settings.harnessDirs);
   qaSave.delayNext = 500;
   const loginWanted = await toggle('openAtLogin');
   await wait(60);

@@ -1,11 +1,12 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CHAT_WORK, createReportReader, normalizeDailyReport, weeklyBreakdown, estimateChatWork, mergeChatWorkDays } = require('../src/codex-breakdown');
+const { updateEstimates, CHAT_WORK, createReportReader, normalizeDailyReport, weeklyBreakdown, estimateChatWork, mergeChatWorkDays } = require('../src/codex-breakdown');
 const cards = require('../src/mobile/cards');
 const { createMobilePayload } = require('../src/mobile-server');
 const { normalizeStore, ingestEntries, serializeStore, summarizeDayRecord } = require('../src/daily-store');
 
+process.env.TZ = 'UTC';
 const day = '2026-12-15';
 const startAt = Date.parse(day);
 const hour = 3600000;
@@ -131,7 +132,7 @@ test('daily reports coalesce in flight, change accounts and honor retry-after', 
 
 test('cloud equivalent tokens subtract local Work, replace earlier estimates and never change local metrics', () => {
   const estimates = estimateChatWork(days, local, e => e.tokens / 100, startAt, startAt + hour);
-  assert.deepEqual(estimates[day], { tokens: 420, costUsd: 4.2 });
+  assert.deepEqual(estimates[day], { tokens: 420, costUsd: 4.2, utcSources: { [day]: { tokens: 420, costUsd: 4.2 } } });
   const raw = { day, tokens: 1580, ioTokens: 307, value: 790, costUsd: 15.8,
     models: local.map(e => ({ model: e.chatWork ? CHAT_WORK : e.model, value: e.tokens, costUsd: e.tokens / 100 })) };
   const merge = data => mergeChatWorkDays(data, estimates, day, '2026-12-16');
@@ -209,4 +210,45 @@ test('reconcile differently normalized attribution using exact model totals minu
     ] }));
   assert.deepEqual(Object.fromEntries(data[day].rows.map(r => [r.model, r.share])),
     { 'gpt-6.3-astra': 0.8, 'gpt-6.1-sol': 0.1, [CHAT_WORK]: 0.1 });
+});
+
+for (const [zone, mid, a, b] of [['Asia/Tokyo',15,day,'2026-12-16'],['America/Los_Angeles',8,'2026-12-14',day]]) {
+  test('UTC report is conserved across local midnight in ' + zone, t => {
+    process.env.TZ = zone;
+    t.after(() => { process.env.TZ = 'UTC'; });
+    const at = h => startAt + h * hour;
+    const reports = { [day]: { work: 20, local: 80 } };
+    const entries = [{ ts:at(1), tokens:800 }, { ts:at(mid+1), tokens:40, chatWork:true }];
+    const samples = [0, 9, 10].map((week,i) => ({ week, t:at([0,2,mid+2][i]) }));
+    const calc = (samples, events = [], end=at(23)) => estimateChatWork(reports, entries, e=>e.tokens/100, startAt, end, samples, events);
+    const result = calc(samples);
+    assert.equal(result[a].tokens, 80);
+    assert.equal(result[b].tokens, 80);
+    assert.equal(result[a].costUsd + result[b].costUsd, 1.6);
+    assert.equal(calc([], [at(2),at(mid+1),at(mid+2)])[a].tokens, 53);
+    assert.equal(calc([])[a].tokens + calc([])[b].tokens, 160);
+    assert.equal(calc([], [], at(4))[b], undefined);
+    assert.deepEqual(updateEstimates(result,result,reports,'2026-11-01','2026-12-16'),result);
+    assert.deepEqual(updateEstimates(result,{},null,'2026-11-01','2026-12-16'),result);
+  });
+}
+test('a partial first UTC day borrows calibration, a later cloud revision replaces its own contribution only', () => {
+  const second = '2026-12-16';
+  const days = { [day]: { work:10,local:1 }, [second]:{ work:0, local:10 } };
+  const result = estimateChatWork(days,[{ts:startAt+9*hour, tokens:12,chatWork:true},{ts:startAt+25*hour,tokens:100}],
+    () => 0, startAt+8*hour, startAt+26*hour, [], [startAt+9*hour]);
+  assert.equal(result[day].tokens, 88);
+  const merged = mergeChatWorkDays([{ day, tokens:10,costUsd:4,unpricedTokens:1 }],result,day,second)[0];
+  assert.equal(merged.costUsd,4);
+  assert.equal(merged.unpricedTokens,89);
+  assert.deepEqual(merged.unpricedModels,[CHAT_WORK]);
+  const revised = updateEstimates(result, {}, { [day]:{ work:0 } },day,second);
+  assert.deepEqual(revised,{});
+});
+test('weekly reset requires a confirmed drop of at least ten points', () => {
+  const run = values => week(values.at(-1), local, values.map((n,i)=>({ t:startAt+i*60000, week:n, weekReset:resetAt })));
+  assert.equal(run([34,33,36]).startAt, startAt);
+  assert.equal(run([34,0,34]).startAt, startAt);
+  assert.equal(run([34,24,25]).startAt, startAt+60000);
+  assert.equal(normalizeDailyReport(report({ date:day,product_surface_usage_values:{codex:7} }))[day].local,7);
 });

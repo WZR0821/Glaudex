@@ -1044,8 +1044,8 @@ function trendPaceText(usage, provider, now) {
   const weekly = PACE ? PACE.mostUrgent(entries.filter((entry) => entry.key !== 'five')) : null;
   const lines = [];
   if (usage.fiveHourUnlimited) lines.push({ text: T('trendUnlimited', { window: T('windowName5h') }) });
-  else lines.push(five ? paceLine(five, provider) : { text: T('trendUnavailable', { window: T('windowName5h') }) });
-  lines.push(weekly ? paceLine(weekly, provider) : { text: T('trendUnavailable', { window: T('windowNameWeek') }) });
+  else if (provider !== 'deepseek') lines.push(five ? paceLine(five, provider) : { text: T('trendUnavailable', { window: T('windowName5h') }) });
+  lines.push(weekly ? paceLine(weekly, provider) : { text: T('trendUnavailable', { window: provider === 'deepseek' ? CARDS.budgetLabel(lang) : T('windowNameWeek') }) });
   return lines;
 }
 
@@ -1380,7 +1380,7 @@ function buildQuotaCardOptions(usage, provider, kind, activityWindows) {
   const matchingExtras = scopedList.filter((item) => (
     isFive
       ? item.fold === 'five'
-      : item.fold === 'week' || (!item.fold && provider !== 'antigravity')
+      : item.fold === 'week' || (!item.fold && !['antigravity', 'minimax'].includes(provider))
   ));
 
   const mainLabel = provider === 'antigravity'
@@ -1690,6 +1690,7 @@ function quotaCardTemplate(windowValue, label, {
 }
 
 function scopedWindowLabel(windowValue) {
+  if (windowValue?.creditPack) return scopedWindowName(windowValue);
   const name = scopedWindowName(windowValue);
   const base = windowValue?.fold === 'five' ? T('label5h') : T('labelWeek');
   return name ? `${base} · ${name}` : base;
@@ -1991,14 +1992,15 @@ function renderTokenActivity(tokenState) {
   const selectedBucket = dayView ? null : CARDS.selectedBucket(view, activeTokenBucket[range]);
   // 30 天也要一套：格子的悬停提示和所选那天的型号拆分，和 7 天柱子用同一个登记表的颜色（3.0.3）。
   const series = CARDS.seriesFor(view);
+  const dayTokens = day => CARDS.dayTokenLabel(day, activity.chatDays, formatTokenCount(day.tokens));
   const statsHtml = `
     <div>
       <span>${escapeHtml(T('todayUsed'))}</span>
-      <strong>${escapeHtml(formatTokenCount(today.tokens))}</strong>
+      <strong>${escapeHtml(dayTokens(today))}</strong>
     </div>
     <div>
       <span class="token-stat-label"><span>${escapeHtml(CARDS.statLabel(view, lang))}</span>${CARDS.changeHtml(view, lang)}</span>
-      <strong>${escapeHtml(formatTokenCount(totals.tokens))}</strong>
+      <strong>${escapeHtml(CARDS.rangeTokenLabel(view, activity.chatDays, formatTokenCount(totals.tokens)))}</strong>
     </div>
   `;
 
@@ -2018,16 +2020,16 @@ function renderTokenActivity(tokenState) {
               tabindex="${day.day === (selectedDay || today).day && !day.future ? 0 : -1}"
               aria-pressed="${day.day === (selectedDay || today).day}"
               role="button"
-              data-level="${day.level}"
+              data-level="${day.level}" data-has-chat="${activity.chatDays?.[day.day] && !day.tokens ? 1 : 0}"
               data-day="${escapeHtml(day.day)}"
-              data-tokens="${escapeHtml(T('usedAmount', { v: formatTokenCount(day.tokens) }))}"
+              data-tokens="${escapeHtml(T('usedAmount', { v: dayTokens(day) }))}"
               data-cost="${escapeHtml(cellSecondaryText(day))}"
               data-cache="${escapeHtml(T('cacheHitRate', { v: formatCacheHitRate(day.cachedInputTokens, day.inputTokens) }))}"
               data-cache-tone="${cacheHitTone(day.cachedInputTokens, day.inputTokens)}"
               data-models="${escapeHtml(JSON.stringify(CARDS.dayTooltipModels(day, series)))}"
-              data-threads="${escapeHtml(cellMetaText(day))}"
-              aria-label="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: formatTokenCount(day.tokens) })}`)}"
-              title="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: formatTokenCount(day.tokens) })}`)}"
+              data-threads="${escapeHtml(CARDS.sessionLabel(lang, activity.chatDays?.[day.day], cellMetaText(day), day.threads))}"
+              aria-label="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: dayTokens(day) })}`)}"
+              title="${escapeHtml(`${day.day}${T('colonSep')}${T('usedAmount', { v: dayTokens(day) })}`)}"
             >
               <span class="token-day-number">${escapeHtml(day.day.endsWith('-01') ? formatMonthDay(day.day) : day.dayNumber)}</span>
             </span>
@@ -2054,16 +2056,17 @@ function renderTokenActivity(tokenState) {
         skin: 'desktop',
         selectedKey: range === 'week' ? selectedDay.day : selectedBucket?.key,
         series,
-        columnAttrs: tokenColumnAttrs
+        columnAttrs: args => tokenColumnAttrs(args, activity.chatDays)
       })
     : '';
 
   const detailText = dayView
-    ? `${formatMonthDay(selectedDay.day)} · ${formatTokenCount(selectedDay.tokens)}`
+    ? `${formatMonthDay(selectedDay.day)} · ${dayTokens(selectedDay)}`
     : CARDS.summaryText(selectedBucket, lang, view);
   const markup = `
     <section class="token-card">
       <div class="token-stats">${statsHtml}</div>
+      ${CARDS.chatActivityHtml(activity.chatDays?.[today.day], lang, true, today)}
       ${CARDS.pendingCloudHtml(totals, lang)}
       <div class="token-range-stage${chartView ? ' is-week' : ''}${tokenRangeEnter ? ' range-enter' : ''}">
         ${heatmapHtml}
@@ -2099,7 +2102,7 @@ function renderTokenActivity(tokenState) {
 function tokenDayDetailHtml(view, today, selectedDay, activity, series = null) {
   const totals = view.totals;
   const windowDays = view.dayCount;
-  const detailSessions = T('sessionsCount', { n: Number(selectedDay.threads || 0) });
+  const detailSessions = (activity.chatDays?.[selectedDay.day] ? 'Codex · ' : '') + T('sessionsCount', { n: Number(selectedDay.threads || 0) });
   const detailCache = T('cacheHitRate', {
     v: formatCacheHitRate(selectedDay.cachedInputTokens, selectedDay.inputTokens)
   });
@@ -2124,6 +2127,7 @@ function tokenDayDetailHtml(view, today, selectedDay, activity, series = null) {
     </dl>
     ${CARDS.hoursHtml(selectedDay, { lang, windows: activity.fiveHourWindows, fiveHourUnlimited: activity.fiveHourUnlimited })}
     ${series ? CARDS.modelsHtml(selectedDay, { lang, series }) : ''}
+    ${selectedDay.day === today.day ? '' : CARDS.chatActivityHtml(activity.chatDays?.[selectedDay.day], lang, false, selectedDay)}
     ${CARDS.codexDayHtml(activity.codexDays?.[selectedDay.day], lang)}
     ${projectBreakdownHtml(selectedDay)}
     <p class="detail-note">${escapeHtml(costLine)}</p>
@@ -2134,13 +2138,13 @@ function tokenDayDetailHtml(view, today, selectedDay, activity, series = null) {
 }
 
 // 柱子悬停提示用的数据：一天的柱子写会话数和型号，一周、一个月的柱子写其中几天有用量。
-function tokenColumnAttrs({ bucket, series }) {
+function tokenColumnAttrs({ bucket, series }, chatDays) {
   const totals = bucket.totals;
   const meta = bucket.kind === 'day'
-    ? cellMetaText({ threads: totals.threads, models: totals.models })
+    ? CARDS.sessionLabel(lang, chatDays?.[bucket.key], cellMetaText(totals), totals.threads)
     : CARDS.text(lang, 'activeDays', { n: totals.activeDays, total: totals.dayCount });
   return [
-    `data-tokens="${escapeHtml(T('usedAmount', { v: formatTokenCount(totals.tokens) }))}"`,
+    `data-tokens="${escapeHtml(T('usedAmount', { v: CARDS.bucketTokenLabel(bucket, chatDays, formatTokenCount(totals.tokens)) }))}"`,
     `data-cost="${escapeHtml(cellSecondaryText(totals))}"`,
     `data-cache="${escapeHtml(T('cacheHitRate', { v: formatCacheHitRate(totals.cachedInputTokens, totals.inputTokens) }))}"`,
     `data-cache-tone="${cacheHitTone(totals.cachedInputTokens, totals.inputTokens)}"`,
@@ -2213,6 +2217,7 @@ function createTokenHeatmap(rawDays) {
       day: dayKey,
       dayNumber: date.getDate(),
       chatWorkTokens: source.chatWorkEstimate?.tokens,
+      chatEstimate: source.chatEstimate,
       cloudPoints: source.coworkEstimate?.points,
       threads: Number(source.threads || 0),
       value: future ? 0 : value,

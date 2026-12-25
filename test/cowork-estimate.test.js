@@ -592,3 +592,43 @@ test('a rounded share jump uses measured growth within the official bounds acros
   near(observe(resumed, 80.6, 11, 721, at(3, 10, 15)), same);
   assert.ok(observe(resumed, 86, 12, 721, at(3, 10, 20)) <= 86 * 0.125);
 });
+
+test('delayed observations use the closest same-cycle sample within fifteen minutes on either side', () => {
+  const asOf=at(3,12);
+  const usage={surfaceBreakdown:{ ...BREAKDOWN,windowStart:WINDOW,asOf },secondaryWindow:{resetAt:RESET,usedPercent:60}};
+  const rows=[[-14,15],[1,88],[9,17]].map(([n,week])=>({ t:asOf+n*60000, week,wp:week+0.2,weekReset:n===1?RESET+86400000:RESET }));
+  assert.equal(CE.cloudObservation(usage,asOf+20*60000,rows).weekly.usedPrecise,17.2);
+});
+
+test('unpriced estimates can revert to pending without losing local metrics or retaining a prior model', () => {
+  const day='2026-12-14';
+  const local={day,tokens:30,costUsd:2,models:[],unpricedTokens:0};
+  const store={days:{[day]:{points:2,tokensPerPoint:60}}};
+  const [merged]=CE.mergeIntoDays([local],store);
+  assert.equal(merged.unpricedTokens,120);
+  assert.equal(merged.costUsd,2);
+  const [pending]=CE.mergeIntoDays([merged],{days:{[day]:{points:2}}});
+  assert.equal(pending.unpricedTokens,0);
+  assert.equal(pending.tokens,30);
+  assert.equal(pending.coworkEstimate,undefined);
+  assert.deepEqual(pending.models,[]);
+  assert.equal(CE.estimateForDay({days:{[day]:{points:2,fable:2,usdPerPoint:8,usdPerToken:{fable:1}}}},day).tokens,8);
+});
+
+test('switching Claude accounts hides foreign archived Cowork sessions without mutating them', () => {
+  const { accountKey } = require('../src/chat-activity');
+  const { normalizeStore, serializeStore, scopedCoworkHistory, ingestEntries } = require('../src/daily-store');
+  const first = accountKey('a','org');
+  const second = accountKey('a','other');
+  const data = normalizeStore(null);
+  const entries = [first,second,null].map((key,i)=>({ ts:Date.now(), model:'claude-opus-5',
+    baseInputTokens:10*(i+1),source:'source-'+i,cowork:Boolean(key),coworkAccount:key }));
+  ingestEntries(data.providers.claude,entries,{provider:'claude'});
+  const archive = normalizeStore(JSON.parse(serializeStore(data))).providers.claude;
+  const total = key => Object.values(scopedCoworkHistory(archive,key,'claude').days)[0].t;
+  assert.equal(total(first),40);
+  assert.equal(total(second),50);
+  assert.equal(total(null),30);
+  assert.equal(total(first),40);
+  assert.equal(Object.values(archive.days)[0].t,60);
+});

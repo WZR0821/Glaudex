@@ -268,3 +268,10 @@ body.mobile-surface .radar-section.inline-details { margin-top: 12px; border-top
   .inline-details > summary::after { transition: none; }
   .inline-details[open] > .disclosure-content { animation: none; }
 }
+
+.token-heatmap-cell[data-has-chat="1"] {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  outline: 1px dotted currentColor;
+  outline-offset: -2px;
+}

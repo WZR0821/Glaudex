@@ -31,6 +31,7 @@ function detectForegroundProvider({ bundleId, name, bundlePath } = {}) {
   if (appName === 'antigravity') return 'antigravity';
 
   const appBundle = normalize(bundlePath).match(/\/([^/]+)\.app(?:\/|$)/)?.[1] || '';
+  if (clients.has(appBundle)) return clients.get(appBundle);
   if (appBundle === 'codex' || appBundle === 'chatgpt') return 'codex';
   if (appBundle === 'claude' || appBundle === 'claude code') return 'claude';
   if (appBundle === 'antigravity') return 'antigravity';

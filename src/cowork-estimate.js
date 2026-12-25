@@ -86,8 +86,9 @@ function cloudObservation(usage, fetchedAt, history) {
   let weekly = week;
   if (delayed) {
     weekly = {};
-    const nearby = samples.findLast((sample) => sample.t >= windowStart && at - sample.t <= 5 * 60_000
-      && finite(sample.week) !== null && sameCycleSample(sample, week.resetAt));
+    const nearby = history.filter(sample => sample.t >= windowStart && sample.t <= fetchedAt
+      && Math.abs(at - sample.t) <= 15 * 60_000 && finite(sample.week) !== null && sameCycleSample(sample, week.resetAt))
+      .sort((a, b) => Math.abs(at - a.t) - Math.abs(at - b.t))[0];
     // 同刻小数优于隔了一段时间的整数，也优于逐行取整后相加。
     if (finite(nearby?.wp) !== null || breakdown.rows.some((row) => finite(row.limitPercent) === null)) {
       if (!nearby) return null;
@@ -743,7 +744,7 @@ function estimateForDay(store, day) {
   if (!entry || !(entry.points > 0)) return null;
   const latest = store.latest || {};
   const usdPerPoint = entry.usdPerPoint || latest.usdPerPoint || null;
-  const weight = entry.fableWeight || latest.fableWeight || store.weight || 1;
+  const weight = fableWeightOf(entry.fableWeight || latest.fableWeight || store.weight);
   const tokensPerPoint = entry.tokensPerPoint || latest.tokensPerPoint || null;
   const usdPerToken = entry.usdPerToken || latest.usdPerToken || null;
   const fablePoints = Math.min(entry.points, Math.max(0, Number(entry.fable) || 0));
@@ -772,8 +773,7 @@ function estimateForDay(store, day) {
 
 // 把估算并进一份日汇总（Token 活动的 days 或存档的 history.days 里的一项）。
 function applyToDay(input, estimate) {
-  if (!estimate) return input;
-  if (!(estimate.tokens > 0)) return { ...input, pendingCloudPoints: estimate.points };
+  if (!estimate && !input.coworkEstimate && !input.pendingCloudPoints) return input;
   if (input.pendingCloudPoints) {
     input = { ...input };
     delete input.pendingCloudPoints;
@@ -787,6 +787,16 @@ function applyToDay(input, estimate) {
     costUsd: (Number(input.costUsd) || 0) - (Number(previous.costUsd) || 0),
     ...(finite(input.costUsdHigh) !== null ? { costUsdHigh: Number(input.costUsdHigh) - (Number(previous.costUsd) || 0) } : {})
   } : input;
+  if (previous) {
+    delete day.coworkEstimate;
+    day.models = (day.models || []).filter(row => !isCoworkKey(row.model));
+    if (previous.costUsd === null) {
+      day.unpricedTokens = Math.max(0, (day.unpricedTokens || 0) - previous.tokens);
+      day.unpricedModels = (day.unpricedModels || []).filter(name => !isCoworkKey(name));
+    }
+  }
+  if (!estimate) return day;
+  if (!(estimate.tokens > 0)) return { ...day, pendingCloudPoints: estimate.points };
   const ratio = day.tokens > 0 && Number(day.value) > 0 ? Number(day.value) / day.tokens : 1;
   const models = (Array.isArray(day.models) ? day.models : []).filter((model) => !isCoworkKey(model?.model));
   const parts = (estimate.parts || []).filter((part) => part.tokens > 0);
@@ -802,11 +812,13 @@ function applyToDay(input, estimate) {
     costUsd: (Number(day.costUsd) || 0) + costUsd,
     ...(finite(day.costUsdHigh) !== null ? { costUsdHigh: Number(day.costUsdHigh) + costUsd } : {}),
     models,
+    ...(estimate.costUsd === null ? { unpricedTokens: (day.unpricedTokens || 0) + estimate.tokens,
+      unpricedModels: [...(day.unpricedModels || []), COWORK_MODEL_KEY] } : {}),
     coworkEstimate: {
       tokens: estimate.tokens,
       value: Math.round(estimate.tokens * ratio),
       points: Math.round(estimate.points * 100) / 100,
-      costUsd,
+      costUsd: estimate.costUsd,
       parts: parts.map((part) => ({ key: part.key, points: Math.round(part.points * 100) / 100, tokens: part.tokens }))
     }
   };

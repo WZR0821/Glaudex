@@ -58,7 +58,7 @@ function topRows(map, makeRow) {
 // entries 是本机会话记录（ts、tokens、ioTokens、inputTokens、cachedInputTokens、model、sessionId、cwd），
 // costOf(entry) 给等价费用（未定价返回 null），createProjectResolver(cwds) 返回 cwd → { key, name } 的归并函数，
 // samples 是额度采样（t、week = 周额度已用百分比）。
-function buildWeeklyReport(entries, { now = Date.now(), costOf = () => null, createProjectResolver = null, samples = [] } = {}) {
+function buildWeeklyReport(entries, { now = Date.now(), costOf = () => null, createProjectResolver = null, samples = [], mergedDays = [], chatDays = {} } = {}) {
   const { startAt, endAt, previousStartAt } = lastCompleteWeek(now);
   const list = Array.isArray(entries) ? entries : [];
   const inWeek = list.filter((entry) => entry && entry.ts >= startAt && entry.ts < endAt);
@@ -71,29 +71,36 @@ function buildWeeklyReport(entries, { now = Date.now(), costOf = () => null, cre
   const projects = new Map();
   const sessions = new Set();
   const totals = { tokens: 0, ioTokens: 0, inputTokens: 0, cachedInputTokens: 0, costUsd: 0, unpricedTokens: 0 };
+  // The daily view may retain archived logs no longer on disk. Its full
+  // rows already include cloud totals. Only live entries have project/hour data.
+  const start = isoDate(new Date(startAt)), end = isoDate(new Date(endAt));
+  const previousStart = isoDate(new Date(previousStartAt));
+  const complete = new Set(mergedDays.filter(row => Number.isFinite(row.tokens) && Array.isArray(row.models))
+    .map(row => row.day));
+  function addModel(name, tokens, cost) {
+    if (!name) return;
+    const model = models.get(name) || { model: name, tokens: 0, costUsd: 0, priced: true };
+    model.tokens += tokens;
+    if (Number.isFinite(cost)) model.costUsd += cost;
+    else model.priced = false;
+    models.set(name, model);
+  }
+  function addTotals(row) {
+    for (const field of Object.keys(totals)) totals[field] += count(row[field]);
+    days.set(row.day, (days.get(row.day) || 0) + count(row.tokens));
+  }
   for (const entry of inWeek) {
     const tokens = count(entry.tokens);
     const cost = costOf(entry);
     const priced = cost !== null && cost !== undefined && Number.isFinite(Number(cost));
-    totals.tokens += tokens;
-    totals.ioTokens += count(entry.ioTokens);
-    totals.inputTokens += count(entry.inputTokens);
-    totals.cachedInputTokens += count(entry.cachedInputTokens);
-    if (priced) totals.costUsd += Number(cost);
-    else totals.unpricedTokens += tokens;
     const date = new Date(entry.ts);
     const day = isoDate(date);
-    days.set(day, (days.get(day) || 0) + tokens);
+    if (!complete.has(day)) {
+      addTotals({ ...entry, day, costUsd: priced ? cost : 0, unpricedTokens: priced ? 0 : tokens });
+      addModel(entry.chatWork ? 'glaudex:chat-work' : entry.model, tokens, priced ? Number(cost) : null);
+    }
     hours[date.getHours()] += tokens;
     if (entry.sessionId) sessions.add(entry.sessionId);
-    const name = entry.chatWork ? 'glaudex:chat-work' : entry.model;
-    if (name) {
-      const model = models.get(name) || { model: name, tokens: 0, costUsd: 0, priced: true };
-      model.tokens += tokens;
-      if (priced) model.costUsd += Number(cost);
-      else model.priced = false;
-      models.set(name, model);
-    }
     const project = resolve(entry.cwd);
     const projectTotals = projects.get(project.key) || { name: project.name, tokens: 0, costUsd: 0, priced: true, sessions: new Set() };
     projectTotals.tokens += tokens;
@@ -103,16 +110,39 @@ function buildWeeklyReport(entries, { now = Date.now(), costOf = () => null, cre
     projects.set(project.key, projectTotals);
   }
 
+  let previousTokens = 0;
+  for (const entry of list) {
+    if (entry && entry.ts >= previousStartAt && entry.ts < startAt && !complete.has(isoDate(new Date(entry.ts)))) {
+      previousTokens += count(entry.tokens);
+    }
+  }
+  for (const row of mergedDays) {
+    if (row.day < previousStart || row.day >= end) continue;
+    if (complete.has(row.day)) {
+      if (row.day < start) previousTokens += count(row.tokens);
+      else {
+        addTotals(row);
+        for (const model of row.models) addModel(model.model, count(model.value), model.costUsd);
+      }
+      continue;
+    }
+    // A partial row can carry estimates only, in addition to the live entries.
+    for (const [field, name] of [['coworkEstimate', 'glaudex:cowork-estimate'], ['chatWorkEstimate', 'glaudex:chat-work']]) {
+      const estimate = row[field];
+      if (!estimate?.tokens) continue;
+      if (row.day < start) { previousTokens += estimate.tokens; continue; }
+      const unpricedTokens = estimate.unpricedTokens ?? (estimate.costUsd == null ? estimate.tokens : 0);
+      addTotals({ day: row.day, tokens: estimate.tokens, costUsd: estimate.costUsd, unpricedTokens });
+      addModel(name, estimate.tokens, unpricedTokens ? null : estimate.costUsd);
+    }
+  }
+  const chatDates = Object.keys(chatDays).filter(d => chatDays[d] > 0 && d >= start && d < end);
   let busiestDay = null;
   for (const [day, tokens] of days) {
     if (tokens > 0 && (!busiestDay || tokens > busiestDay.tokens)) busiestDay = { day, tokens };
   }
   const peakTokens = Math.max(0, ...hours);
   const busiestHour = peakTokens > 0 ? { hour: hours.indexOf(peakTokens), tokens: peakTokens } : null;
-
-  const previousTokens = list
-    .filter((entry) => entry && entry.ts >= previousStartAt && entry.ts < startAt)
-    .reduce((sum, entry) => sum + count(entry.tokens), 0);
 
   // 周额度最低点：这一周里采到的周额度已用百分比的最高值。应用没开着的时候没有采样，所以可能偏低或没有。
   let quotaLow = null;
@@ -135,7 +165,8 @@ function buildWeeklyReport(entries, { now = Date.now(), costOf = () => null, cre
     costUsd: roundCents(totals.costUsd),
     unpricedTokens: totals.unpricedTokens,
     sessions: sessions.size,
-    activeDays: [...days.values()].filter((tokens) => tokens > 0).length,
+    activeDays: new Set([...chatDates, ...[...days.keys()].filter(day => days.get(day) > 0)]).size,
+    ...(chatDates.length ? { chatActiveDays: chatDates.length } : {}),
     busiestDay,
     busiestHour,
     models: topRows(models, (item) => ({ model: item.model, tokens: item.tokens, costUsd: item.priced ? roundCents(item.costUsd) : null })),
