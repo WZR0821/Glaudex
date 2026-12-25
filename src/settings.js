@@ -1,22 +1,41 @@
 const I18N = window.CMM_I18N;
 const PROVIDERS = window.CMM_PROVIDERS;
 
+// 生成 5 家附加平台（Kimi / DeepSeek / GLM / Qwen / MiniMax）配置行
 for (const id of PROVIDERS.HARNESS_IDS) {
   const meta = PROVIDERS.PROVIDER_BY_ID[id];
   const row = document.createElement('div');
-  row.innerHTML = '<label class="setting-row switch-row"><span><strong>' + meta.label +
-    '</strong><small data-i18n="' + meta.hintKey + '"></small><small class="detection" id="' + id +
-    'Detected"></small></span><input type="checkbox" id="' + id + 'Enabled"><span class="switch"></span></label>' +
-    '<div hidden id="' + id + 'KeyRow"><div class="setting-row key-row"><span><strong data-i18n="apiKey"></strong>' +
-    '<small data-i18n="apiKeyHint"></small></span><span class="key-field"><input class="key-input" type="password" ' +
-    'aria-label="' + meta.label + ' API Key" autocomplete="off" data-empty-placeholder="API Key" id="' + id +
-    'Key"><button class="key-clear" hidden data-i18n="apiKeyClear" id="' + id + 'KeyClear"></button></span></div>' +
-    (id === 'glm' ? '<button type="button" class="link-button" id="glmImport" data-i18n="glmImport"></button>' : '') +
-    (id === 'deepseek' ? '<label class="setting-row"><strong data-i18n="budgetLabel"></strong><span class="key-field">' +
-    '<input class="key-input" type="number" min="0" step="0.01" id="monthlyBudget" placeholder="0">' +
-    '<select id="budgetCurrency"><option>CNY</option><option>USD</option></select></span></label>' : '') +
-    (['deepseek', 'glm'].includes(id) ? '<label class="setting-row"><strong data-i18n="logPath"></strong>' +
-    '<input class="key-input" id="' + id + 'Dir" placeholder="/path/to/logs"></label>' : '') + '</div>';
+  row.className = 'harness-item';
+  row.innerHTML =
+    '<label class="si sw-row" for="' + id + 'Enabled"><span><strong>' + meta.label +
+    '</strong><small data-i18n="' + meta.hintKey + '"></small><small class="harness-detect" id="' + id +
+    'Detected"></small></span><input class="sr-check" type="checkbox" id="' + id +
+    'Enabled"><i class="sw" aria-hidden="true"></i></label>' +
+    '<div class="harness-extra" hidden id="' + id + 'KeyRow">' +
+      '<div class="harness-field">' +
+        '<label for="' + id + 'Key" data-i18n="apiKey"></label>' +
+        '<div class="ip">' +
+          '<input class="set-input" type="password" aria-label="' + meta.label + ' API Key" autocomplete="off" data-empty-placeholder="API Key" id="' + id + 'Key">' +
+          '<button type="button" class="set-btn-sm key-clear" hidden data-i18n="apiKeyClear" id="' + id + 'KeyClear"></button>' +
+        '</div>' +
+      '</div>' +
+      (id === 'glm' ? '<button type="button" class="link-btn" id="glmImport" data-i18n="glmImport"></button>' : '') +
+      (id === 'deepseek' ? (
+        '<div class="harness-field">' +
+          '<label for="monthlyBudget" data-i18n="budgetLabel"></label>' +
+          '<div class="ip">' +
+            '<input class="set-input" type="number" min="0" step="0.01" id="monthlyBudget" placeholder="0">' +
+            '<select id="budgetCurrency"><option>CNY</option><option>USD</option></select>' +
+          '</div>' +
+        '</div>'
+      ) : '') +
+      (['deepseek', 'glm'].includes(id) ? (
+        '<div class="harness-field">' +
+          '<label for="' + id + 'Dir" data-i18n="logPath"></label>' +
+          '<input class="set-input" id="' + id + 'Dir" placeholder="/path/to/logs">' +
+        '</div>'
+      ) : '') +
+    '</div>';
   if (!meta.apiKey) {
     const clear = row.querySelector('.key-clear');
     row.querySelector('#' + id + 'KeyRow').replaceWith(clear);
@@ -24,7 +43,22 @@ for (const id of PROVIDERS.HARNESS_IDS) {
   document.getElementById('harnessRows').append(row);
 }
 
+const GROUP_TITLES = {
+  gen: 'grpGeneral',
+  panel: 'uiSetGroupPanel',
+  alert: 'uiSetGroupAlert',
+  prov: 'uiSetGroupProv',
+  phone: 'uiSetGroupPhone',
+  more: 'uiSetGroupMore'
+};
+
 const els = {
+  app: document.getElementById('settingsApp'),
+  back: document.getElementById('settingsBack'),
+  title: document.getElementById('settingsTitle'),
+  home: document.getElementById('settingsHome'),
+  versionBig: document.getElementById('appVersionBig'),
+  versionState: document.getElementById('appVersionState'),
   language: document.getElementById('language'),
   openAtLogin: document.getElementById('openAtLogin'),
   autoHideWithMenuBar: document.getElementById('autoHideWithMenuBar'),
@@ -37,6 +71,7 @@ const els = {
   updateCheckEnabled: document.getElementById('updateCheckEnabled'),
   updateStatus: document.getElementById('updateStatus'),
   updateAction: document.getElementById('updateAction'),
+  updateActionLabel: document.getElementById('updateActionLabel'),
   priceAutoUpdate: document.getElementById('priceAutoUpdate'),
   priceStatus: document.getElementById('priceStatus'),
   copyDiagnostics: document.getElementById('copyDiagnostics'),
@@ -79,7 +114,9 @@ const els = {
   showApp: document.getElementById('showApp'),
   quitApp: document.getElementById('quitApp'),
   scroll: document.querySelector('.settings-scroll'),
-  groups: [...document.querySelectorAll('details[data-group]')],
+  groupPages: [...document.querySelectorAll('[data-group-page]')],
+  groupButtons: [...document.querySelectorAll('[data-open-group]')],
+  segmented: [...document.querySelectorAll('[data-seg-for]')],
   i18n: [...document.querySelectorAll('[data-i18n]')]
 };
 
@@ -97,6 +134,7 @@ let inFlightPatches = [];
 let failedPatch = null;
 let appVersion = '';
 let appName = 'Glaudex';
+let activeGroup = '';
 let scrollEdgeLock = null;
 let mobileRenderToken = 0;
 let cloudSyncRenderToken = 0;
@@ -106,6 +144,63 @@ function T(key, params) {
   return I18N.t(els.language.value, key, params);
 }
 
+// ---- 首页 ↔ 二级页面导航 ----
+function setActiveGroup(groupId) {
+  const next = GROUP_TITLES[groupId] ? groupId : '';
+  activeGroup = next;
+  els.app.dataset.group = next;
+  els.home.hidden = Boolean(next);
+  els.back.hidden = !next;
+  for (const page of els.groupPages) {
+    page.hidden = page.dataset.groupPage !== next;
+  }
+  updateHeaderTitle();
+  if (els.scroll) els.scroll.scrollTop = 0;
+}
+
+function updateHeaderTitle() {
+  const key = activeGroup ? GROUP_TITLES[activeGroup] : 'title';
+  els.title.textContent = T(key, { name: appName });
+  els.back.setAttribute('aria-label', T('uiBack'));
+}
+
+for (const btn of els.groupButtons) {
+  btn.addEventListener('click', () => setActiveGroup(btn.dataset.openGroup));
+}
+els.back.addEventListener('click', () => setActiveGroup(''));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && activeGroup) {
+    event.preventDefault();
+    setActiveGroup('');
+  }
+});
+
+// ---- 分段控件与隐藏 <select> 双向同步 ----
+function syncSegmentedControls() {
+  for (const seg of els.segmented) {
+    const select = document.getElementById(seg.dataset.segFor);
+    if (!select) continue;
+    for (const btn of seg.querySelectorAll('button[data-val]')) {
+      const on = btn.dataset.val === select.value;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+}
+
+for (const seg of els.segmented) {
+  seg.addEventListener('click', (event) => {
+    const btn = event.target.closest('button[data-val]');
+    if (!btn || !seg.contains(btn)) return;
+    const select = document.getElementById(seg.dataset.segFor);
+    if (!select || select.value === btn.dataset.val) return;
+    select.value = btn.dataset.val;
+    syncSegmentedControls();
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+// ---- 控件监听 ----
 els.language.addEventListener('change', () => updateSetting({ language: els.language.value }));
 els.openAtLogin.addEventListener('change', () => updateSetting({ openAtLogin: els.openAtLogin.checked }));
 els.autoHideWithMenuBar.addEventListener('change', () => updateSetting({ autoHideWithMenuBar: els.autoHideWithMenuBar.checked }));
@@ -119,8 +214,8 @@ els.updateCheckEnabled.addEventListener('change', () => updateSetting({ updateCh
 els.priceAutoUpdate.addEventListener('change', () => updateSetting({ priceAutoUpdate: els.priceAutoUpdate.checked }));
 els.updateAction.addEventListener('click', handleUpdateAction);
 els.copyDiagnostics.addEventListener('click', () => runAction('diagnosticsCopied', () => window.codexMeter.copyDiagnostics()));
-for (const input of [els.webhookUrl, ...document.querySelectorAll('#monthlyBudget, #deepseekDir, #glmDir'), ...Object.values(providerEls).map(row => row.key)]) {
-  input?.addEventListener('keydown', event => {
+for (const input of [els.webhookUrl, ...document.querySelectorAll('#monthlyBudget, #deepseekDir, #glmDir'), ...Object.values(providerEls).map((row) => row.key)]) {
+  input?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing) input.blur();
   });
 }
@@ -132,6 +227,7 @@ els.hotkeyEnabled.addEventListener('change', () => updateSetting({ hotkeyEnabled
 els.mobileEnabled.addEventListener('change', () => updateSetting({ mobileEnabled: els.mobileEnabled.checked }));
 els.cloudSyncEnabled.addEventListener('change', handleCloudSyncToggle);
 els.cloudSyncServerUrl.addEventListener('change', handleCloudSyncServerChange);
+
 for (const id of PROVIDERS.OPTIONAL_PROVIDER_IDS) {
   const controls = providerEls[id];
   controls.enabled?.addEventListener('change', () => updateProvider(id, { enabled: controls.enabled.checked }));
@@ -143,7 +239,7 @@ for (const id of PROVIDERS.OPTIONAL_PROVIDER_IDS) {
   controls.keyClear?.addEventListener('click', () => saveProviderKey(id, ''));
 }
 
-document.getElementById('glmImport').addEventListener('click', async event => {
+document.getElementById('glmImport')?.addEventListener('click', async (event) => {
   const button = event.currentTarget;
   button.disabled = true;
   try {
@@ -152,7 +248,9 @@ document.getElementById('glmImport').addEventListener('click', async event => {
     if (!failedPatch) els.saveState.textContent = result.ok ? T('synced') : result.error;
   } catch {
     if (!failedPatch) els.saveState.textContent = T('errKeychainWrite');
-  } finally { button.disabled = false; }
+  } finally {
+    button.disabled = false;
+  }
 });
 
 async function saveProviderKey(id, value) {
@@ -188,8 +286,25 @@ function renderUpdates(settings) {
   else if (update.latest) status = T('updateCurrent', { version: update.current });
   else status = T('updateUnknown', { version: update.current || appVersion });
   els.updateStatus.textContent = status;
-  els.updateAction.textContent = update.available ? T('updateOpen') : T('updateCheckNow');
+  if (els.updateActionLabel) {
+    els.updateActionLabel.textContent = update.available ? T('updateOpen') : T('updateCheckNow');
+  }
   els.updateAction.disabled = update.status === 'checking';
+
+  // 顶部大版本号行：只有检查成功且确认没有新版时才写「已是最新版」；
+  // 关了检查、检查失败或尚未检查过时只显示大版本号，避免误导用户。
+  const ver = update.current || appVersion || '';
+  const checkedUpToDate = update.status === 'ready' && !update.available && Boolean(update.latest?.version);
+  if (els.versionBig) els.versionBig.textContent = ver || '--';
+  if (els.versionState) {
+    if (update.available && update.latest?.version) {
+      els.versionState.textContent = T('uiSetVersionUpdate', { version: update.latest.version });
+    } else if (checkedUpToDate) {
+      els.versionState.textContent = T('uiSetVersionLatest');
+    } else {
+      els.versionState.textContent = '';
+    }
+  }
 
   const prices = settings.priceTable || {};
   let priceText = prices.source === 'litellm'
@@ -202,6 +317,7 @@ function renderUpdates(settings) {
 function updateProvider(id, patch) {
   return updateSetting({ providerSettings: { [id]: patch } });
 }
+
 els.refreshData.addEventListener('click', refreshData);
 els.openRadar.addEventListener('click', () => runAction('opened', () => window.codexMeter.openRadar()));
 els.showApp.addEventListener('click', () => runAction('opened', () => window.codexMeter.showAppInFolder()));
@@ -218,7 +334,7 @@ els.pushCloudSync.addEventListener('click', () => runCloudSyncAction('synced', a
   receiveSettings(currentSettings);
 }));
 els.resetCloudSync.addEventListener('click', resetCloudSyncPairing);
-els.scroll.addEventListener('wheel', handleSettingsWheel, { passive: true });
+els.scroll?.addEventListener('wheel', handleSettingsWheel, { passive: true });
 
 // 主进程推来的总是已保存的状态；还在路上的改动叠在上面再画。
 function receiveSettings(snapshot) {
@@ -227,6 +343,7 @@ function receiveSettings(snapshot) {
 }
 window.codexMeter.onSettings(receiveSettings);
 window.codexMeter.getSettings().then(receiveSettings);
+
 // 版本行的软件名取自应用元数据（第 14 项），不在文案里写死。
 Promise.all([
   window.codexMeter.getVersion(),
@@ -236,33 +353,6 @@ Promise.all([
   appName = name || appName;
   applyLanguage(els.language.value);
 });
-
-// ---- 一二级折叠（3.0.3）：默认全部收起、一屏放完；展开了哪些组记在本机（localStorage），下次打开设置还是这样。 ----
-const GROUP_STATE_KEY = 'glaudex.settings.groups';
-
-function restoreGroups() {
-  let saved = null;
-  try {
-    saved = JSON.parse(window.localStorage.getItem(GROUP_STATE_KEY) || 'null');
-  } catch {
-    saved = null;
-  }
-  for (const group of els.groups) {
-    const id = group.dataset.group;
-    if (saved && typeof saved[id] === 'boolean') group.open = saved[id];
-    group.addEventListener('toggle', saveGroups);
-  }
-}
-
-function saveGroups() {
-  const state = Object.fromEntries(els.groups.map((group) => [group.dataset.group, group.open]));
-  try {
-    window.localStorage.setItem(GROUP_STATE_KEY, JSON.stringify(state));
-  } catch {
-    // 存不了就算了，下次按默认展开。
-  }
-}
-restoreGroups();
 
 function setGroupStatus(id, text) {
   const node = document.getElementById(`${id}GroupStatus`);
@@ -279,41 +369,39 @@ function countOf(boxes) {
   return T('grpCountOf', { n: boxes.filter((box) => box.checked).length, total: boxes.length });
 }
 
-// 每组标题右边那一行：收起时一眼看到这一组现在是什么状态（展开后由样式藏起来）。
+// 首页六组下方的一行小字摘要
 function renderGroupStatus(settings) {
   const sep = ' · ';
   const list = (items) => items.join(T('grpListSep'));
   setGroupStatus('general', [optionText(els.language), optionText(els.appearance), els.openAtLogin.checked ? T('grpLogin') : '']
     .filter(Boolean).join(sep));
-  setGroupStatus('panel', countOf([els.autoHideWithMenuBar, els.autoSwitchProvider, els.hotkeyEnabled]));
+
+  const panelSummary = els.hotkeyEnabled.checked
+    ? T('uiHotkeyOnStatus')
+    : countOf([els.autoHideWithMenuBar, els.autoSwitchProvider, els.hotkeyEnabled]);
+  setGroupStatus('panel', panelSummary);
 
   const webhook = String(settings.webhookUrl || '').trim();
   const terms = els.alertThresholds.value === '0' ? T('grpExhaustedOnly') : optionText(els.alertThresholds);
   setGroupStatus('alerts', els.notificationsEnabled.checked
-    ? [T('grpOn'), terms, webhook ? T('grpPush') : ''].filter(Boolean).join(sep)
+    ? [terms, webhook ? T('grpPush') : ''].filter(Boolean).join(sep)
     : T('grpOff'));
-  setGroupStatus('alertsMore', countOf([els.paceAlertsEnabled, els.creditExpiryAlerts, els.weeklyResetReminder]));
-  let host = '';
-  try {
-    host = webhook ? new URL(webhook).hostname : '';
-  } catch {
-    host = webhook;
-  }
-  setGroupStatus('webhook', host || T('grpNotSet'));
 
-  const names = Object.fromEntries(PROVIDERS.PROVIDERS.map(p => [p.id, p.switchLabel]));
+  const names = Object.fromEntries(PROVIDERS.PROVIDERS.map((p) => [p.id, p.switchLabel]));
   const enabled = (ids) => ids.filter((id) => providerEls[id]?.enabled?.checked).map((id) => names[id] || id);
   setGroupStatus('providers', list(['GPT', ...enabled(PROVIDERS.OPTIONAL_PROVIDER_IDS)]));
-  const more = enabled(PROVIDERS.OPTIONAL_PROVIDER_IDS.filter((id) => id !== 'claude' && id !== 'antigravity'));
-  setGroupStatus('moreProviders', more.length ? list(more) : T('grpOff'));
 
   setGroupStatus('mobile', els.mobileEnabled.checked ? [T('grpOn'), optionText(els.mobileListenScope)].join(sep) : T('grpOff'));
-  setGroupStatus('cloud', els.cloudSyncEnabled.checked ? T('grpOn') : T('grpOff'));
+
   const update = settings.update || {};
-  setGroupStatus('updates', update.available && update.latest?.version
+  const ver = update.current || appVersion;
+  const checkedUpToDate = update.status === 'ready' && !update.available && Boolean(update.latest?.version);
+  const moreStatus = update.available && update.latest?.version
     ? T('grpUpdateAvailable', { version: update.latest.version })
-    : (update.current || appVersion ? `v${update.current || appVersion}` : ''));
-  setGroupStatus('tools', T('grpToolsStatus'));
+    : checkedUpToDate && ver
+      ? `${ver} · ${T('uiSetVersionLatest')}`
+      : (ver || T('grpToolsStatus'));
+  setGroupStatus('more', moreStatus);
 }
 
 function render(settings) {
@@ -334,20 +422,27 @@ function render(settings) {
   els.mobileListenScope.value = settings.mobileListenScope === 'local' ? 'local' : 'tailscale';
   els.hotkeyEnabled.checked = Boolean(settings.hotkeyEnabled);
   els.mobileEnabled.checked = Boolean(settings.mobileEnabled);
+
   const cloud = document.querySelector('.cloud-sync-section');
-  cloud.hidden = cloud.inert = !settings.cloudSyncAvailable;
+  if (cloud) cloud.hidden = cloud.inert = !settings.cloudSyncAvailable;
   els.cloudSyncEnabled.checked = Boolean(settings.cloudSyncAvailable && settings.cloudSyncEnabled);
   if (document.activeElement !== els.cloudSyncServerUrl) {
     els.cloudSyncServerUrl.value = settings.cloudSyncServerUrl || '';
   }
+
   const providerSettings = settings.providerSettings || {};
   for (const field of ['monthlyBudget', 'budgetCurrency', 'deepseekDir', 'glmDir']) {
     const input = document.getElementById(field);
+    if (!input) continue;
     const id = field.replace(/Dir$/, '');
-    if (input !== document.activeElement) input.value = field.endsWith('Dir')
-      ? settings.harnessDirs?.[id] || '' : settings[field] || (field === 'budgetCurrency' ? 'CNY' : '');
+    if (input !== document.activeElement) {
+      input.value = field.endsWith('Dir')
+        ? settings.harnessDirs?.[id] || ''
+        : settings[field] || (field === 'budgetCurrency' ? 'CNY' : '');
+    }
     input.onchange = () => updateSetting(field.endsWith('Dir')
-      ? { harnessDirs: { [id]: input.value.trim() } } : { [field]: input.value });
+      ? { harnessDirs: { [id]: input.value.trim() } }
+      : { [field]: input.value });
   }
   for (const id of PROVIDERS.OPTIONAL_PROVIDER_IDS) {
     const controls = providerEls[id];
@@ -359,9 +454,14 @@ function render(settings) {
       controls.key.dataset.stored = stored ? 'true' : 'false';
     }
     if (controls.keyClear) controls.keyClear.hidden = !stored;
-    if (id === 'glm') document.getElementById('glmImport').hidden = stored;
+    if (id === 'glm') {
+      const imp = document.getElementById('glmImport');
+      if (imp) imp.hidden = stored;
+    }
     if (controls.keyRow) controls.keyRow.hidden = !controls.enabled.checked;
   }
+
+  syncSegmentedControls();
   applyLanguage(els.language.value);
   renderMobile(settings);
   if (settings.cloudSyncAvailable) renderCloudSync(settings);
@@ -424,9 +524,6 @@ async function resetCloudSyncPairing() {
 }
 
 // 修复手册第 08 项：只把这一次改的字段发给主进程（平台开关按平台 id 发），主进程排队合并、原子写盘后才回已保存的状态。
-// 前一笔还没回来时又改了别的：用回来的已保存状态重画时，把还在路上的改动叠上去，界面上不会先跳回去。
-// 写盘失败：界面回到已保存的值，状态栏写「保存失败 · 点此重试」，点一下把没存上的改动再发一次。
-
 function mergePatch(base, patch) {
   const next = { ...(base || {}), ...patch };
   if (patch?.harnessDirs) next.harnessDirs = { ...base?.harnessDirs, ...patch.harnessDirs };
@@ -443,7 +540,6 @@ function withPendingChanges(snapshot) {
   return inFlightPatches.reduce((view, job) => mergePatch(view, job.patch), snapshot);
 }
 
-// 没存上的改动里去掉这一次已经存好的字段：之后再重试，不会把用户后来改过的值写回旧的（3.0.3 修）。
 function withoutSaved(pending, saved) {
   if (!pending) return null;
   const next = { ...pending };
@@ -471,7 +567,6 @@ function withoutSaved(pending, saved) {
 async function updateSetting(patch) {
   const job = { patch };
   inFlightPatches.push(job);
-  // 前面还有没存上的改动时，失败状态（可点重试）留着，不然那一笔就再也没机会重试了。
   if (!failedPatch) setSaveFailed(false);
   if (!failedPatch) els.saveState.textContent = T('saving');
   try {
@@ -607,7 +702,7 @@ async function renderMobile(settings) {
   els.copyMobileLink.disabled = !remoteReady;
   els.tailscaleAction.hidden = onlyLocal;
   applyTailscaleState(runtime);
-  // 重新生成二维码期间不能留着上一个网络的旧码。
+
   if (changed) {
     els.mobileQr.removeAttribute('src');
     els.mobileQr.hidden = true;
@@ -700,11 +795,14 @@ function applyTailscaleState(runtime) {
 }
 
 function applyLanguage(language) {
+  const lang = I18N.normalizeLanguage(language);
   document.title = T('settingsTitle', { name: appName });
-  document.documentElement.lang = I18N.normalizeLanguage(language);
+  document.documentElement.lang = lang;
+  els.app.dataset.lang = lang === 'en-US' ? 'en' : lang === 'ja-JP' ? 'ja' : 'zh';
   els.i18n.forEach((node) => {
     node.textContent = T(node.dataset.i18n, { name: appName });
   });
+  updateHeaderTitle();
   if (els.appMeta) {
     const subtitle = T('subtitle', { name: appName });
     els.appMeta.textContent = appVersion ? `${subtitle} · v${appVersion}` : subtitle;
@@ -724,7 +822,6 @@ function applyLanguage(language) {
     renderUpdates(currentSettings);
     renderGroupStatus(currentSettings);
   }
-  // 重画时别把「保存失败 · 点此重试」或「正在保存」盖成「已同步」（主进程随时会推来新状态，例如手机联动的运行状态）。
   if (els.saveState.classList.contains('failed')) els.saveState.textContent = T('settingsSaveFailed');
   else els.saveState.textContent = inFlightPatches.length ? T('saving') : T('synced');
 }

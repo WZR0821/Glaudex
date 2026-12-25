@@ -1,421 +1,391 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="settings-root">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>设置</title>
-    <link rel="stylesheet" href="./settings.css" />
-    <link rel="stylesheet" href="./mobile/light.css" />
-    <link rel="stylesheet" href="./apple.css" />
-    <link rel="stylesheet" href="./settings-apple.css" />
+    <link rel="stylesheet" href="./mobile/ui.css" />
   </head>
-  <body class="settings-surface light-theme apple-theme">
-    <main class="settings-panel">
-      <div class="settings-scroll">
-        <header class="settings-head">
-          <div>
-            <h1 data-i18n="title">设置</h1>
-            <p id="appMeta">Glaudex</p>
-          </div>
+  <body class="settings-surface">
+    <main class="ui desk A" data-page="set" data-group="" id="settingsApp">
+      <div class="hero">
+        <div class="pv">
+          <button type="button" class="ico" id="settingsBack" hidden aria-label="返回">
+            <svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg>
+          </button>
+          <b class="ht1" id="settingsTitle" data-i18n="title">设置</b>
+          <span class="sp"></span>
           <span id="saveState" class="save-state">已同步</span>
-        </header>
+        </div>
+        <div class="ver" id="settingsVersionHero">
+          <b id="appVersionBig">--</b>
+          <span id="appVersionState"></span>
+          <span id="appMeta" class="sr-only">Glaudex</span>
+        </div>
+      </div>
 
-        <details class="settings-section settings-group" data-group="general">
-          <summary class="group-summary">
-            <span class="group-title" data-i18n="grpGeneral">通用</span>
-            <span class="group-status" id="generalGroupStatus"></span>
-            <i class="group-chevron" aria-hidden="true"></i>
-          </summary>
-          <div class="group-body">
-            <label class="setting-row" for="language">
-              <span>
-                <strong data-i18n="language">语言</strong>
-                <small data-i18n="languageHint">界面显示语言</small>
-              </span>
-              <select id="language">
+      <div class="sheet">
+        <div class="scr settings-scroll">
+          <!-- 首页六组入口 -->
+          <div id="settingsHome" class="settings-home">
+            <button type="button" class="gi" data-open-group="gen">
+              <i><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.5 2 2.5 12 0 14M10 3c-2.5 2-2.5 12 0 14"/></svg></i>
+              <span><b data-i18n="grpGeneral">通用</b><small id="generalGroupStatus"></small></span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            </button>
+
+            <button type="button" class="gi" data-open-group="panel">
+              <i><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M3 8h14"/></svg></i>
+              <span><b data-i18n="uiSetGroupPanel">面板和快捷键</b><small id="panelGroupStatus"></small></span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            </button>
+
+            <button type="button" class="gi" data-open-group="alert">
+              <i><svg viewBox="0 0 20 20"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8.5 17.5h3"/></svg></i>
+              <span><b data-i18n="uiSetGroupAlert">提醒</b><small id="alertsGroupStatus"></small></span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            </button>
+
+            <button type="button" class="gi" data-open-group="prov">
+              <i><svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.8"/><rect x="11" y="3" width="6" height="6" rx="1.8"/><rect x="3" y="11" width="6" height="6" rx="1.8"/><rect x="11" y="11" width="6" height="6" rx="1.8"/></svg></i>
+              <span><b data-i18n="uiSetGroupProv">平台</b><small id="providersGroupStatus"></small></span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            </button>
+
+            <button type="button" class="gi" data-open-group="phone">
+              <i><svg viewBox="0 0 20 20"><rect x="6" y="2.5" width="8" height="15" rx="2"/><path d="M9 15h2"/></svg></i>
+              <span><b data-i18n="uiSetGroupPhone">手机</b><small id="mobileGroupStatus"></small></span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            </button>
+
+            <button type="button" class="gi" data-open-group="more">
+              <i><svg viewBox="0 0 20 20"><path d="M10 3v8M6.5 8L10 11.5 13.5 8M4 13v3h12v-3"/></svg></i>
+              <span><b data-i18n="uiSetGroupMore">更新和工具</b><small id="moreGroupStatus"></small></span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            </button>
+          </div>
+
+          <!-- 二级页 1：通用 -->
+          <section class="settings-page" data-group-page="gen" hidden>
+            <div class="si col">
+              <span data-i18n="language">语言</span>
+              <div class="sg w" data-seg-for="language">
+                <button type="button" data-val="zh-CN">中文</button>
+                <button type="button" data-val="en-US">English</button>
+                <button type="button" data-val="ja-JP">日本語</button>
+              </div>
+              <select id="language" class="sr-select" aria-hidden="true" tabindex="-1">
                 <option value="zh-CN">中文</option>
                 <option value="en-US">English</option>
                 <option value="ja-JP">日本語</option>
               </select>
-            </label>
+            </div>
 
-            <label class="setting-row" for="appearance">
-              <span>
-                <strong data-i18n="appearance">外观</strong>
-                <small data-i18n="appearanceHint">面板和设置窗口的明暗</small>
-              </span>
-              <select id="appearance">
+            <div class="si col">
+              <span data-i18n="appearance">外观</span>
+              <div class="sg w" data-seg-for="appearance">
+                <button type="button" data-val="light" data-i18n="appearanceLight">浅色</button>
+                <button type="button" data-val="system" data-i18n="appearanceSystem">跟随系统</button>
+                <button type="button" data-val="dark" data-i18n="appearanceDark">深色</button>
+              </div>
+              <select id="appearance" class="sr-select" aria-hidden="true" tabindex="-1">
                 <option value="light" data-i18n="appearanceLight">浅色</option>
                 <option value="system" data-i18n="appearanceSystem">跟随系统</option>
                 <option value="dark" data-i18n="appearanceDark">深色</option>
               </select>
-            </label>
+            </div>
 
-            <label class="setting-row switch-row" for="openAtLogin">
+            <label class="si sw-row" for="openAtLogin">
               <span>
                 <strong data-i18n="openAtLogin">开机自启动</strong>
                 <small data-i18n="openAtLoginHint">登录后自动启动 Glaudex</small>
               </span>
-              <input id="openAtLogin" type="checkbox" />
-              <span class="switch"></span>
+              <input id="openAtLogin" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
+            </label>
+          </section>
+
+          <!-- 二级页 2：面板和快捷键 -->
+          <section class="settings-page" data-group-page="panel" hidden>
+            <label class="si sw-row" for="autoHideWithMenuBar">
+              <span>
+                <strong data-i18n="autoHide">跟随菜单栏收起</strong>
+                <small data-i18n="autoHideHint">菜单栏隐藏时自动收起面板</small>
+              </span>
+              <input id="autoHideWithMenuBar" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
             </label>
 
-            <details class="settings-sub" data-group="panel">
-              <summary class="sub-summary">
-                <span class="sub-title" data-i18n="subPanel">面板与快捷键</span>
-                <span class="group-status" id="panelGroupStatus"></span>
-                <i class="group-chevron" aria-hidden="true"></i>
-              </summary>
-              <div class="sub-body">
-                <label class="setting-row switch-row" for="autoHideWithMenuBar">
-                  <span>
-                    <strong data-i18n="autoHide">跟随菜单栏收起</strong>
-                    <small data-i18n="autoHideHint">菜单栏隐藏时自动收起面板</small>
-                  </span>
-                  <input id="autoHideWithMenuBar" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
+            <label class="si sw-row" for="autoSwitchProvider">
+              <span>
+                <strong data-i18n="autoSwitchProvider">跟随前台应用</strong>
+                <small data-i18n="autoSwitchProviderHint">Codex、Claude 或 Antigravity 在前台时切到 GPT、Claude 或 Google，仍可手动选择</small>
+              </span>
+              <input id="autoSwitchProvider" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
+            </label>
 
-                <label class="setting-row switch-row" for="autoSwitchProvider">
-                  <span>
-                    <strong data-i18n="autoSwitchProvider">跟随前台应用</strong>
-                    <small data-i18n="autoSwitchProviderHint">Codex、Claude 或 Antigravity 在前台时切到 GPT、Claude 或 Google，仍可手动选择</small>
-                  </span>
-                  <input id="autoSwitchProvider" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
+            <label class="si sw-row" for="hotkeyEnabled">
+              <span>
+                <strong data-i18n="hotkey">全局快捷键 ⌥⌘U</strong>
+                <small data-i18n="hotkeyHint">在任何应用中按 ⌥⌘U 呼出/收起面板</small>
+              </span>
+              <input id="hotkeyEnabled" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
+            </label>
+          </section>
 
-                <label class="setting-row switch-row" for="hotkeyEnabled">
-                  <span>
-                    <strong data-i18n="hotkey">全局快捷键 ⌥⌘U</strong>
-                    <small data-i18n="hotkeyHint">在任何应用中按 ⌥⌘U 呼出/收起面板</small>
-                  </span>
-                  <input id="hotkeyEnabled" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
-              </div>
-            </details>
-          </div>
-        </details>
-
-        <details class="settings-section settings-group alerts-section" data-group="alerts">
-          <summary class="group-summary">
-            <span class="group-title" data-i18n="alertsSection">提醒</span>
-            <span class="group-status" id="alertsGroupStatus"></span>
-            <i class="group-chevron" aria-hidden="true"></i>
-          </summary>
-          <div class="group-body">
-            <label class="setting-row switch-row" for="notificationsEnabled">
+          <!-- 二级页 3：提醒 -->
+          <section class="settings-page alerts-section" data-group-page="alert" hidden>
+            <label class="si sw-row" for="notificationsEnabled">
               <span>
                 <strong data-i18n="notifications">额度提醒通知</strong>
                 <small data-i18n="notificationsHint">低于阈值时提醒，用尽后在恢复时再通知</small>
               </span>
-              <input id="notificationsEnabled" type="checkbox" />
-              <span class="switch"></span>
+              <input id="notificationsEnabled" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
             </label>
 
-            <label class="setting-row" for="alertThresholds">
-              <span>
-                <strong data-i18n="alertThresholds">提醒阈值</strong>
-                <small data-i18n="alertThresholdsHint">按剩余百分比，含 Fable 等按模型的周限额</small>
-              </span>
-              <select id="alertThresholds">
+            <div class="si col">
+              <span data-i18n="alertThresholds">提醒阈值</span>
+              <div class="sg w" data-seg-for="alertThresholds">
+                <button type="button" data-val="20,5" data-i18n="uiAlertSeg205">20 / 5%</button>
+                <button type="button" data-val="30,10" data-i18n="uiAlertSeg3010">30 / 10%</button>
+                <button type="button" data-val="50,20,5" data-i18n="uiAlertSeg50205">50 / 20 / 5%</button>
+                <button type="button" data-val="0" data-i18n="uiAlertSeg0">仅用尽</button>
+              </div>
+              <select id="alertThresholds" class="sr-select" aria-hidden="true" tabindex="-1">
                 <option value="20,5" data-i18n="alertThresholds205">剩余 20% / 5%</option>
                 <option value="30,10" data-i18n="alertThresholds3010">剩余 30% / 10%</option>
                 <option value="50,20,5" data-i18n="alertThresholds50205">剩余 50% / 20% / 5%</option>
                 <option value="0" data-i18n="alertThresholds0">仅用尽时</option>
               </select>
+            </div>
+
+            <label class="si sw-row" for="paceAlertsEnabled">
+              <span>
+                <strong data-i18n="paceAlerts">节奏预警</strong>
+                <small data-i18n="paceAlertsHint">按目前速度会在重置前用尽时提前提醒一次</small>
+              </span>
+              <input id="paceAlertsEnabled" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
             </label>
 
-            <details class="settings-sub" data-group="alertsMore">
-              <summary class="sub-summary">
-                <span class="sub-title" data-i18n="subAlertsMore">更多提醒</span>
-                <span class="group-status" id="alertsMoreGroupStatus"></span>
-                <i class="group-chevron" aria-hidden="true"></i>
-              </summary>
-              <div class="sub-body">
-                <label class="setting-row switch-row" for="paceAlertsEnabled">
-                  <span>
-                    <strong data-i18n="paceAlerts">节奏预警</strong>
-                    <small data-i18n="paceAlertsHint">按目前速度会在重置前用尽时提前提醒一次</small>
-                  </span>
-                  <input id="paceAlertsEnabled" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
+            <label class="si sw-row" for="creditExpiryAlerts">
+              <span>
+                <strong data-i18n="creditExpiryAlerts">重置卡到期提醒</strong>
+                <small data-i18n="creditExpiryAlertsHint">过期前 3 天和 1 天各提醒一次</small>
+              </span>
+              <input id="creditExpiryAlerts" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
+            </label>
 
-                <label class="setting-row switch-row" for="creditExpiryAlerts">
-                  <span>
-                    <strong data-i18n="creditExpiryAlerts">重置卡到期提醒</strong>
-                    <small data-i18n="creditExpiryAlertsHint">过期前 3 天和 1 天各提醒一次</small>
-                  </span>
-                  <input id="creditExpiryAlerts" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
+            <label class="si sw-row" for="weeklyResetReminder">
+              <span>
+                <strong data-i18n="weeklyResetReminder">周额度重置前提醒</strong>
+                <small data-i18n="weeklyResetReminderHint">重置前 12 小时还剩 20% 以上时提醒一次</small>
+              </span>
+              <input id="weeklyResetReminder" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
+            </label>
 
-                <label class="setting-row switch-row" for="weeklyResetReminder">
-                  <span>
-                    <strong data-i18n="weeklyResetReminder">周额度重置前提醒</strong>
-                    <small data-i18n="weeklyResetReminderHint">重置前 12 小时还剩 20% 以上时提醒一次</small>
-                  </span>
-                  <input id="weeklyResetReminder" type="checkbox" />
-                  <span class="switch"></span>
-                </label>
+            <div class="si col">
+              <span>
+                <strong data-i18n="webhookUrl">推送到手机</strong>
+                <small id="webhookHint" data-i18n="webhookHint">填写 Bark 或 ntfy 地址后，提醒会同时推送到手机；留空则不推送</small>
+              </span>
+              <div class="ip">
+                <input id="webhookUrl" type="url" placeholder="https://api.day.app/… · https://ntfy.sh/…" autocomplete="off" spellcheck="false" />
+                <button id="testWebhook" class="sec" type="button" data-i18n="webhookTest">发送测试</button>
               </div>
-            </details>
-            <details class="settings-sub" data-group="webhook">
-              <summary class="sub-summary">
-                <span class="sub-title" data-i18n="subWebhook">手机推送</span>
-                <span class="group-status" id="webhookGroupStatus"></span>
-                <i class="group-chevron" aria-hidden="true"></i>
-              </summary>
-              <div class="sub-body">
-                <div class="webhook-setup">
-                  <label class="mobile-link-row" for="webhookUrl">
-                    <span data-i18n="webhookUrl">推送到手机</span>
-                    <input id="webhookUrl" type="url" placeholder="https://api.day.app/… · https://ntfy.sh/…" autocomplete="off" spellcheck="false" />
-                  </label>
-                  <div class="webhook-foot">
-                    <small id="webhookHint" data-i18n="webhookHint">填写 Bark 或 ntfy 地址后，提醒会同时推送到手机；留空则不推送</small>
-                    <button id="testWebhook" type="button" data-i18n="webhookTest">发送测试</button>
-                  </div>
-                </div>
-              </div>
-            </details>
-          </div>
-        </details>
+            </div>
+          </section>
 
-        <details class="settings-section settings-group" data-group="providers">
-          <summary class="group-summary">
-            <span class="group-title" data-i18n="providerSection">平台显示</span>
-            <span class="group-status" id="providersGroupStatus"></span>
-            <i class="group-chevron" aria-hidden="true"></i>
-          </summary>
-          <div class="group-body">
-            <label class="setting-row switch-row" for="claudeEnabled">
+          <!-- 二级页 4：平台 -->
+          <section class="settings-page" data-group-page="prov" hidden>
+            <label class="si sw-row" for="claudeEnabled">
               <span>
                 <strong>Claude</strong>
                 <small data-i18n="claudeHint">在面板、菜单栏和 Touch Bar 中显示 Claude</small>
               </span>
-              <input id="claudeEnabled" type="checkbox" />
-              <span class="switch"></span>
+              <input id="claudeEnabled" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
             </label>
 
-            <label class="setting-row switch-row" for="antigravityEnabled">
+            <label class="si sw-row" for="antigravityEnabled">
               <span>
                 <strong>Google</strong>
                 <small data-i18n="antigravityHint">显示 Google（Antigravity）的额度和本机 Token 记录；Antigravity 关着时在后台读取</small>
               </span>
-              <input id="antigravityEnabled" type="checkbox" />
-              <span class="switch"></span>
+              <input id="antigravityEnabled" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
             </label>
 
-            <details class="settings-sub" data-group="moreProviders">
-              <summary class="sub-summary">
-                <span class="sub-title" data-i18n="subMoreProviders">其他平台</span>
-                <span class="group-status" id="moreProvidersGroupStatus"></span>
-                <i class="group-chevron" aria-hidden="true"></i>
-              </summary>
-              <div class="sub-body">
-                <div id="harnessRows"></div>
-              </div>
-            </details>
-          </div>
-        </details>
+            <div class="sh"><b data-i18n="uiSetOtherProviders">其他平台</b></div>
+            <div id="harnessRows"></div>
+          </section>
 
-        <details class="settings-section settings-group mobile-section" data-group="mobile">
-          <summary class="group-summary">
-            <span class="group-title" data-i18n="mobileSection">手机联动</span>
-            <span class="group-status" id="mobileGroupStatus"></span>
-            <i class="group-chevron" aria-hidden="true"></i>
-          </summary>
-          <div class="group-body">
-            <label class="setting-row switch-row" for="mobileEnabled">
+          <!-- 二级页 5：手机 -->
+          <section class="settings-page mobile-section" data-group-page="phone" hidden>
+            <label class="si sw-row" for="mobileEnabled">
               <span>
                 <strong data-i18n="mobileEnabled">启用手机面板</strong>
                 <small data-i18n="mobileEnabledHint">在本机启动只读、安全的移动端页面</small>
               </span>
-              <input id="mobileEnabled" type="checkbox" />
-              <span class="switch"></span>
+              <input id="mobileEnabled" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
             </label>
 
-            <label class="setting-row" for="mobileListenScope" id="mobileListenScopeRow">
-              <span>
-                <strong data-i18n="mobileListenScope">访问范围</strong>
-                <small data-i18n="mobileListenScopeHint">手机通过 Tailscale 访问，Mac 需保持在线</small>
-              </span>
-              <select id="mobileListenScope">
+            <div class="si col" id="mobileListenScopeRow">
+              <span data-i18n="mobileListenScope">访问范围</span>
+              <div class="sg w" data-seg-for="mobileListenScope">
+                <button type="button" data-val="tailscale" data-i18n="mobileScopeTailscale">仅 Tailscale</button>
+                <button type="button" data-val="local" data-i18n="mobileScopeLocal">仅本机</button>
+              </div>
+              <select id="mobileListenScope" class="sr-select" aria-hidden="true" tabindex="-1">
                 <option value="tailscale" data-i18n="mobileScopeTailscale">仅 Tailscale</option>
                 <option value="local" data-i18n="mobileScopeLocal">仅本机</option>
               </select>
-            </label>
+            </div>
 
             <div class="mobile-details" id="mobileDetails" hidden>
-              <div class="mobile-pairing">
-                <div class="mobile-qr-wrap">
+              <div class="si qr">
+                <div class="qr-box">
                   <img hidden id="mobileQr" alt="手机联动二维码" />
                   <span id="mobileQrPlaceholder">LOCAL</span>
                 </div>
-                <div class="mobile-copy">
+                <span>
                   <strong id="mobileStatus">正在启动</strong>
                   <small id="mobileStatusHint">仅限本机预览</small>
-                  <span class="mobile-security" data-i18n="mobileSecurity">只传输脱敏后的只读数据</span>
-                </div>
+                  <small data-i18n="mobileSecurity">只传输脱敏后的只读数据</small>
+                </span>
               </div>
 
-              <label class="mobile-link-row" for="mobileLink">
-                <span data-i18n="mobileAddress">访问地址</span>
-                <input id="mobileLink" type="text" readonly />
-              </label>
-
-              <div class="mobile-actions">
-                <button id="openMobile" type="button" data-i18n="mobilePreview">预览</button>
-                <button id="copyMobileLink" type="button" data-i18n="mobileCopy">复制链接</button>
-                <button id="rotateMobileToken" type="button" data-i18n="mobileRotate">更换密钥</button>
+              <div class="si col mobile-link-box">
+                <input id="mobileLink" type="text" readonly aria-label="访问地址" />
               </div>
 
-              <button class="tailscale-row" id="tailscaleAction" type="button">
+              <div class="si ac">
+                <button id="openMobile" class="sec" type="button" data-i18n="mobilePreview">预览</button>
+                <button id="copyMobileLink" class="sec" type="button" data-i18n="mobileCopy">复制链接</button>
+                <button id="rotateMobileToken" class="sec" type="button" data-i18n="mobileRotate">更换密钥</button>
+              </div>
+
+              <button class="si tailscale-si" id="tailscaleAction" type="button">
                 <span>
                   <strong id="tailscaleTitle">安装 Tailscale</strong>
                   <small id="tailscaleHint">安装后可在外网安全访问</small>
                 </span>
-                <span class="tailscale-state" id="tailscaleState">未安装</span>
+                <span class="ts-state" id="tailscaleState">未安装</span>
               </button>
             </div>
-          </div>
-        </details>
 
-        <details class="settings-section settings-group cloud-sync-section" data-group="cloud" hidden inert>
-          <summary class="group-summary">
-            <span class="group-title" data-i18n="cloudSyncSection">加密云同步</span>
-            <span class="group-status" id="cloudGroupStatus"></span>
-            <i class="group-chevron" aria-hidden="true"></i>
-          </summary>
-          <div class="group-body">
-            <label class="setting-row switch-row" for="cloudSyncEnabled">
-              <span>
-                <strong data-i18n="cloudSyncEnabled">启用网页云同步</strong>
-                <small data-i18n="cloudSyncEnabledHint">Mac 本地加密，云端只保存密文</small>
-              </span>
-              <input id="cloudSyncEnabled" type="checkbox" />
-              <span class="switch"></span>
-            </label>
-
-            <div class="cloud-sync-setup">
-              <label class="mobile-link-row" for="cloudSyncServerUrl">
-                <span data-i18n="cloudSyncServer">同步服务地址</span>
-                <input id="cloudSyncServerUrl" type="url" placeholder="https://your-worker.workers.dev" />
+            <!-- 网页云同步区块：当前默认按 cloudSyncAvailable: false 隐藏保留 -->
+            <div class="cloud-sync-section" hidden inert>
+              <div class="sh"><b data-i18n="cloudSyncSection">加密云同步</b></div>
+              <label class="si sw-row" for="cloudSyncEnabled">
+                <span>
+                  <strong data-i18n="cloudSyncEnabled">启用网页云同步</strong>
+                  <small data-i18n="cloudSyncEnabledHint">Mac 本地加密，云端只保存密文</small>
+                </span>
+                <input id="cloudSyncEnabled" type="checkbox" class="sr-check" />
+                <i class="sw" aria-hidden="true"></i>
               </label>
-            </div>
 
-            <div class="mobile-details cloud-sync-details" id="cloudSyncDetails" hidden>
-              <div class="mobile-pairing">
-                <div class="mobile-qr-wrap cloud-sync-qr">
-                  <img hidden id="cloudSyncQr" alt="加密云同步二维码" />
-                  <span id="cloudSyncQrPlaceholder">E2EE</span>
-                </div>
-                <div class="mobile-copy">
-                  <strong id="cloudSyncStatus">等待首次同步</strong>
-                  <small id="cloudSyncStatusHint">--</small>
-                  <span class="mobile-security" data-i18n="cloudSyncSecurity">解密密钥不会上传到服务器</span>
+              <div class="si col">
+                <span data-i18n="cloudSyncServer">同步服务地址</span>
+                <div class="ip">
+                  <input id="cloudSyncServerUrl" type="url" placeholder="https://your-worker.workers.dev" />
                 </div>
               </div>
 
-              <div class="mobile-actions">
-                <button id="openCloudSync" type="button" data-i18n="cloudSyncPreview">打开网页</button>
-                <button id="copyCloudSyncLink" type="button" data-i18n="cloudSyncCopy">复制配对链接</button>
-                <button id="copyCloudSyncRecovery" type="button" data-i18n="cloudSyncRecovery">复制恢复码</button>
-              </div>
-              <div class="mobile-actions cloud-secondary-actions">
-                <button id="pushCloudSync" type="button" data-i18n="cloudSyncNow">立即同步</button>
-                <button id="resetCloudSync" type="button" data-i18n="cloudSyncReset">重置配对</button>
+              <div class="mobile-details cloud-sync-details" id="cloudSyncDetails" hidden>
+                <div class="si qr">
+                  <div class="qr-box">
+                    <img hidden id="cloudSyncQr" alt="加密云同步二维码" />
+                    <span id="cloudSyncQrPlaceholder">E2EE</span>
+                  </div>
+                  <span>
+                    <strong id="cloudSyncStatus">等待首次同步</strong>
+                    <small id="cloudSyncStatusHint">--</small>
+                    <small data-i18n="cloudSyncSecurity">解密密钥不会上传到服务器</small>
+                  </span>
+                </div>
+                <div class="si ac">
+                  <button id="openCloudSync" class="sec" type="button" data-i18n="cloudSyncPreview">打开网页</button>
+                  <button id="copyCloudSyncLink" class="sec" type="button" data-i18n="cloudSyncCopy">复制配对链接</button>
+                  <button id="copyCloudSyncRecovery" class="sec" type="button" data-i18n="cloudSyncRecovery">复制恢复码</button>
+                </div>
+                <div class="si ac">
+                  <button id="pushCloudSync" class="sec" type="button" data-i18n="cloudSyncNow">立即同步</button>
+                  <button id="resetCloudSync" class="sec" type="button" data-i18n="cloudSyncReset">重置配对</button>
+                </div>
               </div>
             </div>
-          </div>
-        </details>
+          </section>
 
-        <details class="settings-section settings-group update-section" data-group="updates">
-          <summary class="group-summary">
-            <span class="group-title" data-i18n="updateSection">更新</span>
-            <span class="group-status" id="updatesGroupStatus"></span>
-            <i class="group-chevron" aria-hidden="true"></i>
-          </summary>
-          <div class="group-body">
-            <label class="setting-row switch-row" for="updateCheckEnabled">
+          <!-- 二级页 6：更新和工具 -->
+          <section class="settings-page update-section" data-group-page="more" hidden>
+            <label class="si sw-row" for="updateCheckEnabled">
               <span>
                 <strong data-i18n="updateCheck">检查新版本</strong>
                 <small id="updateStatus">--</small>
               </span>
-              <input id="updateCheckEnabled" type="checkbox" />
-              <span class="switch"></span>
+              <input id="updateCheckEnabled" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
             </label>
-            <div class="webhook-setup update-foot">
-              <div class="webhook-foot">
-                <small data-i18n="updateCheckHint">查询 GitHub Releases，只提示、不自动安装</small>
-                <button id="updateAction" type="button">立即检查</button>
-              </div>
-            </div>
 
-            <label class="setting-row switch-row" for="priceAutoUpdate">
+            <label class="si sw-row" for="priceAutoUpdate">
               <span>
                 <strong data-i18n="priceAutoUpdate">自动更新价格表</strong>
                 <small id="priceStatus">--</small>
               </span>
-              <input id="priceAutoUpdate" type="checkbox" />
-              <span class="switch"></span>
+              <input id="priceAutoUpdate" type="checkbox" class="sr-check" />
+              <i class="sw" aria-hidden="true"></i>
             </label>
-            <div class="webhook-setup update-foot">
-              <div class="webhook-foot">
-                <small data-i18n="priceAutoUpdateHint">每天从 LiteLLM 公开价格表取一次，取不到时用内置价格；旧记录的等价费用也按新价重算</small>
-              </div>
-            </div>
-          </div>
-        </details>
 
-        <details class="settings-section settings-group action-section" data-group="tools">
-          <summary class="group-summary">
-            <span class="group-title" data-i18n="grpTools">工具</span>
-            <span class="group-status" id="toolsGroupStatus"></span>
-            <i class="group-chevron" aria-hidden="true"></i>
-          </summary>
-          <div class="group-body">
-            <button class="action-row" id="refreshData" type="button">
+            <button class="si" id="updateAction" type="button">
+              <span id="updateActionLabel" data-i18n="updateCheckNow">立即检查</span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            </button>
+
+            <button class="si" id="refreshData" type="button">
               <span>
                 <strong data-i18n="refreshData">刷新数据</strong>
                 <small data-i18n="refreshDataHint">立即更新用量和雷达</small>
               </span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
             </button>
 
-            <button class="action-row" id="openRadar" type="button">
+            <button class="si" id="openRadar" type="button">
               <span>
                 <strong data-i18n="openRadar">打开 GPT 雷达</strong>
                 <small data-i18n="openRadarHint">在浏览器打开 Codex Radar（第三方评测）</small>
               </span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
             </button>
 
-            <button class="action-row" id="showApp" type="button">
+            <button class="si" id="showApp" type="button">
               <span>
                 <strong data-i18n="showApp">显示应用位置</strong>
                 <small data-i18n="showAppHint">在访达中定位这个 App</small>
               </span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
             </button>
 
-            <button class="action-row" id="copyDiagnostics" type="button">
+            <button class="si" id="copyDiagnostics" type="button">
               <span>
                 <strong data-i18n="diagnosticsCopy">复制诊断信息</strong>
                 <small data-i18n="diagnosticsHint">反馈问题时贴上；不含用量数字、密钥、推送地址和账号</small>
               </span>
+              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
             </button>
-          </div>
-        </details>
 
-        <section class="settings-section action-section quit-section">
-          <button class="action-row danger" id="quitApp" type="button">
-            <span>
-              <strong data-i18n="quitApp">退出程序</strong>
-              <small data-i18n="quitAppHint">退出 Glaudex</small>
-            </span>
-          </button>
-        </section>
+            <button class="si bad" id="quitApp" type="button">
+              <span data-i18n="quitApp">退出程序</span>
+            </button>
+          </section>
+        </div>
       </div>
     </main>
 

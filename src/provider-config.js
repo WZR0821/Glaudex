@@ -4,9 +4,13 @@
   if (root) root.CMM_PROVIDERS = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function createProviderConfig() {
   function platform(id, label, switchLabel, tag, colorFamily, accentLight, accentDark, options = {}) {
-    const { quota = 'window', defaultEnabled = false, serviceStatus = false, envKeys } = options;
+    const {
+      quota = 'window', defaultEnabled = false, serviceStatus = false, envKeys,
+      deepLight = accentLight, deepDark = accentDark, textDark = accentDark
+    } = options;
     return Object.freeze({
-      id, label, switchLabel, tag, colorFamily, accentLight, accentDark, defaultEnabled,
+      id, label, switchLabel, tag, colorFamily, accentLight, accentDark,
+      deepLight, deepDark, textDark, defaultEnabled,
       optional: id !== 'codex', apiKey: options.apiKey ?? Boolean(envKeys), envKeys, hintKey: id + 'Hint',
       capabilities: Object.freeze({
         quota, serviceStatus, usageHistory: quota !== 'none', localActivity: true,
@@ -16,18 +20,38 @@
   }
 
   const PROVIDERS = Object.freeze([
-    platform('codex', 'GPT', 'GPT', 'GPT', 'gpt', '#007aff', '#0a84ff', { defaultEnabled: true, serviceStatus: true }),
-    platform('claude', 'Claude', 'Claude', 'CC', 'claude', '#c85b2c', '#e07a4f', { defaultEnabled: true, serviceStatus: true }),
-    platform('antigravity', 'Google', 'Google', 'GA', 'google', '#1c8c4e', '#30d158', { defaultEnabled: true }),
-    platform('kimi', 'Kimi Code', 'Kimi', 'KM', 'kimi', '#7c3aed', '#a78bfa', { envKeys: ['KIMI_CODING_API_KEY', 'KIMI_API_KEY'] }),
+    platform('codex', 'GPT', 'GPT', 'GPT', 'gpt', '#007aff', '#0a84ff', {
+      defaultEnabled: true, serviceStatus: true,
+      deepLight: '#0b57c9', deepDark: '#0b3f8f', textDark: '#7db8ff'
+    }),
+    platform('claude', 'Claude', 'Claude', 'CC', 'claude', '#c85b2c', '#e07a4f', {
+      defaultEnabled: true, serviceStatus: true,
+      deepLight: '#a8461f', deepDark: '#7d3519', textDark: '#ffab8e'
+    }),
+    platform('antigravity', 'Google', 'Google', 'GA', 'google', '#1c8c4e', '#30d158', {
+      defaultEnabled: true,
+      deepLight: '#176c32', deepDark: '#14582a', textDark: '#62dd83'
+    }),
+    platform('kimi', 'Kimi Code', 'Kimi', 'KM', 'kimi', '#7c3aed', '#a78bfa', {
+      envKeys: ['KIMI_CODING_API_KEY', 'KIMI_API_KEY'],
+      deepLight: '#5b21b6', deepDark: '#43188a', textDark: '#c4b5fd'
+    }),
     platform('deepseek', 'DeepSeek', 'DeepSeek', 'DS', 'deepseek', '#0284c7', '#38bdf8', {
-      quota: 'hybrid', serviceStatus: true, envKeys: ['DEEPSEEK_API_KEY']
+      quota: 'hybrid', serviceStatus: true, envKeys: ['DEEPSEEK_API_KEY'],
+      deepLight: '#0b5c86', deepDark: '#084661', textDark: '#7dd3fc'
     }),
-    platform('glm', 'GLM Coding', 'GLM', 'GLM', 'glm', '#0d9488', '#2dd4bf', { envKeys: ['GLM_API_KEY', 'ZHIPU_API_KEY'] }),
+    platform('glm', 'GLM Coding', 'GLM', 'GLM', 'glm', '#0d9488', '#2dd4bf', {
+      envKeys: ['GLM_API_KEY', 'ZHIPU_API_KEY'],
+      deepLight: '#0f625b', deepDark: '#0c4a45', textDark: '#5eead4'
+    }),
     platform('qwen', 'Qwen Code', 'Qwen', 'QW', 'qwen', '#4f46e5', '#818cf8', {
-      quota: 'none', apiKey: false, envKeys: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY']
+      quota: 'none', apiKey: false, envKeys: ['DASHSCOPE_API_KEY', 'QWEN_API_KEY'],
+      deepLight: '#3f37b8', deepDark: '#2f2a8c', textDark: '#a5b4fc'
     }),
-    platform('minimax', 'MiniMax', 'MiniMax', 'MM', 'minimax', '#e11d48', '#fb7185', { envKeys: ['MINIMAX_API_KEY'] })
+    platform('minimax', 'MiniMax', 'MiniMax', 'MM', 'minimax', '#e11d48', '#fb7185', {
+      envKeys: ['MINIMAX_API_KEY'],
+      deepLight: '#a3143c', deepDark: '#780f2d', textDark: '#fda4af'
+    })
   ]);
 
   const PROVIDER_BY_ID = Object.freeze(Object.fromEntries(PROVIDERS.map((provider) => [provider.id, provider])));

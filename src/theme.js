@@ -4,6 +4,7 @@
   const media = window.matchMedia('(prefers-color-scheme: dark)');
   function apply() {
     document.documentElement.dataset.appearance = media.matches ? 'dark' : 'light';
+    document.documentElement.classList.toggle('dark', media.matches);
   }
   apply();
   media.addEventListener('change', apply);

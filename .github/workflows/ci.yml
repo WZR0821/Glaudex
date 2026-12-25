@@ -44,6 +44,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Linux 那一步没有 Electron，真窗口回归在这里跑。
+      - name: Real-window regressions
+        run: node --test test/rework-regressions.test.js
       # 用合成演示状态（三个主平台都有）跑设置页截图和手机页的平台 × 视图导航检查（--quick：GPT 用量/重置/雷达，
       # Claude、Google 用量/重置且雷达按钮必须看不见，外加 320×568 小屏一屏检查）。截图都写进 RUNNER_TEMP，失败时上传。
       - name: QA settings, manual cards and mobile navigation (demo state)

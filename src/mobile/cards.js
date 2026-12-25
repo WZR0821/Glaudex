@@ -13,12 +13,42 @@
   'use strict';
 
   const LOCALES = ['zh-CN', 'en-US', 'ja-JP'];
-  // 「周报」占了原来 90 天的位置（2.0.0 发布前用户说 90 天不需要），切换按钮仍是四段，卡片尺寸不变。
-  const RANGES = ['week', 'month', 'year', 'recap'];
+  // 新界面五个标签：额度 / 7 天 / 30 天 / 1 年 / 周报。默认仍是 30 天，旧的 quarter 仍当 30 天处理。
+  const RANGES = ['quota', 'week', 'month', 'year', 'recap'];
   const DEFAULT_RANGE = 'month';
-  // 7 天、30 天按天数；1 年是 12 个自然月（本月算到今天）；周报是上一个完整的自然周（主进程算好，见 src/usage-recap.js）。
-  const RANGE_DAYS = { week: 7, month: 30 };
+  // 7 天、30 天按天数；1 年是 12 个自然月（本月算到今天）+ 52 周细条；周报是上一个完整的自然周。
+  const RANGE_DAYS = { quota: 30, week: 7, month: 30 };
   const YEAR_MONTHS = 12;
+  const YEAR_WEEKS = 52;
+  const SLOT_MAIN_COLORS = {
+    light: {
+      gpt: '#007aff', claude: '#d97757', google: '#34c759', kimi: '#7c3aed',
+      deepseek: '#0284c7', glm: '#0d9488', qwen: '#4f46e5', minimax: '#e11d48'
+    },
+    dark: {
+      gpt: '#0a84ff', claude: '#d9734f', google: '#24a948', kimi: '#a78bfa',
+      deepseek: '#38bdf8', glm: '#2dd4bf', qwen: '#818cf8', minimax: '#fb7185'
+    }
+  };
+  function getCharts() {
+    if (typeof window !== 'undefined' && window.CMM_CHARTS) return window.CMM_CHARTS;
+    if (typeof globalThis !== 'undefined' && globalThis.CMM_CHARTS) return globalThis.CMM_CHARTS;
+    if (typeof require === 'function') return require('./charts.js');
+    return null;
+  }
+  function chartsLang(lang) {
+    if (lang === 'en-US' || lang === 'en') return 'en';
+    if (lang === 'ja-JP' || lang === 'ja') return 'ja';
+    return 'zh';
+  }
+  function slotColor(slot, dark = false) {
+    if (!slot || slot === 'other') return 'var(--ink3)';
+    const palette = dark ? SLOT_MAIN_COLORS.dark : SLOT_MAIN_COLORS.light;
+    if (palette[slot]) return palette[slot];
+    const shade = TOKEN_WEEK.parseShadeSlot(slot);
+    if (shade) return TOKEN_WEEK.shadeColor(shade.family, shade.shade, Boolean(dark));
+    return 'var(--ink3)';
+  }
   // 1 年折线的月份刻度隔一个写一个（从最右往左数），选中的月份一定写出来。
   const YEAR_LABEL_EVERY = 2;
   // 1 年折线的最高点画在这个高度（百分比），上面留出圆点的位置。
@@ -69,11 +99,11 @@
       'Codex に帰属する分のみを API 換算コストで各プロジェクトに配分します。'
     ],
     byModel: ['按模型', 'By model', 'モデル別'],
-    rangeWeek: ['7 天', '7d', '7日'],
-    rangeMonth: ['30 天', '30d', '30日'],
-    rangeYear: ['1 年', '1y', '1年'],
-    // 英文原来是 Weekly：四段按最宽的一段等分，太长会把手机上的标题挤掉（2.1.0 改短）。
-    rangeRecap: ['周报', 'Recap', '週報'],
+    rangeQuota: ['额度', 'Quota', '利用枠'],
+    rangeWeek: ['7 天', '7 days', '7日'],
+    rangeMonth: ['30 天', '30 days', '30日'],
+    rangeYear: ['1 年', '1 year', '1年'],
+    rangeRecap: ['周报', 'Weekly', '週報'],
     usedDays: ['近 {n} 天已使用', '{n}-day used', '直近{n}日の使用量'],
     usedYear: ['近 12 个月已使用', '12-month used', '直近12か月の使用量'],
     nameDays: ['近 {n} 天', 'Last {n} days', '直近{n}日'],
@@ -196,7 +226,7 @@
     surfOther: ['其他', 'Other', 'その他']
   };
 
-  const RANGE_LABEL_KEYS = { week: 'rangeWeek', month: 'rangeMonth', year: 'rangeYear', recap: 'rangeRecap' };
+  const RANGE_LABEL_KEYS = { quota: 'rangeQuota', week: 'rangeWeek', month: 'rangeMonth', year: 'rangeYear', recap: 'rangeRecap' };
 
   // 两端的柱状图结构一样、类名不同：桌面沿用 1.1.0 的 token-week-*，手机沿用 week-*。
   const SKINS = {
@@ -536,6 +566,24 @@
   // 30 天视图没有柱子（两端各画自己的热力图）；7 天 = 每天一根柱子；1 年 = 12 个自然月连成的折线，本月只算到今天；
   // 周报另算（buildRecapView）。对比只在上一段完全有记录时给：本地记录最早一天不晚于上一段开头，
   // 且上一段确实有用量；1 年视图不对比。
+  // 规划 7.1：1 年每周细条，从今天往前每 7 天一段，共 52 段；早于 coverageStart 的段没有数据，值给 null。
+  function buildYearWeeks(days, today, coverageStart) {
+    const weeks = [];
+    for (let index = YEAR_WEEKS - 1; index >= 0; index -= 1) {
+      const end = addDays(today, -index * 7);
+      const start = addDays(end, -6);
+      const startIso = isoDate(start);
+      const endIso = isoDate(end);
+      if (coverageStart && endIso < coverageStart) {
+        weeks.push({ start: startIso, end: endIso, tokens: null });
+      } else {
+        const totals = sumRange(days, start, end);
+        weeks.push({ start: startIso, end: endIso, tokens: totals.tokens });
+      }
+    }
+    return weeks;
+  }
+
   function buildView(range, activity, { now = new Date() } = {}) {
     const key = normalizeRange(range);
     if (key === 'recap') return buildRecapView(activity, { now });
@@ -543,6 +591,7 @@
     const today = startOfDay(now);
     const { coverageStart, historyStatus } = coverageOf(activity);
     const buckets = [];
+    let weeks = null;
     let rangeStart;
     let previous = null;
     if (key === 'year') {
@@ -552,10 +601,13 @@
         const monthEnd = new Date(start.getFullYear(), start.getMonth() + 1, 0);
         buckets.push(makeBucket(days, start, monthEnd > today ? today : monthEnd, 'month'));
       }
+      weeks = buildYearWeeks(days, today, coverageStart);
     } else {
-      const length = RANGE_DAYS[key];
+      const length = RANGE_DAYS[key] || 30;
       rangeStart = addDays(today, -(length - 1));
-      previous = { start: addDays(today, -(2 * length - 1)), end: addDays(today, -length), days: length };
+      if (key === 'week' || key === 'month') {
+        previous = { start: addDays(today, -(2 * length - 1)), end: addDays(today, -length), days: length };
+      }
       if (key === 'week') {
         for (let index = 0; index < length; index += 1) {
           const date = addDays(rangeStart, index);
@@ -580,6 +632,7 @@
       totals,
       change,
       buckets,
+      weeks,
       coverageStart,
       historyStatus,
       pricingAsOf: isIsoDay(activity?.pricingAsOf) ? activity.pricingAsOf : null,
@@ -670,6 +723,15 @@
     if (report && report.previousTokens > 0 && report.previousStart && coverageStart && coverageStart <= report.previousStart) {
       change = { ratio: report.tokens / report.previousTokens - 1, days: 7, kind: 'week', previousTokens: report.previousTokens };
     }
+    const recapDays = [];
+    if (report) {
+      const startDate = parseDay(report.start);
+      for (let i = 0; i < 7; i += 1) {
+        const dIso = isoDate(addDays(startDate, i));
+        const rec = days.get(dIso);
+        recapDays.push({ day: dIso, tokens: rec ? rec.tokens : 0, models: rec ? rec.models : [] });
+      }
+    }
     return {
       range: 'recap',
       chatDays: activity?.chatDays,
@@ -679,6 +741,7 @@
       totals,
       change,
       buckets: [],
+      recapDays,
       coverageStart,
       historyStatus,
       pricingAsOf: isIsoDay(activity?.pricingAsOf) ? activity.pricingAsOf : null,
@@ -770,15 +833,21 @@
     return `<em class="range-change ${info.direction}" title="${escapeHtml(info.title)}" aria-label="${escapeHtml(info.title)}">${escapeHtml(info.short)}</em>`;
   }
 
-  function syncRange(root, active, lang, className) {
-    if (root.dataset.lang !== lang || !root.children.length) {
-      root.innerHTML = toggleHtml(active, lang, className);
+  function syncRange(root, active, lang, className = '', { showQuota = true } = {}) {
+    const key = `${lang}:${showQuota ? '1' : '0'}`;
+    if (root.dataset.rangeSig !== key || !root.children.length) {
+      root.innerHTML = toggleHtml(active, lang, className, { showQuota });
+      root.dataset.rangeSig = key;
       root.dataset.lang = lang;
     }
+    const normalized = normalizeRange(active);
+    const current = !showQuota && normalized === 'quota' ? 'week' : normalized;
     for (const button of root.querySelectorAll('[data-token-range]')) {
-      const selected = button.dataset.tokenRange === active;
+      const selected = button.dataset.tokenRange === current;
       button.classList.toggle('active', selected);
+      button.classList.toggle('on', selected);
       button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-selected', String(selected));
     }
   }
 
@@ -849,9 +918,16 @@
     return balance + detail + (notice ? '<div class="local-note">' + escapeHtml(notice) + '</div>' : '') + list;
   }
 
-  function toggleHtml(active, lang, buttonClass) {
-    const current = normalizeRange(active);
-    return RANGES.map((range) => `<button type="button" class="${buttonClass}${range === current ? ' active' : ''}" data-token-range="${range}" aria-pressed="${range === current}">${escapeHtml(rangeLabel(range, lang))}</button>`).join('');
+  function toggleHtml(active, lang, buttonClass = '', { showQuota = true } = {}) {
+    const visibleRanges = showQuota ? RANGES : RANGES.filter((range) => range !== 'quota');
+    const normalized = normalizeRange(active);
+    const current = !showQuota && normalized === 'quota' ? 'week' : normalized;
+    return visibleRanges.map((range) => {
+      const isActive = range === current;
+      const cls = [buttonClass, isActive ? 'active on' : ''].filter(Boolean).join(' ');
+      const classAttr = cls ? ` class="${cls}"` : '';
+      return `<button type="button" role="tab"${classAttr} data-token-range="${range}" aria-selected="${isActive}" aria-pressed="${isActive}">${escapeHtml(rangeLabel(range, lang))}</button>`;
+    }).join('');
   }
 
   // ---- 柱状图 ----
@@ -917,137 +993,88 @@
   }
 
   // columnAttrs(row) 给每根柱子补额外的属性（桌面用它挂悬停提示的数据），返回已转义好的属性串。
-  // 7 天画柱状图，1 年画折线（lineChartHtml），周报是一块文字（recapHtml）；30 天由两端各自画格子。
-  function chartHtml(view, { lang, skin = 'desktop', selectedKey = null, series = null, columnAttrs = null } = {}) {
-    if (view?.range === 'recap') return recapHtml(view, { lang, series });
+  function dayModelsForChart(day, colors, lang, dark = false) {
+    const segments = TOKEN_WEEK.weekSegments(day, colors);
+    const bySlot = new Map(colors.named.map((name) => [colors.slots.get(name), name]));
+    return segments.map((segment) => {
+      const rawName = bySlot.get(segment.slot);
+      const label = rawName ? modelLabel(rawName, lang) : text(lang, 'modelUnknown');
+      return {
+        id: rawName || 'other',
+        label,
+        tokens: segment.value,
+        slot: segment.slot,
+        color: slotColor(segment.slot, dark)
+      };
+    });
+  }
+
+  // 新界面统一由 CMM_CHARTS 画图（7 天层叠柱 + 右侧竖排图例、1 年 52 周细条 + 4 周均线、周报 7 柱 + 5 行）。
+  function chartHtml(view, { lang, skin = 'desktop', selectedKey = null, hoverKey = null, series = null, width = null, height = null, dark = false } = {}) {
+    if (view?.range === 'recap') return recapHtml(view, { lang, series, dark });
+    if (view?.range === 'year') return lineChartHtml(view, { lang, skin, selectedKey, hoverKey, series, width, height, dark });
     if (!view?.buckets?.length) return '';
-    if (view.range === 'year') return lineChartHtml(view, { lang, skin, selectedKey, series, columnAttrs });
-    const names = SKINS[skin] || SKINS.desktop;
+    const charts = getCharts();
     const colors = series || seriesFor(view);
-    const rows = view.buckets.map((bucket) => {
-      const segments = TOKEN_WEEK.weekSegments(pseudoDay(bucket), colors);
-      return { bucket, segments, total: segments.reduce((sum, segment) => sum + segment.value, 0) };
+    const isPhone = skin === 'mobile';
+    const w = Number(width) || (isPhone ? 350 : 370);
+    const h = Number(height) || (isPhone ? 238 : 174);
+    const days = view.buckets.map((bucket) => ({
+      day: bucket.key,
+      tokens: bucket.totals.tokens,
+      models: dayModelsForChart(pseudoDay(bucket), colors, lang, dark)
+    }));
+    const selectedDay = (selectedKey && days.some((d) => d.day === selectedKey))
+      ? selectedKey
+      : days[days.length - 1].day;
+    return charts.weekChart({ days }, {
+      width: w,
+      height: h,
+      phone: isPhone,
+      lang: chartsLang(lang),
+      dark,
+      selectedDay,
+      hoverDay: hoverKey || null,
+      todayDay: view.today,
+      chatDays: view.chatDays || null
     });
-    const heights = TOKEN_WEEK.barHeights(rows);
-    const found = rows.findIndex((row) => row.bucket.key === selectedKey);
-    const selectedIndex = found >= 0 ? found : rows.length - 1;
-    // 3.0.0：每个型号都列出来、写全名（不再截断，也没有「其他」）；没记型号的用量写「未知型号」。
-    // 3.0.4：图例竖排在柱区右边（和额度曲线一样），一个名字太长就在自己那一格里折行。
-    const legend = [
-      ...colors.named.map((name) => ({ slot: colors.slots.get(name), label: modelLabel(name, lang) })),
-      ...(colors.hasOther ? [{ slot: 'other', label: text(lang, 'modelUnknown') }] : [])
-    ];
-    const interactive = names.tag === 'button' ? 'type="button"' : 'tabindex="0" role="button"';
-    return `
-    <div class="${names.root}" role="group" aria-label="${escapeHtml(text(lang, 'chartAriaWeek'))}">
-      <div class="${names.legend}">
-        ${legend.map((item) => `<span class="${names.key}" title="${escapeHtml(item.label)}"><i class="${names.dot} series-${item.slot}" aria-hidden="true"></i><span class="${names.keyText}">${escapeHtml(item.label)}</span></span>`).join('')}
-      </div>
-      <div class="${names.plot}" style="${names.colsVar}:${rows.length}">
-        ${rows.map((row, index) => {
-          const { bucket, segments } = row;
-          const selected = index === selectedIndex;
-          const title = bucket.kind === 'day' ? bucket.start : bucketTitle(bucket, lang);
-          const aria = `${bucket.kind === 'day' ? shortDay(bucket.start) : title} · ${bucketTokenLabel(bucket, view.chatDays, formatTokens(lang, bucket.totals.tokens))}`;
-          const dataKey = bucket.kind === 'day' ? `data-day="${escapeHtml(bucket.key)}"` : `data-bucket="${escapeHtml(bucket.key)}"`;
-          const extra = typeof columnAttrs === 'function' ? ` ${columnAttrs({ bucket, segments, series: colors, index })}` : '';
-          return `
-          <${names.tag} class="${names.col}${selected ? ` ${names.selected}` : ''}" ${interactive} aria-pressed="${selected}" ${dataKey} data-title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}"${extra}>
-            <span class="${names.track}"><span class="${names.bar}" style="height:${heights[index].toFixed(1)}%;--i:${index}">${segments.map((segment) => `<i class="${names.seg} series-${segment.slot}" style="flex-grow:${segment.value}"></i>`).join('')}</span></span>
-            <span class="${names.label}">${escapeHtml(bucketAxisLabel(bucket, lang))}</span>
-          </${names.tag}>`;
-        }).join('')}
-      </div>
-    </div>
-  `;
   }
 
-  // 3.0.5：图例竖排在柱区右边时高度是定死的（这一格只按 30 天格子的高度排，样式里 contain: size），
-  // 型号多到放不下时不能把这一格撑高（3.0.4 里 Claude 六个型号、两个 Cowork 各占两行，7 天视图比 30 天和别的平台高 8px，
-  // 切换时面板跟着变高变矮）。放不下就先收紧行距（is-dense），还放不下就在图例栏里上下滚动（is-scroll），型号一个不少。
-  // 两端每次重画 Token 卡片后调用；面板当时藏着（量出来是 0）的，由 ResizeObserver 等它显示出来再量。
-  let legendObserver = null;
-  const observedLegends = new Set();
+  // 新界面图例按高度直接裁剪为「其余 N 个」，不再需要 DOM 测量。保留空壳函数兼容调用方。
+  function fitLegends() {}
 
-  function fitLegend(legend) {
-    legend.classList.remove('is-dense', 'is-scroll');
-    if (!legend.clientHeight || legend.scrollHeight <= legend.clientHeight + 1) return;
-    legend.classList.add('is-dense');
-    if (legend.scrollHeight <= legend.clientHeight + 1) return;
-    legend.classList.add('is-scroll');
-  }
-
-  function fitLegends(container) {
-    if (!container || typeof container.querySelectorAll !== 'function') return;
-    const legends = [...container.querySelectorAll(`.${SKINS.desktop.legend}, .${SKINS.mobile.legend}`)]
-      .filter((legend) => !legend.classList.contains('line-caption'));
-    if (typeof ResizeObserver === 'function') {
-      if (!legendObserver) legendObserver = new ResizeObserver((entries) => entries.forEach((entry) => fitLegend(entry.target)));
-      for (const legend of observedLegends) {
-        if (legend.isConnected) continue;
-        legendObserver.unobserve(legend);
-        observedLegends.delete(legend);
-      }
-      for (const legend of legends) {
-        if (observedLegends.has(legend)) continue;
-        legendObserver.observe(legend);
-        observedLegends.add(legend);
-      }
+  // 新界面 1 年图：每周一根细条 + 4 周均线 + 按月选择（月合计仍走 view.buckets 12 个自然月）。
+  function lineChartHtml(view, { lang, skin = 'desktop', selectedKey = null, hoverKey = null, width = null, height = null, dark = false } = {}) {
+    const charts = getCharts();
+    const isPhone = skin === 'mobile';
+    const w = Number(width) || (isPhone ? 350 : 370);
+    const h = Number(height) || (isPhone ? 238 : 174);
+    const weeks = Array.isArray(view?.weeks) ? view.weeks : [];
+    const monthOfKey = (key) => {
+      if (!key) return null;
+      const str = String(key);
+      if (/^\d{4}-\d{2}$/.test(str)) return str;
+      if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 7);
+      return null;
+    };
+    const lastBucketMonth = view?.buckets?.length ? view.buckets[view.buckets.length - 1].start.slice(0, 7) : null;
+    const selectedMonth = monthOfKey(selectedKey) || lastBucketMonth;
+    const hoverMonth = monthOfKey(hoverKey);
+    const monthAria = {};
+    for (const bucket of view?.buckets || []) {
+      const ym = String(bucket.start || '').slice(0, 7);
+      if (!ym) continue;
+      monthAria[ym] = `${bucketTitle(bucket, lang)} · ${bucketTokenLabel(bucket, view.chatDays, formatTokens(lang, bucket.totals.tokens))}`;
     }
-    legends.forEach(fitLegend);
-  }
-
-  // 1 年视图（2.0.0 发布前按用户要求换掉了柱状图）：12 个月的合计连成一条 2px 折线，下面铺一层很淡的面积，
-  // 颜色是平台主色，和 30 天格子同一个色系；一眼看出一年里用量怎么涨落，和 7 天的柱子、30 天的格子都不一样。
-  // 每个月一列透明的点击区（和柱状图的列同一套类名和数据属性），悬停出提示、点击选中；
-  // 悬停的月份画一条竖线，选中和悬停的月份在线上标一个圆点，背后不铺底色。本地记录开始之前的月份不画线。
-  function lineChartHtml(view, { lang, skin = 'desktop', selectedKey = null, series = null, columnAttrs = null } = {}) {
-    const names = SKINS[skin] || SKINS.desktop;
-    const colors = series || seriesFor(view);
-    const rows = view.buckets;
-    const max = Math.max(0, ...rows.map((bucket) => bucket.totals.tokens));
-    const heights = rows.map((bucket) => (max > 0 ? (bucket.totals.tokens / max) * LINE_TOP : 0));
-    const covered = rows.map((bucket) => !view.coverageStart || bucket.end >= view.coverageStart);
-    const first = covered.indexOf(true);
-    const step = 1000 / rows.length;
-    const points = rows.map((_, index) => ({ x: (index + 0.5) * step, y: 100 - heights[index] }));
-    const drawn = first >= 0 ? points.slice(first) : [];
-    const line = drawn.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(2)}`).join(' ');
-    const area = drawn.length > 1 ? `${line} L${drawn.at(-1).x.toFixed(1)} 100 L${drawn[0].x.toFixed(1)} 100 Z` : '';
-    const found = rows.findIndex((bucket) => bucket.key === selectedKey);
-    const selectedIndex = found >= 0 ? found : rows.length - 1;
-    const visible = labelVisibility(rows.length, YEAR_LABEL_EVERY, selectedIndex);
-    let peakIndex = -1;
-    rows.forEach((bucket, index) => {
-      if (max > 0 && bucket.totals.tokens === max) peakIndex = index;
+    return charts.yearChart({ weeks }, {
+      width: w,
+      height: h,
+      lang: chartsLang(lang),
+      dark,
+      selectedMonth,
+      hoverMonth,
+      monthAria
     });
-    const peak = peakIndex >= 0 ? text(lang, 'linePeak', { month: monthShort(lang, rows[peakIndex].start), v: formatTokens(lang, max) }) : '';
-    const interactive = names.tag === 'button' ? 'type="button"' : 'tabindex="0" role="button"';
-    return `
-    <div class="${names.root} is-line" role="group" aria-label="${escapeHtml(text(lang, 'chartAriaYear'))}">
-      <div class="${names.legend} line-caption">
-        <span>${escapeHtml(text(lang, 'lineCaption'))}</span>
-        ${peak ? `<span class="line-peak">${escapeHtml(peak)}</span>` : ''}
-      </div>
-      <div class="${names.plot} line-plot" style="${names.colsVar}:${rows.length}">
-        <svg class="line-svg" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-          ${area ? `<path class="line-area" d="${area}"></path>` : ''}
-          ${drawn.length > 1 ? `<path class="line-stroke" d="${line}"></path>` : ''}
-        </svg>
-        ${rows.map((bucket, index) => {
-          const selected = index === selectedIndex;
-          const title = bucketTitle(bucket, lang);
-          const aria = `${title} · ${bucketTokenLabel(bucket, view.chatDays, formatTokens(lang, bucket.totals.tokens))}`;
-          const extra = typeof columnAttrs === 'function' ? ` ${columnAttrs({ bucket, series: colors, index })}` : '';
-          return `
-          <${names.tag} class="${names.col} line-col${selected ? ` ${names.selected}` : ''}${covered[index] ? '' : ' is-uncovered'}" ${interactive} aria-pressed="${selected}" data-bucket="${escapeHtml(bucket.key)}" data-title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}" style="--y:${heights[index].toFixed(1)}%"${extra}>
-            <span class="${names.track}"><i class="line-dot" aria-hidden="true"></i></span>
-            <span class="${names.label}${visible[index] ? '' : ' is-blank'}">${escapeHtml(bucketAxisLabel(bucket, lang))}</span>
-          </${names.tag}>`;
-        }).join('')}
-      </div>
-    </div>
-  `;
   }
 
   // 周报的模型和项目只在这一块里写前两个（其余看「统计详情」），占比按上周的总量算。
@@ -1074,34 +1101,34 @@
     return `${weekdayShort(lang, new Date(ts))} ${timeShort(lang, ts)}`;
   }
 
-  // 周报（第 27 条）：上周一到周日。总量和环比在上面的统计行里，这一块写最忙的一天、用得最多的模型和项目、
-  // 周额度最低剩多少、折算费用。和 7 天柱状图、30 天格子叠在同一格里，切换时卡片尺寸不动。
-  function recapHtml(view, { lang, series = null } = {}) {
+  // 新界面周报：左边 7 根周一到周日小柱 + 右边 5 行结论（最忙、高峰、型号、项目、周额度最低）。
+  function recapHtml(view, { lang, series = null, dark = false } = {}) {
     const report = view.report;
     if (!report) {
-      return `<div class="token-recap is-message" role="group" aria-label="${escapeHtml(text(lang, 'recapAria'))}"><p class="recap-message">${escapeHtml(text(lang, 'recapMissing'))}</p></div>`;
+      return `<div class="em"><span>${escapeHtml(text(lang, 'recapMissing'))}</span></div>`;
     }
-    const colors = series || seriesFor(view);
-    const quota = report.quotaLow
-      ? text(lang, 'recapQuotaValue', { v: `${Math.max(0, Math.round(100 - report.quotaLow.usedPercent))}%`, when: quotaWhen(lang, report.quotaLow.at) })
-      : text(lang, 'recapQuotaNone');
-    const plain = (value) => `<span class="recap-text">${escapeHtml(value)}</span>`;
-    const rows = [
-      [text(lang, 'recapBusiest'), plain(report.busiestDay ? `${weekdayDay(lang, report.busiestDay.day)} · ${formatTokens(lang, report.busiestDay.tokens)}` : '—')],
-      [text(lang, 'recapModels'), recapModelsHtml(report, colors, lang)],
-      [text(lang, 'recapProjects'), recapProjectsHtml(report, lang)],
-      [text(lang, 'recapQuota'), plain(quota)],
-      [text(lang, 'recapCost'), plain(text(lang, 'recapCostValue', { usd: formatUsd(report.costUsd), sessions: report.sessions, n: report.activeDays }))]
-    ];
-    // 日期写在下面「统计详情」那一行（上周 11/16–11/22 · 总量），这里五行平分格子区的高度，最矮的手机也放得下。
-    const aria = `${text(lang, 'recapAria')} · ${shortDay(report.start)}–${shortDay(report.end)}`;
-    return `
-    <div class="token-recap" role="group" aria-label="${escapeHtml(aria)}">
-      <dl class="recap-rows">
-        ${rows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${value}</dd></div>`).join('')}
-      </dl>
-    </div>
-  `;
+    const charts = getCharts();
+    const l = chartsLang(lang);
+    const models = (report.models || [])
+      .filter((row) => row.model && row.tokens > 0)
+      .map((row) => ({ id: row.model, label: modelLabel(row.model, lang), tokens: row.tokens }));
+    const projects = (report.projects || [])
+      .filter((row) => !(row.other > 0) && row.tokens > 0)
+      .map((row) => [row.name || text(lang, 'attrUnknown'), row.tokens]);
+    const quotaLow = report.quotaLow
+      ? Math.max(0, Math.round(100 - report.quotaLow.usedPercent))
+      : null;
+    return charts.recapChart({
+      days: view.recapDays || [],
+      recap: {
+        tokens: report.tokens,
+        busiestDay: report.busiestDay,
+        busiestHour: report.busiestHour ? report.busiestHour.hour : null,
+        models,
+        projects,
+        quotaLow
+      }
+    }, { lang: l, dark });
   }
 
   // 一段时间里各项目的用量：横条长度按用量最多的项目折算，右边写 token 和费用（桌面单日明细也是这个样子）。
@@ -1154,61 +1181,22 @@
   // 一天 24 根细柱，最高的一小时用主色、其余用浅一档；下面一条细轨标出这天的 5 小时窗口（悬停看起止和百分比），
   // 再用一行字写出窗口个数和用得最多的那个（只有一个时写它的起止和百分比）。GPT 不限 5 小时额度时这一行写「不限」，
   // 没有采样的日子写「没有记录」，两个平台这一块一样高。day.hours 是本地时间每小时的 token 数（主进程按会话记录算）。
-  function hoursHtml(day, { lang, windows = [], fiveHourUnlimited = false } = {}) {
+  // 单日明细里的按小时小柱 + 5 小时窗口横杠（委托 CMM_CHARTS.hoursChart）。
+  function hoursHtml(day, { lang, windows = [], fiveHourUnlimited = false, width = 370, dark = false } = {}) {
     if (!isIsoDay(day?.day)) return '';
-    // 主进程只发有用量的天；没用的那天也照样画（全空），两个平台、每一天这一块都一样高。
-    // 有用量却没有 hours 的是旧版数据，不画。
     let hours = Array.isArray(day.hours) && day.hours.length === 24 ? day.hours.map(num) : null;
     if (!hours && !(num(day.tokens) > 0)) hours = new Array(24).fill(0);
     if (!hours) return '';
-    const max = Math.max(0, ...hours);
-    const peakHour = max > 0 ? hours.indexOf(max) : -1;
-    const start = parseDay(day.day).getTime();
-    const end = addDays(parseDay(day.day), 1).getTime();
-    const span = end - start;
-    const dayWindows = (Array.isArray(windows) ? windows : [])
-      .filter((item) => Number(item?.endAt) > start && Number(item?.startAt) < end && Number(item?.endAt) > Number(item?.startAt))
-      .sort((left, right) => left.startAt - right.startAt);
-    const bars = hours.map((value, hour) => {
-      const height = value > 0 ? Math.max(6, (value / max) * 100) : 0;
-      return `<i class="hours-bar${hour === peakHour ? ' is-peak' : ''}" style="height:${height.toFixed(1)}%"></i>`;
-    }).join('');
-    // Antigravity 两组额度各有 5 小时窗口（2.2.0）：百分比前写上是哪一组。
-    const peakText = (item) => `${item.group ? `${item.group} ` : ''}${Math.round(Number(item.peak) || 0)}%`;
-    const describe = (item) => text(lang, 'fiveWindowItem', {
-      from: timeShort(lang, item.startAt),
-      to: timeShort(lang, item.endAt),
-      v: peakText(item)
+    const charts = getCharts();
+    return charts.hoursChart({
+      day: day.day,
+      hours,
+      fiveHourWindows: fiveHourUnlimited ? [] : (Array.isArray(windows) ? windows : [])
+    }, {
+      width: Number(width) || 370,
+      lang: chartsLang(lang),
+      dark
     });
-    const marks = dayWindows.map((item) => {
-      const from = Math.max(start, Number(item.startAt));
-      const to = Math.min(end, Number(item.endAt));
-      return `<i class="hours-window${item.alt ? ' is-alt' : ''}" title="${escapeHtml(describe(item))}" style="left:${(((from - start) / span) * 100).toFixed(2)}%;width:${Math.max(0.8, ((to - from) / span) * 100).toFixed(2)}%"></i>`;
-    }).join('');
-    const head = peakHour >= 0
-      ? text(lang, 'hoursPeak', { range: hourRange(peakHour), v: formatTokens(lang, max) })
-      : text(lang, 'hoursEmpty');
-    let windowText = text(lang, 'fiveWindowsNone');
-    let windowTitle = windowText;
-    if (fiveHourUnlimited) {
-      windowText = text(lang, 'fiveUnlimited');
-      windowTitle = windowText;
-    } else if (dayWindows.length) {
-      // 用得最多的那个窗口；一样多时取早的
-      const top = dayWindows.reduce((best, item) => (Number(item.peak) > Number(best.peak) ? item : best), dayWindows[0]);
-      const params = { n: dayWindows.length, from: timeShort(lang, top.startAt), to: timeShort(lang, top.endAt), v: peakText(top) };
-      windowText = text(lang, dayWindows.length > 1 ? 'fiveWindowsMany' : 'fiveWindowOne', params);
-      windowTitle = dayWindows.map(describe).join(' · ');
-    }
-    return `
-    <div class="hours-strip">
-      <div class="hours-head"><span>${escapeHtml(text(lang, 'hoursTitle'))}</span><b>${escapeHtml(head)}</b></div>
-      <div class="hours-plot" role="img" aria-label="${escapeHtml(`${text(lang, 'hoursAria', { day: shortDay(day.day) })} · ${head}`)}">${bars}</div>
-      <div class="hours-windows-track" aria-hidden="true">${marks}</div>
-      <div class="hours-axis" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
-      <p class="hours-windows" title="${escapeHtml(windowTitle)}">${escapeHtml(windowText)}</p>
-    </div>
-  `;
   }
 
   // 柱子悬停提示里的按模型拆分（桌面用）：带上序列号，提示里的圆点和柱子同色。
@@ -1646,6 +1634,9 @@
     changeHtml,
     toggleHtml, syncRange, syncProviderStrip, localCards, budgetLabel,
     seriesFor,
+    slotColor,
+    dayModelsForChart,
+    buildYearWeeks,
     labelVisibility,
     YEAR_LABEL_EVERY,
     chartHtml,

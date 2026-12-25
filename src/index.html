@@ -1,199 +1,113 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="desktop-root">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Glaudex</title>
-    <link rel="stylesheet" href="./styles.css" />
-    <link rel="stylesheet" href="./mobile/minimal.css" />
-    <link rel="stylesheet" href="./mobile/light.css" />
-    <link rel="stylesheet" href="./apple.css" />
+    <link rel="stylesheet" href="./mobile/ui.css" />
   </head>
-  <body class="desktop-surface light-theme apple-theme">
-    <main class="panel" data-active-tab="usage" data-provider="codex">
-      <div class="panel-aurora" aria-hidden="true"></div>
-      <div class="motion-layer" aria-hidden="true">
-        <span class="motion-scan" id="motionScan"></span>
-        <span class="motion-edge motion-edge-top" id="motionEdgeTop"></span>
-        <span class="motion-edge motion-edge-bottom" id="motionEdgeBottom"></span>
-        <span class="motion-sparks" id="motionSparks"></span>
-      </div>
-      <header class="toolbar">
-        <div class="provider-row">
-          <div class="provider-switch" id="providerSwitch" role="group" aria-label="平台">
-            <span class="provider-thumb" aria-hidden="true"></span>
-            <button class="provider-option active" type="button" data-provider="codex" aria-pressed="true">GPT</button>
+  <body class="desktop-surface">
+    <main class="panel ui desk A" data-active-tab="usage" data-provider="codex" data-p="codex" data-page="use" data-lang="zh">
+      <header class="hero" id="hero">
+        <div class="pv">
+          <div class="ps" id="providerSwitch" role="group" aria-label="平台">
+            <button class="p on active" type="button" data-provider="codex" aria-pressed="true">GPT</button>
           </div>
-          <button class="icon-button" id="settingsShortcut" type="button"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
-            <path d="m9 3 .7-1h4.6l.7 2.6 1.6 1 2.6-.7 2.3 4-1.9 1.9v2.4l1.9 1.9-2.3 4-2.6-.7-1.6 1-.7 2.6H9.7L9 19.4l-1.6-1-2.6.7-2.3-4 1.9-1.9v-2.4L2.5 9l2.3-4 2.6.7 1.6-1Z"/>
-            <circle cx="12" cy="12" r="3.4"/>
-          </svg></button>
-          <button class="icon-button" id="refresh" type="button" title="刷新" aria-label="刷新">
-            <span>↻</span>
+          <button class="ico" id="settingsShortcut" type="button" title="设置" aria-label="设置">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2.5 5h6M12 5h1.5M2.5 11H4M7.5 11h6" />
+              <circle cx="10.2" cy="5" r="1.7" />
+              <circle cx="5.7" cy="11" r="1.7" />
+            </svg>
+          </button>
+          <button class="ico" id="refresh" type="button" title="刷新" aria-label="刷新">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" />
+            </svg>
           </button>
         </div>
-        <!-- 页签和同步状态共用一行：状态摘要靠右，展开后的明细排在这一行下面 -->
-        <div class="tabs-row">
-          <nav class="tabs" role="tablist" aria-label="views">
-            <button class="tab-button active" type="button" role="tab" aria-selected="true" id="usageTab" aria-controls="usagePanel" data-tab="usage">
-              <span>▥</span>
-              <strong id="tabUsageLabel">用量</strong>
-            </button>
-            <button class="tab-button" type="button" role="tab" aria-selected="false" id="resetTab" aria-controls="resetPanel" data-tab="reset">
-              <span>↻</span>
-              <strong id="tabResetLabel">重置</strong>
-            </button>
-            <button class="tab-button" type="button" role="tab" aria-selected="false" id="radarTab" aria-controls="radarPanel" data-tab="radar">
-              <span>⌁</span>
-              <strong id="tabRadarLabel">雷达</strong>
-            </button>
-          </nav>
-          <section class="status-line" id="statusLine" role="status" aria-live="polite"></section>
-        </div>
+        <div id="meters"></div>
+        <div id="resetHero" hidden></div>
+        <div id="radarHero" hidden></div>
       </header>
 
-      <section class="tab-panel active" id="usagePanel" role="tabpanel" aria-labelledby="usageTab">
-        <section class="section">
-          <div class="section-head usage-head">
-            <h2 id="usageTitle">GPT 额度</h2>
-            <span id="usageUpdated" class="subtle"></span>
-            <button class="quota-details-toggle" id="quotaDetailsToggle" type="button" aria-expanded="false" aria-controls="meters" hidden></button>
-          </div>
-          <div class="quota-cards" id="meters"></div>
+      <div class="sheet" id="sheet">
+        <section class="tab-panel sheet-panel active" id="usagePanel" role="tabpanel" aria-labelledby="usageTab">
+          <div id="usageNotice" hidden></div>
+          <div class="tabs" id="tokenRange" role="tablist"></div>
+          <div id="tokenActivity" class="usage-body"></div>
         </section>
 
-        <section class="section token-section">
-          <div class="section-head token-head">
-            <h2 id="tokenTitle">Token 活动</h2>
-            <span id="tokenUpdated" class="subtle"></span>
-            <div class="trend-range token-range" id="tokenRange" role="group" hidden></div>
-          </div>
-          <div id="tokenActivity" class="token-usage"></div>
-        </section>
-
-        <details class="section trend-section inline-details" data-detail="usage-trend">
-          <summary>
-            <h2 id="trendTitle">额度曲线</h2>
-          </summary>
-          <div class="disclosure-content">
-            <span class="trend-legend" id="trendLegend"></span>
-            <div id="usageTrend" class="usage-trend"></div>
-          </div>
-        </details>
-
-      </section>
-
-      <section class="tab-panel" id="radarPanel" role="tabpanel" aria-labelledby="radarTab">
-        <nav class="radar-subtabs" id="radarSubtabs" role="tablist" aria-label="雷达内容">
-          <button class="radar-subtab active" type="button" role="tab" aria-selected="true" data-radar-view="intelligence">
-            <span>◈</span>
-            <strong id="radarTabIntelligence">智力</strong>
-          </button>
-          <button class="radar-subtab" type="button" role="tab" aria-selected="false" data-radar-view="quota">
-            <span>⌁</span>
-            <strong id="radarTabQuota">额度</strong>
-          </button>
-        </nav>
-
-        <section class="radar-view active" id="radarIntelligenceView" data-radar-view="intelligence">
-          <section class="section radar-intelligence-section">
-            <div class="radar-intelligence-summary">
-              <div class="radar-recommendation">
-                <span class="radar-kicker" id="recommendedTitle">推荐模型</span>
-                <strong id="recommendedModel">--</strong>
-                <span class="subtle" id="recommendedMeta"></span>
+        <section class="tab-panel sheet-panel" id="resetPanel" role="tabpanel" aria-labelledby="resetTab" hidden>
+          <div class="scr" id="resetCards">
+            <div id="manualCredits">
+              <div class="sh">
+                <b id="manualTitle">重置卡</b>
+                <button type="button" class="lk" data-credit="add" aria-controls="creditForm" aria-expanded="false">＋ 记一张</button>
               </div>
-              <div class="radar-degradation" id="iqDegradeAlert" role="status">
-                <span class="radar-kicker" id="iqDegradeTitle">降智预警</span>
-                <strong id="iqDegradeValue">监测中</strong>
-              </div>
-            </div>
-
-            <div class="radar-brief-status" id="radarBriefStatus" role="status" hidden></div>
-            <div class="radar-intelligence-toolbar">
-              <div class="section-head">
-                <h2 id="iqTitle">模型 IQ</h2>
-                <span id="iqDate" class="subtle"></span>
-              </div>
-              <div class="radar-sort-controls" id="iqSortControls" role="group" aria-label="模型排序">
-                <button class="radar-sort-button active" type="button" data-iq-sort="iq" id="iqSortIq">IQ</button>
-                <button class="radar-sort-button" type="button" data-iq-sort="value" id="iqSortValue">性价比</button>
-                <button class="radar-sort-button" type="button" data-iq-sort="speed" id="iqSortSpeed">速度</button>
-              </div>
-            </div>
-
-            <div id="iqGrid" class="model-groups"></div>
-            <button class="model-expand" id="expandModels" type="button" hidden></button>
-            <details class="inline-details source-details" data-detail="radar-source">
-              <summary><span data-ui-copy="sourceDetails">筛选与数据说明</span></summary>
-              <div class="disclosure-content">
-                <div class="model-catalog-notice" id="modelCatalogNotice" hidden>
-                  <span id="modelCatalogNames"></span>
-                  <button type="button" class="catalog-filter" id="latestModelsFilter" aria-pressed="false"></button>
-                </div>
-                <div class="radar-data-notice" id="radarDataNotice" hidden></div>
-                <!-- 3.0.2：第三方雷达站的链接放在雷达页；重置页的来源是官方用量。 -->
-                <button class="link-button radar-site-link" id="openRadarSite" type="button" data-ui-copy="openRadarSite">打开 Codex Radar（第三方评测）</button>
-              </div>
-            </details>
-          </section>
-        </section>
-
-        <section class="radar-view" id="radarQuotaView" data-radar-view="quota">
-          <section class="section model-usage-section">
-            <div class="section-head">
-              <h2 id="modelUsageTitle">模型消耗</h2>
-              <span class="subtle" id="modelUsagePeriod">近 24 小时</span>
-            </div>
-            <div id="modelUsageSummary" class="model-usage-summary"></div>
-            <div id="modelUsageRows" class="model-usage-table"></div>
-          </section>
-
-          <details class="section inline-details" data-detail="quota-reference">
-            <summary>
-              <h2 id="quotaRadarTitle">额度雷达</h2>
-            </summary>
-            <div class="disclosure-content">
-              <span class="subtle" id="quotaSource">Codex Radar</span>
-              <div id="quotaRows" class="quota-table"></div>
-            </div>
-          </details>
-        </section>
-
-      </section>
-
-      <!-- 3.0.0：重置从雷达里拆出来成为顶层页签。GPT、Claude、Google 都有，雷达只有 GPT 有。 -->
-      <section class="tab-panel" id="resetPanel" role="tabpanel" aria-labelledby="resetTab">
-        <section class="section">
-          <div class="section-head">
-            <h2 id="resetTitle">重置</h2>
-            <button class="link-button" id="openRadar" type="button">打开来源</button>
-          </div>
-          <div id="resetCards" class="reset-list">
-            <div id="officialCredits" hidden></div>
-            <section class="reset-timeline manual-credits" id="manualCredits">
-              <div class="reset-timeline-summary">
-                <span id="manualTitle"></span>
-                <strong id="manualTotal"></strong>
-                <button type="button" data-credit="add" aria-controls="creditForm" aria-expanded="false"></button>
-              </div>
-              <form id="creditForm" hidden novalidate>
-                <label><span id="creditQuantity"></span><input name="count" type="number" min="1" step="1" required /></label>
-                <label><span id="creditExpiry"></span><input name="expiry" type="datetime-local" required /></label>
-                <p id="creditNote"></p>
-                <p id="creditError" role="alert" hidden></p>
-                <div class="credit-actions">
-                  <button type="button" data-credit="remove" hidden></button>
-                  <button type="button" data-credit="cancel"></button>
-                  <button type="submit" data-credit="save"></button>
-                </div>
-              </form>
+              <div id="officialCredits" hidden></div>
               <div id="creditList"></div>
-            </section>
+            </div>
             <div id="resetSchedule"></div>
+            <button class="lk" id="openRadar" type="button" hidden></button>
           </div>
         </section>
-      </section>
+
+        <section class="tab-panel sheet-panel" id="radarPanel" role="tabpanel" aria-labelledby="radarTab" hidden>
+          <div id="radarNotice" hidden></div>
+          <div id="radarContent" class="usage-body"></div>
+        </section>
+      </div>
+
+      <nav class="nav" role="tablist" aria-label="views">
+        <button class="tab-button on active" type="button" role="tab" aria-selected="true" id="usageTab" aria-controls="usagePanel" data-tab="usage">
+          <span id="tabUsageLabel">用量</span>
+        </button>
+        <button class="tab-button" type="button" role="tab" aria-selected="false" id="resetTab" aria-controls="resetPanel" data-tab="reset">
+          <span id="tabResetLabel">重置</span>
+        </button>
+        <button class="tab-button" type="button" role="tab" aria-selected="false" id="radarTab" aria-controls="radarPanel" data-tab="radar">
+          <span id="tabRadarLabel">雷达</span>
+        </button>
+        <button class="up" id="statusLine" type="button" data-go="status" role="status" aria-live="polite">
+          <i class="dot" aria-hidden="true"></i>
+          <span></span>
+        </button>
+      </nav>
+
+      <div id="sheetOverlay" class="overlay-host" hidden></div>
+
+      <div id="creditOverlay" class="over small" hidden role="dialog" aria-modal="true" aria-labelledby="creditFormTitle">
+        <div class="oh">
+          <b id="creditFormTitle">记一张重置卡</b>
+          <span class="sp"></span>
+          <button class="ico" type="button" data-credit="cancel" aria-label="关闭">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+        <div class="scr">
+          <form id="creditForm" hidden novalidate>
+            <label class="fd">
+              <span id="creditQuantity">张数</span>
+              <span class="stp">
+                <button type="button" tabindex="-1" data-credit-step="-1" aria-label="−">−</button>
+                <input name="count" type="number" min="1" step="1" required />
+                <button type="button" tabindex="-1" data-credit-step="1" aria-label="＋">＋</button>
+              </span>
+            </label>
+            <label class="fd">
+              <span id="creditExpiry">到期</span>
+              <input name="expiry" type="datetime-local" required />
+            </label>
+            <p class="nt" id="creditNote"></p>
+            <p class="credit-error" id="creditError" role="alert" hidden></p>
+            <div class="fb">
+              <button class="sec del" type="button" data-credit="remove" hidden></button>
+              <button class="pri" type="submit" data-credit="save"></button>
+            </div>
+          </form>
+        </div>
+      </div>
 
       <div id="chartTooltip" class="chart-tooltip" role="tooltip"></div>
     </main>
@@ -204,6 +118,7 @@
     <script src="./mobile/usage-pace.js"></script>
     <script src="./mobile/token-week.js"></script>
     <script src="./mobile/cards.js"></script>
+    <script src="./mobile/charts.js"></script>
     <script src="./renderer.js"></script>
   </body>
 </html>

@@ -390,6 +390,16 @@ test('mobile server requires the access token for state data', async (context) =
   assert.equal(cardsScript.status, 200);
   assert.match(cardsScript.headers.get('content-type'), /javascript/);
   assert.match(await cardsScript.text(), /CMM_CARDS/);
+  // 新界面共用图表与样式在白名单内可正常获取，且 charts.js 排在 cards.js 之后、mobile.js 之前。
+  assert.ok(pageText.indexOf('./charts.js') > pageText.indexOf('./cards.js') && pageText.indexOf('./charts.js') < pageText.indexOf('./mobile.js'));
+  const chartsScript = await fetch(`${baseUrl}/mobile/charts.js`);
+  assert.equal(chartsScript.status, 200);
+  assert.match(chartsScript.headers.get('content-type'), /javascript/);
+  assert.match(await chartsScript.text(), /CMM_CHARTS/);
+  const uiCssResp = await fetch(`${baseUrl}/mobile/ui.css`);
+  assert.equal(uiCssResp.status, 200);
+  assert.match(uiCssResp.headers.get('content-type'), /css/);
+  assert.match(await uiCssResp.text(), /\.ui\[data-p=codex\]/);
 
   const installPage = await fetch(`${baseUrl}/mobile/?token=${token}`);
   assert.match(await installPage.text(), /manifest\.webmanifest\?token=/);

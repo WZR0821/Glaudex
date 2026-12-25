@@ -22,7 +22,7 @@ CMM_USER_DATA_DIR="$WORK" CMM_DISABLE_TOUCHBAR=1 npm start
 | Local parsing | `src/transcript-reader.js` tracks file identities, offsets and partial lines. `src/core/codex-scan.js` parses large rollouts in workers. `src/core/zstd-frames.js` walks independent compressed frames. |
 | Attribution | `src/core/harness-router.js` normalizes model IDs. `src/activity-windows.js`, `src/usage-recap.js`, `src/codex-breakdown.js` and `src/cowork-estimate.js` aggregate usage and estimates. |
 | Archive | `src/daily-store.js` normalizes and merges source records. `src/history-backfill.js` tracks signatures, retry state and coverage. `src/model-pricing.js` handles price tiers. |
-| Presentation | `src/renderer.js` and `src/settings.js` render the desktop. The phone and desktop share card, pace, model color and date-range helpers under `src/mobile/`. |
+| Presentation | `src/renderer.js` and `src/settings.js` render the desktop. Both load one stylesheet, `src/mobile/ui.css`, and draw every chart with `src/mobile/charts.js`. They also share card, pace, model color and date-range helpers under `src/mobile/`. |
 | Native | `native/` contains the Swift Touch Bar process and the AppKit window module. The packaged app loads them from Resources. |
 | Remote viewing | `src/mobile-server.js` handles loopback requests, session cookies, sanitized summaries and events. `src/tailscale.js` handles Tailscale status. `cloud/` contains the paused encrypted sync backend. |
 
@@ -55,6 +55,8 @@ CMM_QA_APPEARANCE=dark CMM_QA_ROUTES=1 npm run qa:settings
 npm run qa:mobile -- /tmp/glaudex-demo.json
 npm run qa:panel
 ~~~
+
+The panel is 406 × 584 px and stays hidden until the renderer reports its height through `markPanelReady`. The row under the chart sits at 513 px for every provider and range. On the phone it touches the navigation bar at every supported size. The QA scripts check both, along with clipped text in the quota cards. `test/rework-regressions.test.js` opens real windows. It is skipped without Electron or outside macOS, and it can fail when the machine is overloaded, so run it apart from the QA suites.
 
 The settings suite intentionally simulates a failed write and checks that retry retains intervening changes. Mobile QA uses Chromium touch events. The native test checks two presentations of the same panel and its current Space. These tests complement separate checks on Safari, physical hardware and real accounts.
 

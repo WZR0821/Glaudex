@@ -1,20 +1,20 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="phone-root">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#0a58ca" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#133478" media="(prefers-color-scheme: dark)" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>AI 用量</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon-192.png" type="image/png" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-    <link rel="stylesheet" href="./app.css?v=4.1.0" />
+    <link rel="stylesheet" href="./ui.css?v=5.0.0" />
   </head>
-  <body class="mobile-surface">
+  <body class="phone-surface" data-provider="codex" data-view="usage">
     <section class="pairing-gate" id="pairingGate" hidden>
       <div class="pairing-panel">
         <p class="pairing-kicker" id="pairingKicker">端到端加密</p>
@@ -28,146 +28,82 @@
         <small class="pairing-note" id="pairingNote">密钥只保存在这个浏览器中</small>
       </div>
     </section>
-    <main class="app-shell">
-      <header class="app-header">
-        <div class="header-copy">
-          <h1>AI 用量</h1>
-          <p class="eyebrow"><span class="live-dot"></span><span id="connectionLabel">正在连接 Mac</span></p>
-        </div>
-        <div class="header-actions">
-          <button class="icon-button" id="syncDeviceButton" type="button" aria-label="同步设备" title="同步设备" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="5" y="10" width="14" height="10" rx="2" />
-              <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-            </svg>
-          </button>
-          <button class="icon-button" id="refreshButton" type="button" aria-label="刷新" title="刷新">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7" />
-            </svg>
-          </button>
-        </div>
-      </header>
 
-      <div class="control-deck">
-        <nav class="provider-switch" id="providerSwitch" aria-label="模型平台"></nav>
-        <nav class="view-switch" aria-label="视图">
-          <button class="view-button active" type="button" data-view="usage">用量</button>
-          <button class="view-button" type="button" data-view="reset">重置</button>
-          <button class="view-button" type="button" data-view="radar">雷达</button>
-          <span class="view-thumb" aria-hidden="true"></span>
-        </nav>
+    <main class="ui phone A" id="mobileApp" data-p="codex" data-page="use" data-lang="zh">
+      <div class="hero">
+        <div class="pv">
+          <nav class="ps" id="providerSwitch" aria-label="模型平台"></nav>
+          <button class="ico" id="syncDeviceButton" type="button" aria-label="同步设备" title="同步设备" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+            </svg>
+          </button>
+          <button class="ico" id="refreshButton" type="button" aria-label="刷新" title="刷新">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" />
+            </svg>
+          </button>
+        </div>
+
+        <div id="usageHero">
+          <div id="quotaGrid"></div>
+        </div>
+        <div id="resetHero" hidden></div>
+        <div id="radarHero" hidden></div>
+        <span id="connectionLabel" class="sr-only">正在连接 Mac</span>
       </div>
 
-      <section class="view active" id="usageView">
-        <div class="section-head usage-head">
-          <h2 id="usageHeading">GPT 额度</h2>
-          <span id="usageUpdated">--</span>
-          <button class="quota-details-toggle" id="quotaDetailsToggle" type="button" aria-expanded="false" aria-controls="quotaGrid" hidden></button>
-        </div>
-        <a class="service-banner" id="serviceBanner" target="_blank" rel="noopener noreferrer" hidden></a>
-        <div class="quota-grid" id="quotaGrid"></div>
-
-        <div class="section-head token-heading" id="tokenHeading">
-          <h2>Token 活动</h2>
-          <span id="tokenUpdated">--</span>
-          <div class="token-range" id="tokenRange" role="group" hidden></div>
-        </div>
-        <section class="token-card" id="tokenCard"></section>
-        <button type="button" class="pace-disclosure" id="paceToggle" aria-controls="paceCard" aria-expanded="false" hidden></button>
-        <section class="pace-card" id="paceCard" hidden></section>
-      </section>
-
-      <section class="view" id="radarView">
-        <nav class="radar-subtabs" id="radarSubtabs" role="tablist" aria-label="雷达内容">
-          <button class="radar-subtab active" type="button" role="tab" aria-selected="true" data-radar-view="intelligence">智力</button>
-          <button class="radar-subtab" type="button" role="tab" aria-selected="false" data-radar-view="quota">额度</button>
-        </nav>
-
-        <section class="radar-subview active" data-radar-view="intelligence">
-          <div class="radar-intelligence-summary">
-            <div class="radar-recommendation">
-              <span class="radar-kicker" id="recommendedTitle">推荐模型</span>
-              <strong id="recommendedModel">--</strong>
-              <span class="radar-summary-meta" id="recommendedMeta"></span>
-            </div>
-            <div class="radar-degradation" id="iqDegradeAlert" role="status">
-              <span class="radar-kicker" id="iqDegradeTitle">降智预警</span>
-              <strong id="iqDegradeValue">监测中</strong>
-            </div>
-          </div>
-
-          <div class="radar-brief-status" id="radarBriefStatus" role="status" hidden></div>
-          <div class="radar-intelligence-toolbar">
-            <div class="section-head">
-              <h2 id="iqTitle">模型 IQ</h2>
-              <span id="iqUpdated">--</span>
-            </div>
-            <div class="radar-sort-controls" id="iqSortControls" role="group" aria-label="模型排序">
-              <button class="radar-sort-button active" type="button" data-iq-sort="iq">IQ</button>
-              <button class="radar-sort-button" type="button" data-iq-sort="value">性价比</button>
-              <button class="radar-sort-button" type="button" data-iq-sort="speed">速度</button>
-            </div>
-          </div>
-          <div class="iq-list" id="iqList"></div>
-          <button class="model-expand" id="expandModels" type="button" hidden></button>
-          <details class="inline-details source-details" data-detail="radar-source">
-            <summary><span data-ui-copy="sourceDetails">筛选与数据说明</span></summary>
-            <div class="disclosure-content">
-              <div class="model-catalog-notice" id="modelCatalogNotice" hidden>
-                <span id="modelCatalogNames"></span>
-                <button type="button" class="catalog-filter" id="latestModelsFilter" aria-pressed="false"></button>
-              </div>
-              <div class="radar-data-notice" id="radarDataNotice" hidden></div>
-            </div>
-          </details>
+      <div class="sheet">
+        <section class="sheet-panel view active" id="usageView">
+          <div id="usageBanner"></div>
+          <div class="tabs" id="tokenRange" role="tablist" aria-label="用量范围"></div>
+          <div class="token-body" id="tokenCard"></div>
         </section>
 
-        <section class="radar-subview" data-radar-view="quota">
-          <section class="radar-section">
-            <div class="section-head">
-              <h2 id="modelUsageTitle">模型消耗</h2>
-              <span id="modelUsagePeriod">最近采样日</span>
-            </div>
-            <div id="modelUsageSummary" class="model-usage-summary"></div>
-            <div id="modelUsageRows" class="model-usage-list"></div>
-          </section>
-          <details class="radar-section inline-details" data-detail="quota-reference">
-            <summary>
-              <h2 id="quotaRadarTitle">额度雷达</h2>
-            </summary>
-            <div class="disclosure-content">
-              <span id="radarSource">--</span>
-              <section class="radar-card" id="radarCard"></section>
-            </div>
-          </details>
+        <section class="sheet-panel view" id="resetView" hidden>
+          <div id="resetCards"></div>
         </section>
-      </section>
 
-      <!-- 3.0.0：重置从雷达里拆出来成为顶层视图（和桌面一致）。GPT、Claude、Google 都有，雷达只有 GPT 有。 -->
-      <section class="view" id="resetView">
-        <section class="radar-section">
-          <div class="section-head">
-            <h2 id="resetTitle">重置</h2>
-            <span id="resetSource">--</span>
-          </div>
-          <div class="reset-list" id="resetCards"></div>
+        <section class="sheet-panel view" id="radarView" hidden>
+          <div id="radarBanner"></div>
+          <div class="token-body" id="radarBody"></div>
         </section>
-      </section>
+      </div>
 
-      <footer>
-        <span id="footerStatus">只读连接</span>
-        <span>Glaudex 4.1.0</span>
-      </footer>
+      <nav class="nav view-switch" id="viewSwitch" aria-label="视图">
+        <button type="button" class="on" data-view="usage">
+          <span class="n">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/></svg>
+            <span data-nav-label="usage">用量</span>
+          </span>
+        </button>
+        <button type="button" data-view="reset">
+          <span class="n">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 3v4.5h-4.5M12 8v4.5l3 1.7"/></svg>
+            <span data-nav-label="reset">重置</span>
+          </span>
+        </button>
+        <button type="button" data-view="radar" hidden>
+          <span class="n">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 12l6-6"/></svg>
+            <span data-nav-label="radar">雷达</span>
+          </span>
+        </button>
+      </nav>
+
+      <div class="overlay-host" id="sheetOverlay" hidden></div>
     </main>
 
-    <aside id="tokenTip" role="tooltip" aria-live="polite" hidden></aside>
+    <div id="chartTooltip" class="chart-tooltip" role="tooltip" hidden></div>
     <div class="toast" id="toast" role="status"></div>
-    <script src="./runtime-config.js?v=4.1.0"></script>
-    <script src="./cloud-sync-crypto.js?v=4.1.0"></script>
-    <script src="./usage-pace.js?v=4.1.0"></script>
-    <script src="./token-week.js?v=4.1.0"></script>
-    <script src="./cards.js?v=4.1.0"></script>
-    <script src="./mobile.js?v=4.1.0"></script>
+
+    <script src="./runtime-config.js?v=5.0.0"></script>
+    <script src="./cloud-sync-crypto.js?v=5.0.0"></script>
+    <script src="./usage-pace.js?v=5.0.0"></script>
+    <script src="./token-week.js?v=5.0.0"></script>
+    <script src="./cards.js?v=5.0.0"></script>
+    <script src="./charts.js?v=5.0.0"></script>
+    <script src="./mobile.js?v=5.0.0"></script>
   </body>
 </html>

@@ -72,7 +72,7 @@ test('reopening the panel does not leave a keyboard focus ring on the first butt
   assert.match(renderer, /motion === 'opening'\) armStrayFocusGuard\(\)/, 'reopening the panel turns focus rings off');
   assert.match(renderer, /addEventListener\('focusin',[\s\S]{0,300}?:focus-visible'\)\) target\.blur\(\)/,
     'stray keyboard-style focus right after opening is cleared');
-  const styles = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+  const styles = fs.readFileSync(path.join(__dirname, '..', 'src', 'mobile', 'ui.css'), 'utf8');
   assert.match(styles, /body:not\(\.keyboard-focus\) :focus-visible \{\s*outline: none !important;/);
 });
 
@@ -96,4 +96,38 @@ test('the panel uses the native overlay policy for full-screen apps', () => {
   const create = functionBody('createPanel');
   assert.match(create, /type:\s*'panel'/);
   assert.match(create, /createPanelPresenter\(panel, \{ bridge: loadPanelBridge\(\) \}\)/);
+});
+
+test('every window.codexMeter method called by renderer and settings exists in preload.js', () => {
+  const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload.js'), 'utf8');
+  const exposed = new Set();
+  const blockMatch = preload.match(/exposeInMainWorld\('codexMeter',\s*\{([\s\S]*?)\n\}\);/);
+  assert.ok(blockMatch, 'codexMeter exposeInMainWorld block not found in src/preload.js');
+  for (const m of blockMatch[1].matchAll(/^\s*([A-Za-z0-9_]+)\s*:/gm)) {
+    exposed.add(m[1]);
+  }
+  assert.ok(exposed.has('markPanelReady'), 'preload.js must expose markPanelReady');
+
+  for (const rel of ['src/renderer.js', 'src/settings.js']) {
+    const fileText = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
+      .replace(/^\s*\/\/.*$/gm, '');
+    const called = new Set();
+    for (const m of fileText.matchAll(/\bcodexMeter\??\.([A-Za-z0-9_]+)\s*\(/g)) {
+      called.add(m[1]);
+    }
+    assert.ok(called.size > 0, `expected ${rel} to call window.codexMeter methods`);
+    for (const method of called) {
+      assert.ok(exposed.has(method), `${rel} calls window.codexMeter.${method}() which is missing from src/preload.js`);
+    }
+  }
+});
+
+test('mobile.js closes IndexedDB connections in all private storage helpers', () => {
+  const mobile = fs.readFileSync(path.join(__dirname, '..', 'src', 'mobile', 'mobile.js'), 'utf8');
+  for (const fnName of ['readPrivateValue', 'writePrivateValue', 'clearPrivateValues']) {
+    const start = mobile.indexOf(`async function ${fnName}(`);
+    assert.notEqual(start, -1, `${fnName} not found in src/mobile/mobile.js`);
+    const slice = mobile.slice(start, start + 900);
+    assert.match(slice, /\bdb\.close\(\)/, `${fnName} must close its IndexedDB connection`);
+  }
 });

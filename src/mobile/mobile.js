@@ -1,12 +1,39 @@
+'use strict';
+
+// ============================================================================
+// Glaudex 手机网页端（只读 · 复用 ui.css / charts.js / cards.js / token-week.js / usage-pace.js）
+// 连接、事件流、鉴权、云同步与本地缓存逻辑原样保留，仅升级展示与交互层。
+// ============================================================================
+
+const APP_VERSION = '5.0.0';
+
+const PROVIDER_META = {
+  codex: { id: 'codex', label: 'GPT', switchLabel: 'GPT', colorFamily: 'gpt', resetTab: true, radar: true, noQuota: false, lightHero: '#0a58ca', darkHero: '#133478' },
+  claude: { id: 'claude', label: 'Claude', switchLabel: 'Claude', colorFamily: 'claude', resetTab: true, radar: false, noQuota: false, lightHero: '#9a4722', darkHero: '#5b2814' },
+  antigravity: { id: 'antigravity', label: 'Google', switchLabel: 'Google', colorFamily: 'google', resetTab: true, radar: false, noQuota: false, lightHero: '#256c3b', darkHero: '#164526' },
+  kimi: { id: 'kimi', label: 'Kimi', switchLabel: 'Kimi', colorFamily: 'kimi', resetTab: true, radar: false, noQuota: false, lightHero: '#5b2fc9', darkHero: '#341e73' },
+  deepseek: { id: 'deepseek', label: 'DeepSeek', switchLabel: 'DeepSeek', colorFamily: 'deepseek', resetTab: true, radar: false, noQuota: true, lightHero: '#0369a1', darkHero: '#0c3e5e' },
+  glm: { id: 'glm', label: 'GLM', switchLabel: 'GLM', colorFamily: 'glm', resetTab: true, radar: false, noQuota: false, lightHero: '#0f766e', darkHero: '#114440' },
+  qwen: { id: 'qwen', label: 'Qwen', switchLabel: 'Qwen', colorFamily: 'qwen', resetTab: true, radar: false, noQuota: true, lightHero: '#4338ca', darkHero: '#272070' },
+  minimax: { id: 'minimax', label: 'MiniMax', switchLabel: 'MiniMax', colorFamily: 'minimax', resetTab: true, radar: false, noQuota: false, lightHero: '#be123c', darkHero: '#6b1029' }
+};
+
 const TEXT = {
   'zh-CN': {
+    appTitle: 'Glaudex',
+    providerNav: '模型平台',
+    viewNav: '视图',
     connecting: '正在连接 Mac',
     live: 'Mac 在线 · 实时同步',
     offline: 'Mac 已离线',
     cloudConnecting: '正在读取加密快照',
     cloudLive: '加密同步 · {time}',
     cloudOffline: '云端暂不可用 · 上次 {time}',
-    cloudReadOnly: '端到端加密 · 只读同步',
+    cloudMacStale: 'Mac 暂未上传 · 上次 {time}',
+    keyInvalid: '访问密钥已失效',
+    unauthorized: '访问密钥无效，请从电脑端重新复制链接',
+    refreshing: '正在让 Mac 刷新数据',
+    refreshFailed: '刷新请求失败',
     pairingKicker: '端到端加密',
     pairingTitle: '连接用量面板',
     pairingCopy: '扫描电脑设置中的二维码，或输入恢复码。',
@@ -19,678 +46,714 @@ const TEXT = {
     unpair: '解除此设备',
     unpairFailed: '无法清除配对，请在浏览器设置中清除此网站的数据。',
     unpairConfirm: '解除后需要重新扫描二维码才能查看。确定继续吗？',
-    usage: '用量',
-    radar: '雷达',
-    // 3.0.0：重置成为顶层视图（和桌面一致）
-    viewReset: '重置',
-    resetCardsTitle: '重置卡',
-    manualCreditTitle: '手动记录',
-    manualCreditCount: '{n} 张重置卡',
-    manualCreditTotal: '有效 {n} 张',
-    resetCardsWithheld: '官方未提供',
-    resetWindowWeekAll: '一周 · 全部模型',
-    resetUsageLine: '剩余 {left}% · 已用 {used}%',
-    todayAt: '今天 {time}',
-    tomorrowAt: '明天 {time}',
+
+    navUsage: '用量',
+    navReset: '重置',
+    navRadar: '雷达',
+    refresh: '刷新',
+    close: '关闭',
+    retry: '重试',
+    details: '明细',
+    fiveHourLeft: '5 小时剩余',
+    weekLeft: '一周剩余',
+    unlimited: '无限制',
+    codexNo5hLimit: 'Codex 已取消 5 小时限制',
     notStarted: '未开始',
-    noneShort: '暂无',
-    sourceCodexOfficial: 'Codex 官方',
-    sourceAntigravityOfficial: 'Antigravity 官方',
-    usageTitle: '{name} 额度',
-    tokenTitle: 'Token 活动',
-    appTitle: 'AI 用量',
-    providerNav: '模型平台',
-    viewNav: '视图',
-    keyInvalid: '访问密钥已失效',
-    iqTitle: '今日 IQ',
-    radarTitle: '额度雷达',
-    radarSubtabIntelligence: '智力',
-    radarSubtabQuota: '额度',
-    recommendedModel: '推荐模型',
-    recommendedMeta: 'IQ {score} · 推理强度 {reasoning}',
-    recommendedWaiting: '等待模型样本',
-    degradationAlert: '降智预警',
-    degradationMonitoring: '样本积累中',
-    degradationStable: '当前稳定',
-    degradationWatch: '{model} 下降 {delta} IQ',
-    degradationWarning: '{model} 下降 {delta} IQ，请留意',
-    iqModelsTitle: '模型 IQ',
-    iqSortIq: 'IQ',
-    iqSortValue: '性价比',
-    iqSortSpeed: '速度',
-    iqMetricReasoning: '推理',
-    iqMetricCost: '平均费用',
-    iqMetricTime: '平均耗时',
-    iqMetricSamples: '24h 样本',
-    metricPending: '待收集',
-    secondsShort: '秒',
-    minutesShort: '分钟',
-    hoursShort: '小时',
-    expandModels: '展开其余 {n} 个模型',
-    collapseModels: '收起模型',
-    modelGroupSol: 'Sol',
-    modelGroupAstra: 'Astra',
-    latestModels: '最新：{models}',
-    onlyLatestModels: '仅看最新',
-    allModels: '全部模型',
-    iqMetricGraded: '已判题次',
-    sourceDetails: '筛选与数据说明',
-    quotaDetails: '使用明细',
-    metricCoverage: '测评覆盖',
-    radarAttention: '数据需留意 · 展开数据说明查看',
-    radarFourNotice: '原站四题众测正式分榜，{date} 批次，满分 150（秦始皇 60、庞贝 45、鹈鹕 22.5、糖果 22.5）。费用和耗时是每题平均，费用按 API 价格估算，不是订阅实扣。',
-    radarFourPartial: '本批次 {n}/{total} 个档位四题已判完，其余缺题，暂不计总分。',
-    radarFourPartialShort: '已判完 {n}/{total} 个档位',
-    iqTaskCombined: '秦始皇',
-    iqTaskPompeii: '庞贝',
-    iqTaskPelican: '鹈鹕',
-    iqTaskCandy: '糖果',
-    radarPartialShort: '已读取 {n}/{total} 个档位',
-    radarCoverage: '覆盖 {n}/{total} 题',
-    radarReadAt: '读取 {t}',
-    radarBenchNotice: '与原站当前雷达分同源（满分 150）；题次为累计已判题次，非 24h 样本。',
-    radarPartialRead: '本轮已读取 {n}/{total} 个档位，其余保留缓存或待下次读取。',
-    radarCostEvidence: '平均 API 等价费用；已知样本 {n}/{total}，缺失值不当作零；非订阅实扣。',
-    radarSourceStale: '数据源测评停留于 {date}，下方为历史实测，非当前实时 IQ。',
-    radarLatestPending: '新模型尚无实测 IQ，点击“全部模型”可查看历史实测。',
-    modelGroupTerra: 'Terra',
-    modelGroupLuna: 'Luna',
-    modelGroupOther: '其他',
-    noIqData: '暂无 IQ 数据',
-    passedRatio: '{p} / {t} 通过',
-    modelUsageTitle: '模型消耗',
-    modelUsagePeriod: '最近采样日',
-    modelUsageModel: '模型',
-    modelUsageTokens: 'Token',
-    modelUsageShare: '占比',
-    modelUsageEstimate: '估算成本',
-    modelUsageTotal: '最近一天共 {v}',
-    modelUsageNoActivity: '暂无 Token 活动',
-    modelUsageEstimatedTotal: '估算 {v}',
-    modelUsageAvgCost: '均价 {v}',
-    modelUsageSampleCount: '{n} 样本',
-    modelUsageUnavailable: '基准待收集',
-    noQuotaRadar: '暂无额度雷达数据',
-    statusAvailable: '可用',
-    statusRedeemed: '已使用',
-    statusExpired: '已过期',
-    statusUnknown: '未知',
-    expiresAt: '到期 {t}',
-    noExpiry: '暂无到期时间',
-    creditsAvailable: '当前可用 {n} 张重置卡',
-    noResetCards: '暂无重置卡数据',
-    sourceClaudeOfficial: 'Claude 官方',
-    statusPending: '达到上限后可用',
-    statusPaused: '已暂停',
-    resetsLeft: '剩余 {left}/{total} 次',
-    resetCardFallback: '额度重置',
-    resetKindSession: '5 小时重置',
-    resetKindWeekly: '一周重置',
-    resetKindFull: '完全重置',
-    resetWithheld: '官方接口没有向本应用提供重置卡，可在 Claude Code 里输入 /limit-reset 查看',
-    resetNotReleasedShort: '暂未开放',
-    resetNotReleased: 'Google 还没有开放重置卡接口，开放后会显示在这里',
-    updated: '更新 {time}',
-    remaining: '{label} 剩余',
-    label5h: '5 小时',
-    labelWeek: '一周',
-    providerPrimary: '全部',
-    switchQuotaGroupTip: '点击切换到 {next}',
-    noReset: '暂无重置时间',
-    staleFooter: '这次没读到 · 显示 {time} 的数',
-    staleFooterNoTime: '这次没读到 · 显示上次的数',
-    today: '今日 Token',
-    total: '近 30 天',
-    totalWeek: '近 7 天',
-    io: '读写 {value}',
-    cacheHit: '缓存命中率 {value}',
-    cacheHitHint: '缓存读取 Token 占总输入 Token 的比例；≥97% 绿色，93–97% 黄色，<93% 红色',
-    windowUsage5h: '5h Token',
-    windowUsageWeek: '周 Token',
-    totalShort: '总 {value}',
-    cacheHitShort: '命中 {value}',
-    sessions: '{count} 个会话',
-    cost: '约 {value}',
-    noData: '暂无数据',
-    passed: '{passed}/{tasks} 通过',
-    readOnly: '只读安全连接',
-    refreshing: '正在让 Mac 刷新数据',
-    refreshFailed: '刷新请求失败',
-    unauthorized: '访问密钥无效，请从电脑端重新复制链接',
-    sourceCodex: 'Codex Radar',
-    sourceClaude: 'Claude Radar',
-    measured: '实测额度',
-    sharedUsed: '共享用量',
-    reset: '重置',
-    tier: '套餐',
-    unavailable: '不可用',
-    // 以下与桌面面板的文案保持一致（src/i18n.js）
-    todayUsed: '今天已使用',
-    windowUsed: '近 30 天已使用',
-    weekUsed: '近 7 天已使用',
-    modelUnknown: '未知型号',
-    tokenRangeAria: 'Token 活动时间范围',
-    tokenRangeWeek: '7 天',
-    tokenRangeMonth: '30 天',
-    tokenWeekAria: '近 7 天每日用量，按模型分色',
-    resetSoon: '即将重置',
-    resetInDH: '{d}天{h}小时后重置',
-    resetInD: '{d}天后重置',
-    resetInHM: '{h}小时{m}分钟后重置',
-    resetInH: '{h}小时后重置',
-    resetInM: '{m}分钟后重置',
-    resetTime: '重置时间',
-    scopedResetTime: '{name} 重置时间',
-    inactiveFooter: '使用后开始计时',
-    unlimitedBadge: '无限制',
-    unlimitedFooter: '已取消 5 小时限制',
-    radarPaused: '雷达数据源暂不可用',
-    radarPausedHint: '原雷达站已停止提供数据。额度和重置时间来自官方接口，不受影响。',
-    resetPassed: '已重置',
-    dataAsOf: '数据截至 {time}',
-    cloudMacStale: '电脑未上传 · 上次 {time}',
-    windowName5h: '5 小时',
-    windowNameWeek: '周额度',
-    windowNameScoped: '{name}',
-    paceRunOut: '{window}：比匀速快 {delta} 个点，约 {time} 用完',
-    paceBehind: '{window}：比匀速慢 {delta} 个点，重置前用不完',
-    paceSteady: '{window}：接近匀速，重置前用不完',
-    paceEarly: '{window}：窗口刚开始，暂不预测',
-    paceExhausted: '{window}：已用完，{time} 恢复',
-    paceResetPending: '{window}：已过重置时间，等待新数据',
-    paceUnknown: '{window}：没有重置时间，无法判断节奏',
-    paceAheadBadge: '偏快 {delta}',
-    paceAheadShort: '节奏偏快',
-    trendAxisStart: '24 小时前',
-    trendAxisNow: '现在',
-    trendPaceLegend: '匀速',
-    trendUsed: '{label} {value}%',
-    trendReadout: '{time} 已用：{values}',
-    trendLabel: '近 24 小时已用额度曲线',
-    trendToggle: '额度曲线',
-    serviceLevel_maintenance: '维护中',
-    serviceLevel_minor: '性能下降',
-    serviceLevel_major: '部分故障',
+    notStartedHint: '发第一条消息后开始计时',
+    exhausted: '已用完',
+    noQuotaTitle: '按量计费',
+    balanceTitle: '账户余额',
+    todayTokens: '今天',
+    recent7d: '近 7 天',
+    recent30d: '近 30 天',
+    recent1y: '近 1 年',
+    lastWeek: '上周',
+    thisMonthToDate: '{m} 月（到今天）',
+    tabQuota: '额度',
+    tab7d: '7 天',
+    tab30d: '30 天',
+    tab1y: '1 年',
+    tabRecap: '周报',
+    barUnit: '柱顶单位 {u}',
+    todayShort: '今天',
+    weekShort: '本周',
+    otherShort: '其余',
+    otherModels: '其余 {n} 个',
+    noUsage: '暂无用量',
+    noDataDay: '这一天没有用量',
+    noDataMonth: '这个月没有用量',
+    less: '少',
+    more: '多',
+    busiestDay: '用得最多',
+    activeDays: '有用量',
+    longestStreak: '最长连续',
+    daysCount: '{n} 天',
+    activeDaysRatio: '{n}/{total} 天',
+    activeDaysShort: '{n} 天有用量',
+    busiestWeekLine: '最高一周 {range} · {total}',
+    hitSummary: '命中 {hit}',
+    sessionsShort: '{n} 个会话',
+    fullRecap: '完整周报',
+    recapBusiest: '最忙',
+    recapPeak: '高峰',
+    recapModel: '型号',
+    recapProject: '项目',
+    recapLow: '周额度最低',
+    recapLowVal: '剩 {left}%',
+    vsPace: '周额度和匀速比',
+    aheadPace: '多剩 {n}',
+    behindPace: '少剩 {n}',
+    pointsUnit: '个点',
+    atThisPace: '照这个速度',
+    wontRunOut: '重置前用不完',
+    runOutOn: '{date} 用完',
+    runOutSoon: '照这样 {t}后用完',
+    weekRunOutSoon: '{t}后用完',
+    weekExhaustedBack: '{time} 恢复',
+    justStarted: '窗口刚开始',
+    quotaNeedHistory: '刚开窗，再等几分钟看趋势',
+    every5hWindow: '每个 5 小时窗口',
+    nowLabel: '现在',
+    resetAxis: '{date} 重置',
+    resetIn: '{t}后重置',
+    resetAt: '{date} {weekday} {time} 重置',
+    resetAtShort: '{date} {time} 重置',
+    resetToday: '今天 {time} 重置',
+    resetTomorrow: '明天 {time} 重置',
+    remainingShort: '剩 {n}%',
+    inTime: '{t}后',
+    nowShort: '现在',
+
+    // 离线与特殊情况提示条
+    offlineBanner: '连不上 Mac，显示 {time} 的数',
+    offlineBannerNoTime: '连不上 Mac',
+    staleBanner: '额度暂时没读到，显示 {time} 的数',
+    heldBanner: 'Antigravity 没开，显示 {time} 的数',
+    authExpiredBanner: 'Claude 登录已过期，请在电脑端重新登录',
+    serviceIssueBanner: '{name} 官方服务异常：{desc}',
+    serviceIssueNoDetail: '{name} 官方服务{level}',
+    serviceLevel_minor: '局部异常',
+    serviceLevel_major: '大范围故障',
     serviceLevel_critical: '严重故障',
-    serviceStatusLine: '{name} 官方状态：{level}'
+    serviceLevel_maintenance: '维护中',
+    statusPageShort: '状态页',
+    scanningBanner: '正在扫描本机日志（{done}/{total}）',
+    firstScanHint: '首次启动正在整理本机记录，几秒后自动更新',
+    noQuotaAvailableBanner: '当前还没有读到额度数据',
+    loadingShort: '正在读取…',
+    loadingQuotaHint: '正在获取额度数据，稍后自动更新',
+    loadingActivityHint: '正在读取本机用量日志…',
+    activityErrorTitle: '没读到本机用量',
+    balanceToppedUp: '充值 {v}',
+    balanceGranted: '赠金 {v}',
+    statusPaused: '已暂停',
+    statusUnavailable: '暂不可用',
+    statusPending: '待生效',
+    noExpiryShort: '无到期日',
+    fiveHourScoped: '5 小时额度 · {scope}',
+
+    // 明细页
+    quotaDetailTitle: '额度明细',
+    planPrefix: '套餐 {plan}',
+    colTotal: '总量',
+    colIo: '读写',
+    colHit: '命中',
+    colSession: '会话',
+    colEstCost: '折算费用',
+    row5h: '5 小时',
+    rowWeek: '本周',
+    whereWeekWent: '这周的额度去了哪',
+    fromWhichSurface: '从哪个入口用的',
+    pctOfWeek: '占周额度',
+    byHour: '按小时',
+    peakRange: '高峰 {a}–{b} 点',
+    byModel: '按型号',
+    byProject: '按项目',
+    normalChatsNote: '普通对话 {n} 个，OpenAI 不提供用量。',
+    priceEstimateNote: '费用按 {date} 的公开牌价估算，订阅已经包含，不会另外扣。',
+    recapFootnote: '只算本机日志，周一到周日。额度最低点只看应用开着时的记录。',
+    mobileReadOnlyFoot: '{time} 从 Mac 读到 · Glaudex {version} · 只读',
+    monthLabel: '{m} 月',
+    prevDay: '前一天',
+    nextDay: '后一天',
+    prevMonth: '前一月',
+    nextMonth: '后一月',
+    vsPrevWeekMore: '比前一周多 {n}%',
+    vsPrevWeekLess: '比前一周少 {n}%',
+    chatCowork: '对话 · Cowork',
+    claudeCode: 'Claude Code',
+
+    // 重置页（只读）
+    resetCountdown5h: '5 小时额度还有',
+    resetCountdownWeek: '周额度还有',
+    resetCardsHead: '重置卡',
+    cardsUnit: '张',
+    earliestExpire: '最早 {date} 到期',
+    noResetCardsShort: '暂无重置卡',
+    noAutoResetTitle: '额度窗口',
+    noAutoResetWord: '没有',
+    noAutoResetHint: '{name} 没有会自动重置的额度',
+    addOnMac: '在 Mac 上添加',
+    officialResetFull: '完全重置',
+    officialReset5h: '5 小时重置',
+    officialResetWeek: '一周重置',
+    manualRecord: '手动记录',
+    cardExpireIn: '{date} 到期 · 还有 {t}',
+    cardExpired: '{date} 已过期',
+    withheldClaude: '官方接口没把重置卡给到 Glaudex，这里只列你手动记的。',
+    withheldGoogle: 'Google 还没开放重置卡接口，这里只列你手动记的。',
+    upcomingHead: '接下来',
+    officialUsagePage: '官方用量页',
+    cardExpireEvent: '{n} 张重置卡到期',
+    fiveHourQuotaName: '5 小时额度',
+    weekQuotaName: '周额度',
+    weekQuotaScoped: '周额度 · {scope}',
+    dayUnit: '天',
+    hourUnit: '时',
+    minUnit: '分',
+
+    // 雷达页
+    goalSmart: '最聪明',
+    goalValue: '最划算',
+    goalFast: '最快',
+    quotaWorth: '额度折算',
+    perTaskMeta: '每题 {cost} · {time}',
+    costVsScore: '费用和分数',
+    topLeftBest: '越靠左上越好',
+    allModelsBtn: '全部型号',
+    recommendLine: '125 分以上才推荐',
+    byTaskBtn: '四题得分',
+    detailBtn: '明细',
+    tryCheaper: '换成 <b>{effort}</b>，只低 {pts} 分，费用省 {pct}%',
+    noCheaperHint: '同型号里没有更省又差不多的档位',
+    scoreTab: '分数',
+    costTab: '费用',
+    timeTab: '耗时',
+    matrixHintScore: '满分 150，越醒目分越高',
+    matrixHintCost: '每题平均费用（美元），越醒目越省',
+    matrixHintTime: '每题平均耗时（分钟），越醒目越快',
+    showOlderModels: '再看 {n} 个旧型号',
+    hideOlderModels: '收起旧型号',
+    openRadarSite: '打开 Codex Radar（第三方评测）',
+    totalScore: '总分',
+    costPerTask: '每题费用',
+    timePerTask: '每题耗时',
+    fourTasksHead: '四道题',
+    taskCombined: '秦始皇',
+    taskPompeii: '庞贝',
+    taskPelican: '鹈鹕',
+    taskCandy: '糖果',
+    radarBatchNote: '雷达站 {date} 批次，每档只测 4 题，差几分不算数。费用按 API 价估算，不是订阅实扣。',
+    worthTitle: '一周额度折合多少 API 费用',
+    worthNote: '方块面积就是金额。{date} 的估算，Plus 和 5x Pro 按 20x Pro 推算。',
+    todayModelsHead: '今天各型号',
+    radarStaleBanner: '雷达分数停在 {date}，不是最新的',
+    radarPartialBanner: '这一批判完了 {n}/{total} 档，其余先不列',
+    radarDropBanner: '{model} 下降 {delta} 分，请留意',
+    radarErrBanner: '雷达暂时没读到，显示上次的分数',
+    radarNoDataTitle: '雷达暂时没有数据',
+    radarNoDataBody: '雷达站下线或停更了，恢复后会自动接上。用量和额度不受影响。',
+    openRadarShort: '打开雷达站',
+    cent1: '1 美分',
+    cent10: '10 美分',
+    dollar1: '1 美元',
+    minUnitFull: '分钟',
+    secUnitFull: '秒',
+    hourUnitFull: '小时',
+    weekdays: ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
   },
   'en-US': {
+    appTitle: 'Glaudex',
+    providerNav: 'Providers',
+    viewNav: 'Views',
     connecting: 'Connecting to Mac',
-    live: 'Mac online · Live sync',
+    live: 'Mac online · Live',
     offline: 'Mac offline',
-    cloudConnecting: 'Reading encrypted snapshot',
+    cloudConnecting: 'Loading encrypted snapshot',
     cloudLive: 'Encrypted sync · {time}',
     cloudOffline: 'Cloud unavailable · Last {time}',
-    cloudReadOnly: 'End-to-end encrypted · Read only',
+    cloudMacStale: 'Mac paused · Last {time}',
+    keyInvalid: 'Access key invalid',
+    unauthorized: 'Access key is invalid. Copy a fresh link from Mac settings.',
+    refreshing: 'Refreshing from Mac',
+    refreshFailed: 'Refresh failed',
     pairingKicker: 'End-to-end encrypted',
-    pairingTitle: 'Connect usage dashboard',
-    pairingCopy: 'Scan the QR code in Mac settings or enter the recovery code.',
+    pairingTitle: 'Connect Usage Panel',
+    pairingCopy: 'Scan the QR code in Mac settings, or paste your recovery code.',
     pairingInput: 'Recovery code',
     pairingSubmit: 'Connect',
-    pairingNote: 'The key stays in this browser only',
-    pairingInvalid: 'Invalid recovery code. Copy a new one from the Mac.',
-    pairingMemoryOnly: 'Pairing is temporary. Scan again after closing this browser.',
-    pairingFailed: 'Unable to connect. Try again shortly.',
-    unpair: 'Unpair this device',
-    unpairFailed: 'Could not remove pairing. Clear this site’s data in your browser settings.',
-    unpairConfirm: 'You will need to scan the QR code again. Continue?',
-    usage: 'Usage',
-    radar: 'Radar',
-    viewReset: 'Resets',
-    resetCardsTitle: 'Reset credits',
-    manualCreditTitle: 'Manual credits',
-    manualCreditCount: '{n} reset credits',
-    manualCreditTotal: '{n} active',
-    resetCardsWithheld: 'Not provided',
-    resetWindowWeekAll: 'Weekly · All models',
-    resetUsageLine: '{left}% left · {used}% used',
-    todayAt: 'Today {time}',
-    tomorrowAt: 'Tomorrow {time}',
+    pairingNote: 'Key stays only in this browser',
+    pairingInvalid: 'Invalid recovery code. Copy it again from Mac.',
+    pairingMemoryOnly: 'Browser storage unavailable; rescan after closing.',
+    pairingFailed: 'Connection failed. Try again later.',
+    unpair: 'Unpair device',
+    unpairFailed: 'Could not clear pairing. Clear site data in browser settings.',
+    unpairConfirm: 'Unpair this device? You will need to scan the QR code again.',
+
+    navUsage: 'Usage',
+    navReset: 'Reset',
+    navRadar: 'Radar',
+    refresh: 'Refresh',
+    close: 'Close',
+    retry: 'Retry',
+    details: 'Details',
+    fiveHourLeft: '5-hour left',
+    weekLeft: 'Weekly left',
+    unlimited: 'Unlimited',
+    codexNo5hLimit: 'Codex removed 5-hour limit',
     notStarted: 'Not started',
-    noneShort: '—',
-    sourceCodexOfficial: 'Codex official',
-    sourceAntigravityOfficial: 'Antigravity official',
-    usageTitle: '{name} quota',
-    tokenTitle: 'Token activity',
-    appTitle: 'AI Usage',
-    providerNav: 'Providers',
-    viewNav: 'View',
-    keyInvalid: 'Access key no longer valid',
-    iqTitle: "Today's IQ",
-    radarTitle: 'Quota radar',
-    radarSubtabIntelligence: 'Intelligence',
-    radarSubtabQuota: 'Quota',
-    recommendedModel: 'Recommended model',
-    recommendedMeta: 'IQ {score} · Reasoning {reasoning}',
-    recommendedWaiting: 'Waiting for model samples',
-    degradationAlert: 'Degradation alert',
-    degradationMonitoring: 'Collecting samples',
-    degradationStable: 'Stable',
-    degradationWatch: '{model} down {delta} IQ',
-    degradationWarning: '{model} down {delta} IQ — watch closely',
-    iqModelsTitle: 'Model IQ',
-    iqSortIq: 'IQ',
-    iqSortValue: 'Value',
-    iqSortSpeed: 'Speed',
-    iqMetricReasoning: 'Reasoning',
-    iqMetricCost: 'Avg. cost',
-    iqMetricTime: 'Avg. time',
-    iqMetricSamples: 'Samples',
-    metricPending: 'Pending',
-    secondsShort: 's',
-    minutesShort: 'm',
-    hoursShort: 'h',
-    expandModels: 'Show {n} more models',
-    collapseModels: 'Show fewer models',
-    modelGroupSol: 'Sol',
-    modelGroupAstra: 'Astra',
-    latestModels: 'Latest: {models}',
-    onlyLatestModels: 'Latest only',
-    allModels: 'All models',
-    iqMetricGraded: 'Graded runs',
-    sourceDetails: 'Filters & data notes',
-    quotaDetails: 'Usage details',
-    metricCoverage: 'Coverage',
-    radarAttention: 'Data needs attention · expand data notes',
-    radarFourNotice: 'Codex Radar four-task leaderboard, {date} round, out of 150 (Qin Shi Huang 60, Pompeii 45, Pelican 22.5, Candy 22.5). Cost and time are per-task averages; costs are API-equivalent estimates, not subscription charges.',
-    radarFourPartial: '{n}/{total} selections have all four tasks graded; the rest have no total yet.',
-    radarFourPartialShort: '{n}/{total} selections graded',
-    iqTaskCombined: 'Qin Shi Huang',
-    iqTaskPompeii: 'Pompeii',
-    iqTaskPelican: 'Pelican',
-    iqTaskCandy: 'Candy',
-    radarPartialShort: '{n}/{total} selections loaded',
-    radarCoverage: '{n}/{total} tasks covered',
-    radarReadAt: 'Read {t}',
-    radarBenchNotice: 'Current RadarBench score, out of 150. Graded counts are cumulative, not 24h samples.',
-    radarPartialRead: 'Read {n}/{total} selections; others keep cached values or await the next read.',
-    radarCostEvidence: 'Mean API-equivalent cost; {n}/{total} samples have cost evidence. Missing values are not zero; not subscription charges.',
-    radarSourceStale: 'Measurements last updated {date}. Historical scores, not current live IQ.',
-    radarLatestPending: 'No measured IQ for the latest models yet. Select All models for historical measurements.',
-    modelGroupTerra: 'Terra',
-    modelGroupLuna: 'Luna',
-    modelGroupOther: 'Other',
-    noIqData: 'No IQ data',
-    passedRatio: '{p}/{t} passed',
-    modelUsageTitle: 'Model usage',
-    modelUsagePeriod: 'Latest sample day',
-    modelUsageModel: 'Model',
-    modelUsageTokens: 'Tokens',
-    modelUsageShare: 'Share',
-    modelUsageEstimate: 'Est. cost',
-    modelUsageTotal: '{v} in the latest day',
-    modelUsageNoActivity: 'No token activity',
-    modelUsageEstimatedTotal: 'Est. {v}',
-    modelUsageAvgCost: 'Avg {v}',
-    modelUsageSampleCount: '{n} samples',
-    modelUsageUnavailable: 'Benchmark pending',
-    noQuotaRadar: 'No quota radar data',
-    statusAvailable: 'Available',
-    statusRedeemed: 'Used',
-    statusExpired: 'Expired',
-    statusUnknown: 'Unknown',
-    expiresAt: 'Expires {t}',
-    noExpiry: 'No expiry',
-    creditsAvailable: '{n} reset credits available',
-    noResetCards: 'No reset credit data',
-    sourceClaudeOfficial: 'Claude official',
-    statusPending: 'Usable at limit',
+    notStartedHint: 'Timer starts on your first message',
+    exhausted: 'Used up',
+    noQuotaTitle: 'Pay as you go',
+    balanceTitle: 'Balance',
+    todayTokens: 'Today',
+    recent7d: 'Last 7 days',
+    recent30d: 'Last 30 days',
+    recent1y: 'Last year',
+    lastWeek: 'Last week',
+    thisMonthToDate: '{monthEn} (to date)',
+    tabQuota: 'Quota',
+    tab7d: '7 days',
+    tab30d: '30 days',
+    tab1y: '1 year',
+    tabRecap: 'Weekly',
+    barUnit: 'Top labels in {u}',
+    todayShort: 'Today',
+    weekShort: 'Week',
+    otherShort: 'Other',
+    otherModels: '{n} more',
+    noUsage: 'No usage',
+    noDataDay: 'No usage on this day',
+    noDataMonth: 'No usage in this month',
+    less: 'Less',
+    more: 'More',
+    busiestDay: 'Busiest day',
+    activeDays: 'Active',
+    longestStreak: 'Longest streak',
+    daysCount: '{n} days',
+    activeDaysRatio: '{n}/{total} days',
+    activeDaysShort: '{n} active days',
+    busiestWeekLine: 'Peak week {range} · {total}',
+    hitSummary: 'Hits {hit}',
+    sessionsShort: '{n} sessions',
+    fullRecap: 'Full report',
+    recapBusiest: 'Busiest',
+    recapPeak: 'Peak',
+    recapModel: 'Top model',
+    recapProject: 'Project',
+    recapLow: 'Weekly low',
+    recapLowVal: '{left}% left',
+    vsPace: 'Vs. steady pace',
+    aheadPace: '+{n}',
+    behindPace: '−{n}',
+    pointsUnit: ' pts',
+    atThisPace: 'At this pace',
+    wontRunOut: 'Lasts to reset',
+    runOutOn: 'Empty {date}',
+    runOutSoon: 'Empty in {t}',
+    weekRunOutSoon: 'Empty in {t}',
+    weekExhaustedBack: 'Back {time}',
+    justStarted: 'Window just started',
+    quotaNeedHistory: 'Just started, waiting for samples',
+    every5hWindow: 'Each 5h window',
+    nowLabel: 'Now',
+    resetAxis: 'Resets {date}',
+    resetIn: 'Resets in {t}',
+    resetAt: 'Resets {date} {weekday} {time}',
+    resetAtShort: 'Resets {date} {time}',
+    resetToday: 'Resets today {time}',
+    resetTomorrow: 'Resets tomorrow {time}',
+    remainingShort: '{n}% left',
+    inTime: 'in {t}',
+    nowShort: 'now',
+
+    offlineBanner: 'Can’t reach Mac · showing {time}',
+    offlineBannerNoTime: 'Can’t reach Mac',
+    staleBanner: 'Quota unreachable · showing {time}',
+    heldBanner: 'Antigravity closed · showing {time}',
+    authExpiredBanner: 'Claude sign-in expired · re-sign on Mac',
+    serviceIssueBanner: '{name} service issue: {desc}',
+    serviceIssueNoDetail: '{name} status: {level}',
+    serviceLevel_minor: 'degraded',
+    serviceLevel_major: 'major outage',
+    serviceLevel_critical: 'critical outage',
+    serviceLevel_maintenance: 'maintenance',
+    statusPageShort: 'Status',
+    scanningBanner: 'Scanning local logs ({done}/{total})',
+    firstScanHint: 'Indexing local logs, updating shortly',
+    noQuotaAvailableBanner: 'Waiting for quota data',
+    loadingShort: 'Loading…',
+    loadingQuotaHint: 'Fetching quota data, updating shortly',
+    loadingActivityHint: 'Reading local usage logs…',
+    activityErrorTitle: 'Could not read local usage',
+    balanceToppedUp: 'Top-up {v}',
+    balanceGranted: 'Bonus {v}',
     statusPaused: 'Paused',
-    resetsLeft: '{left}/{total} left',
-    resetCardFallback: 'Limit reset',
-    resetKindSession: '5-hour reset',
-    resetKindWeekly: 'Weekly reset',
-    resetKindFull: 'Full reset',
-    resetWithheld: 'The official API does not return reset credits to this app. Run /limit-reset in Claude Code to view them.',
-    resetNotReleasedShort: 'Not open yet',
-    resetNotReleased: 'Google has not opened its reset credit API yet. Reset credits will show here once it does.',
-    updated: 'Updated {time}',
-    remaining: '{label} left',
-    label5h: '5 hours',
-    labelWeek: 'One week',
-    providerPrimary: 'All',
-    switchQuotaGroupTip: 'Tap to switch to {next}',
-    noReset: 'No reset time',
-    staleFooter: 'Not read this time · showing {time}',
-    staleFooterNoTime: 'Not read this time · showing last value',
-    today: 'Today',
-    total: 'Last 30 days',
-    totalWeek: 'Last 7 days',
-    io: 'I/O {value}',
-    cacheHit: 'Cache hit {value}',
-    cacheHitHint: 'Cached input as a share of all input; green at 97% and above, yellow at 93–97%, red below 93%',
-    windowUsage5h: '5h Token',
-    windowUsageWeek: 'Week Token',
-    totalShort: 'Total {value}',
-    cacheHitShort: 'Hit {value}',
-    sessions: '{count} sessions',
-    cost: 'Approx. {value}',
-    noData: 'No data yet',
-    passed: '{passed}/{tasks} passed',
-    readOnly: 'Secure read-only link',
-    refreshing: 'Refreshing data on Mac',
-    refreshFailed: 'Refresh request failed',
-    unauthorized: 'Invalid access key. Copy a new link from the Mac app.',
-    sourceCodex: 'Codex Radar',
-    sourceClaude: 'Claude Radar',
-    measured: 'Measured',
-    sharedUsed: 'Shared use',
-    reset: 'Reset',
-    tier: 'Tier',
-    unavailable: 'Unavailable',
-    todayUsed: 'Today used',
-    windowUsed: '30-day used',
-    weekUsed: '7-day used',
-    modelUnknown: 'unknown model',
-    tokenRangeAria: 'Token activity range',
-    tokenRangeWeek: '7d',
-    tokenRangeMonth: '30d',
-    tokenWeekAria: 'Daily usage for the last 7 days, colored by model',
-    resetSoon: 'Resetting soon',
-    resetInDH: 'Resets in {d}d {h}h',
-    resetInD: 'Resets in {d}d',
-    resetInHM: 'Resets in {h}h {m}m',
-    resetInH: 'Resets in {h}h',
-    resetInM: 'Resets in {m}m',
-    resetTime: 'Resets at',
-    scopedResetTime: '{name} resets at',
-    inactiveFooter: 'Timer starts after first use',
-    unlimitedBadge: 'Unlimited',
-    unlimitedFooter: 'No 5-hour limit',
-    radarPaused: 'Radar source unavailable',
-    radarPausedHint: 'The radar site no longer publishes data. Quota and reset times come from the official API and are unaffected.',
-    resetPassed: 'Reset',
-    dataAsOf: 'Data as of {time}',
-    cloudMacStale: 'Mac not syncing · Last {time}',
-    windowName5h: '5h',
-    windowNameWeek: 'Weekly',
-    windowNameScoped: '{name}',
-    paceRunOut: '{window}: {delta} pts ahead, runs out ~{time}',
-    paceBehind: '{window}: {delta} pts under pace, lasts until reset',
-    paceSteady: '{window}: near even pace, lasts until reset',
-    paceEarly: '{window}: window just started, no projection yet',
-    paceExhausted: '{window}: used up, back at {time}',
-    paceResetPending: '{window}: reset passed, waiting for fresh data',
-    paceUnknown: '{window}: no reset time, pace unknown',
-    paceAheadBadge: '+{delta} pts',
-    paceAheadShort: 'Running fast',
-    trendAxisStart: '24h ago',
-    trendAxisNow: 'Now',
-    trendPaceLegend: 'Even pace',
-    trendUsed: '{label} {value}%',
-    trendReadout: '{time} used: {values}',
-    trendLabel: 'Quota used over the last 24 hours',
-    trendToggle: 'Quota curve',
-    serviceLevel_maintenance: 'Maintenance',
-    serviceLevel_minor: 'Degraded',
-    serviceLevel_major: 'Partial outage',
-    serviceLevel_critical: 'Major outage',
-    serviceStatusLine: '{name} status: {level}'
+    statusUnavailable: 'Unavailable',
+    statusPending: 'Pending',
+    noExpiryShort: 'No expiry',
+    fiveHourScoped: '5-hour · {scope}',
+
+    quotaDetailTitle: 'Quota details',
+    planPrefix: 'Plan {plan}',
+    colTotal: 'Total',
+    colIo: 'I/O',
+    colHit: 'Hit',
+    colSession: 'Sessions',
+    colEstCost: 'Est. cost',
+    row5h: '5-hour',
+    rowWeek: 'This week',
+    whereWeekWent: 'Where this week’s quota went',
+    fromWhichSurface: 'By surface',
+    pctOfWeek: 'of week',
+    byHour: 'By hour',
+    peakRange: 'peak {a}–{b}h',
+    byModel: 'By model',
+    byProject: 'By project',
+    normalChatsNote: '{n} regular chats (OpenAI doesn’t report tokens).',
+    priceEstimateNote: 'Estimated from {date} public API pricing; included in your plan.',
+    recapFootnote: 'Local logs only, Mon–Sun. Weekly low only tracks while app runs.',
+    mobileReadOnlyFoot: 'Read from Mac at {time} · Glaudex {version} · read-only',
+    monthLabel: '{monthEn}',
+    prevDay: 'Previous day',
+    nextDay: 'Next day',
+    prevMonth: 'Previous month',
+    nextMonth: 'Next month',
+    vsPrevWeekMore: '+{n}% vs. prior week',
+    vsPrevWeekLess: '−{n}% vs. prior week',
+    chatCowork: 'Chats · Cowork',
+    claudeCode: 'Claude Code',
+
+    resetCountdown5h: '5-hour resets in',
+    resetCountdownWeek: 'Weekly resets in',
+    resetCardsHead: 'Reset cards',
+    cardsUnit: '',
+    earliestExpire: 'Next exp {date}',
+    noResetCardsShort: 'No reset cards',
+    noAutoResetTitle: 'Quota window',
+    noAutoResetWord: 'None',
+    noAutoResetHint: '{name} has no auto-resetting quota',
+    addOnMac: 'Add on Mac',
+    officialResetFull: 'Full reset',
+    officialReset5h: '5-hour reset',
+    officialResetWeek: 'Weekly reset',
+    manualRecord: 'Manual note',
+    cardExpireIn: 'Exp {date} · {t} left',
+    cardExpired: 'Expired {date}',
+    withheldClaude: 'Claude doesn’t expose reset cards to Glaudex; manual notes only.',
+    withheldGoogle: 'Google hasn’t opened reset cards yet; manual notes only.',
+    upcomingHead: 'Upcoming',
+    officialUsagePage: 'Official usage',
+    cardExpireEvent: '{n} reset card(s) expire',
+    fiveHourQuotaName: '5-hour quota',
+    weekQuotaName: 'Weekly quota',
+    weekQuotaScoped: 'Weekly · {scope}',
+    dayUnit: 'd',
+    hourUnit: 'h',
+    minUnit: 'm',
+
+    goalSmart: 'Smartest',
+    goalValue: 'Best value',
+    goalFast: 'Fastest',
+    quotaWorth: 'Quota value',
+    perTaskMeta: '{cost} · {time} per task',
+    costVsScore: 'Cost vs. score',
+    topLeftBest: 'top left is best',
+    allModelsBtn: 'All models',
+    recommendLine: 'Recommended: 125+',
+    byTaskBtn: 'By task',
+    detailBtn: 'Details',
+    tryCheaper: 'Try <b>{effort}</b>: {pts} pts lower, {pct}% cheaper',
+    noCheaperHint: 'No cheaper tier with similar score',
+    scoreTab: 'Score',
+    costTab: 'Cost',
+    timeTab: 'Time',
+    matrixHintScore: 'Out of 150, brighter is higher',
+    matrixHintCost: 'Avg USD per task, brighter is cheaper',
+    matrixHintTime: 'Avg minutes per task, brighter is faster',
+    showOlderModels: 'Show {n} older',
+    hideOlderModels: 'Hide older',
+    openRadarSite: 'Open Codex Radar (third-party)',
+    totalScore: 'Score',
+    costPerTask: 'Cost / task',
+    timePerTask: 'Time / task',
+    fourTasksHead: 'Four tasks',
+    taskCombined: 'Qin',
+    taskPompeii: 'Pompeii',
+    taskPelican: 'Pelican',
+    taskCandy: 'Candy',
+    radarBatchNote: 'Radar {date} batch, 4 tasks per tier; small gaps are noise. API estimate, not billed.',
+    worthTitle: 'Weekly quota API value',
+    worthNote: 'Square area = value. {date} estimate; Plus & 5x scaled from 20x Pro.',
+    todayModelsHead: 'Today by model',
+    radarStaleBanner: 'Radar scores stopped on {date}',
+    radarPartialBanner: 'Graded {n}/{total} tiers; rest omitted',
+    radarDropBanner: '{model} dropped {delta} pts',
+    radarErrBanner: 'Radar unreachable · showing last scores',
+    radarNoDataTitle: 'Radar temporarily unavailable',
+    radarNoDataBody: 'Codex Radar is offline or paused. Usage and quotas are unaffected.',
+    openRadarShort: 'Open Radar',
+    cent1: '1¢',
+    cent10: '10¢',
+    dollar1: '$1',
+    minUnitFull: 'min',
+    secUnitFull: 's',
+    hourUnitFull: 'h',
+    weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
   },
   'ja-JP': {
-    connecting: 'Mac に接続中',
-    live: 'Mac オンライン · ライブ同期',
-    offline: 'Mac オフライン',
-    cloudConnecting: '暗号化スナップショットを取得中',
-    cloudLive: '暗号化同期 · {time}',
-    cloudOffline: 'クラウド接続不可 · 最終 {time}',
-    cloudReadOnly: 'エンドツーエンド暗号化 · 読み取り専用',
-    pairingKicker: 'エンドツーエンド暗号化',
-    pairingTitle: '使用量パネルを接続',
-    pairingCopy: 'Mac設定のQRコードを読み取るか、復旧コードを入力してください。',
-    pairingInput: '復旧コード',
-    pairingSubmit: '接続',
-    pairingNote: 'キーはこのブラウザ内だけに保存されます',
-    pairingInvalid: '復旧コードが無効です。Macから再度コピーしてください。',
-    pairingMemoryOnly: 'ペアリングを保存できません。次回は再度スキャンしてください。',
-    pairingFailed: '接続できません。しばらくしてから再試行してください。',
-    unpair: 'この端末の連携を解除',
-    unpairFailed: 'ペアリングを解除できません。ブラウザでこのサイトのデータを消去してください。',
-    unpairConfirm: '再度QRコードの読み取りが必要になります。続行しますか？',
-    usage: '使用量',
-    radar: 'レーダー',
-    viewReset: 'リセット',
-    resetCardsTitle: 'リセットカード',
-    manualCreditTitle: '手動登録',
-    manualCreditCount: 'リセットカード {n} 枚',
-    manualCreditTotal: '有効 {n} 枚',
-    resetCardsWithheld: '提供なし',
-    resetWindowWeekAll: '週間 · 全モデル',
-    resetUsageLine: '残り {left}% · 使用 {used}%',
-    todayAt: '今日 {time}',
-    tomorrowAt: '明日 {time}',
-    notStarted: '未開始',
-    noneShort: 'なし',
-    sourceCodexOfficial: 'Codex 公式',
-    sourceAntigravityOfficial: 'Antigravity 公式',
-    usageTitle: '{name} クォータ',
-    tokenTitle: 'トークン活動',
-    appTitle: 'AI 使用量',
-    providerNav: 'プロバイダ',
+    appTitle: 'Glaudex',
+    providerNav: 'プラットフォーム',
     viewNav: '表示',
+    connecting: 'Mac に接続中',
+    live: 'Mac 接続中 · ライブ',
+    offline: 'Mac オフライン',
+    cloudConnecting: '暗号化スナップショット読込中',
+    cloudLive: '暗号化同期 · {time}',
+    cloudOffline: 'クラウド未接続 · 前回 {time}',
+    cloudMacStale: 'Mac 停止中 · 前回 {time}',
     keyInvalid: 'アクセスキーが無効です',
-    iqTitle: '今日の IQ',
-    radarTitle: 'クォータレーダー',
-    radarSubtabIntelligence: '知能',
-    radarSubtabQuota: 'クォータ',
-    recommendedModel: 'おすすめモデル',
-    recommendedMeta: 'IQ {score} · 推論強度 {reasoning}',
-    recommendedWaiting: 'モデルサンプル待ち',
-    degradationAlert: '性能低下アラート',
-    degradationMonitoring: 'サンプル収集中',
-    degradationStable: '安定',
-    degradationWatch: '{model} は IQ {delta} 低下',
-    degradationWarning: '{model} は IQ {delta} 低下。要確認',
-    iqModelsTitle: 'モデル IQ',
-    iqSortIq: 'IQ',
-    iqSortValue: 'コスパ',
-    iqSortSpeed: '速度',
-    iqMetricReasoning: '推論',
-    iqMetricCost: '平均コスト',
-    iqMetricTime: '平均時間',
-    iqMetricSamples: 'サンプル',
-    metricPending: '収集中',
-    secondsShort: '秒',
-    minutesShort: '分',
-    hoursShort: '時間',
-    expandModels: '残り {n} モデルを表示',
-    collapseModels: '折りたたむ',
-    modelGroupSol: 'Sol',
-    modelGroupAstra: 'Astra',
-    latestModels: '最新：{models}',
-    onlyLatestModels: '最新のみ',
-    allModels: '全モデル',
-    iqMetricGraded: '累計採点数',
-    sourceDetails: '絞り込みとデータについて',
-    quotaDetails: '使用内訳',
-    metricCoverage: '測定範囲',
-    radarAttention: 'データに注意・詳細をご確認ください',
-    radarFourNotice: '原サイトの4問テスト正式ランキング（{date}実施、150点満点：始皇帝60・ポンペイ45・ペリカン22.5・キャンディ22.5）。費用と時間は1問あたりの平均で、費用はAPI換算の推定です（実際のサブスク課金ではありません）。',
-    radarFourPartial: '{n}/{total}設定は4問とも採点済み。残りは未採点の問題があり、合計点はまだありません。',
-    radarFourPartialShort: '{n}/{total}設定を採点済み',
-    iqTaskCombined: '始皇帝',
-    iqTaskPompeii: 'ポンペイ',
-    iqTaskPelican: 'ペリカン',
-    iqTaskCandy: 'キャンディ',
-    radarPartialShort: '{n}/{total} 段階を取得済み',
-    radarCoverage: '{n}/{total}問をカバー',
-    radarReadAt: '取得 {t}',
-    radarBenchNotice: '原サイトの現在のレーダースコア（150点満点）。採点数は累計で24時間サンプルではありません。',
-    radarPartialRead: '今回{n}/{total}設定を取得。他はキャッシュを保持するか次回取得を待機。',
-    radarCostEvidence: '平均API換算費用。既知サンプル{n}/{total}。欠損はゼロ扱いせず、実際のサブスク課金ではありません。',
-    radarSourceStale: '測定更新は{date}までです。過去の実測値であり、現在のIQではありません。',
-    radarLatestPending: '最新モデルの実測IQは未公開です。「全モデル」で過去の実測値を表示できます。',
-    modelGroupTerra: 'Terra',
-    modelGroupLuna: 'Luna',
-    modelGroupOther: 'その他',
-    noIqData: 'IQ データがありません',
-    passedRatio: '{p}/{t} 合格',
-    modelUsageTitle: 'モデル消費',
-    modelUsagePeriod: '最新サンプル日',
-    modelUsageModel: 'モデル',
-    modelUsageTokens: 'Token',
-    modelUsageShare: '割合',
-    modelUsageEstimate: '推定コスト',
-    modelUsageTotal: '最新日の合計 {v}',
-    modelUsageNoActivity: 'トークン活動なし',
-    modelUsageEstimatedTotal: '推定 {v}',
-    modelUsageAvgCost: '平均 {v}',
-    modelUsageSampleCount: '{n} サンプル',
-    modelUsageUnavailable: 'ベンチマーク待ち',
-    noQuotaRadar: 'クォータレーダーのデータがありません',
-    statusAvailable: '利用可',
-    statusRedeemed: '使用済み',
-    statusExpired: '期限切れ',
-    statusUnknown: '不明',
-    expiresAt: '期限 {t}',
-    noExpiry: '期限情報なし',
-    creditsAvailable: '利用可能なリセットカード {n} 枚',
-    noResetCards: 'リセットカードのデータがありません',
-    sourceClaudeOfficial: 'Claude 公式',
-    statusPending: '上限到達後に利用可',
-    statusPaused: '一時停止中',
-    resetsLeft: '残り {left}/{total} 回',
-    resetCardFallback: '使用枠リセット',
-    resetKindSession: '5時間リセット',
-    resetKindWeekly: '週間リセット',
-    resetKindFull: 'フルリセット',
-    resetWithheld: '公式 API はこのアプリにリセットカードを返しません。Claude Code で /limit-reset を実行して確認できます。',
-    resetNotReleasedShort: '未公開',
-    resetNotReleased: 'Google はリセットカードの API をまだ公開していません。公開されるとここに表示されます。',
-    updated: '{time} 更新',
-    remaining: '{label} 残量',
-    label5h: '5 時間',
-    labelWeek: '1 週間',
-    providerPrimary: 'すべて',
-    switchQuotaGroupTip: 'タップして {next} に切替',
-    noReset: 'リセット時刻なし',
-    staleFooter: '今回は取得できず · {time} の値',
-    staleFooterNoTime: '今回は取得できず · 前回の値',
-    today: '今日の Token',
-    total: '直近 30 日',
-    totalWeek: '直近 7 日',
-    io: '読み書き {value}',
-    cacheHit: 'キャッシュヒット率 {value}',
-    cacheHitHint: '全入力 Token に占めるキャッシュ読み取りの割合。97% 以上は緑、93–97% は黄、93% 未満は赤',
-    windowUsage5h: '5h Token',
-    windowUsageWeek: '週間 Token',
-    totalShort: '合計 {value}',
-    cacheHitShort: 'ヒット {value}',
-    sessions: '{count} セッション',
-    cost: '約 {value}',
-    noData: 'データがありません',
-    passed: '{passed}/{tasks} 合格',
-    readOnly: '安全な読み取り専用接続',
+    unauthorized: 'キーが無効です。Mac の設定からリンクをコピーしてください。',
     refreshing: 'Mac のデータを更新中',
-    refreshFailed: '更新リクエストに失敗',
-    unauthorized: 'アクセスキーが無効です。Mac からリンクを再取得してください。',
-    sourceCodex: 'Codex Radar',
-    sourceClaude: 'Claude Radar',
-    measured: '実測',
-    sharedUsed: '共有使用量',
-    reset: 'リセット',
-    tier: 'プラン',
-    unavailable: '利用不可',
-    todayUsed: '今日の使用量',
-    windowUsed: '直近30日の使用量',
-    weekUsed: '直近7日の使用量',
-    modelUnknown: '不明なモデル',
-    tokenRangeAria: 'トークン活動の期間',
-    tokenRangeWeek: '7日',
-    tokenRangeMonth: '30日',
-    tokenWeekAria: '直近7日の日別使用量（モデル別に色分け）',
-    resetSoon: 'まもなくリセット',
-    resetInDH: '{d}日{h}時間後リセット',
-    resetInD: '{d}日後リセット',
-    resetInHM: '{h}時間{m}分後リセット',
-    resetInH: '{h}時間後リセット',
-    resetInM: '{m}分後リセット',
-    resetTime: 'リセット時刻',
-    scopedResetTime: '{name} のリセット時刻',
-    inactiveFooter: '使用開始後にカウント',
-    unlimitedBadge: '無制限',
-    unlimitedFooter: '5時間制限は廃止',
-    radarPaused: 'レーダーのデータ元は利用不可',
-    radarPausedHint: '元のレーダーサイトはデータ提供を終了しました。使用枠とリセット時刻は公式 API から取得しており、影響はありません。',
-    resetPassed: 'リセット済み',
-    dataAsOf: '{time} 時点のデータ',
-    cloudMacStale: 'Mac 未同期 · 最終 {time}',
-    windowName5h: '5時間',
-    windowNameWeek: '週間',
-    windowNameScoped: '{name}',
-    paceRunOut: '{window}：均等より {delta} pt 速く、{time} 頃に上限',
-    paceBehind: '{window}：均等より {delta} pt 遅く、リセットまで持ちます',
-    paceSteady: '{window}：ほぼ均等ペース、リセットまで持ちます',
-    paceEarly: '{window}：開始直後のため予測なし',
-    paceExhausted: '{window}：上限到達、{time} に回復',
-    paceResetPending: '{window}：リセット時刻を過ぎました。新しいデータ待ち',
-    paceUnknown: '{window}：リセット時刻がなくペース不明',
-    paceAheadBadge: '速め +{delta}',
-    paceAheadShort: 'ペース速め',
-    trendAxisStart: '24 時間前',
-    trendAxisNow: '現在',
-    trendPaceLegend: '均等ペース',
-    trendUsed: '{label} {value}%',
-    trendReadout: '{time} 使用：{values}',
-    trendLabel: '直近 24 時間の使用量の推移',
-    trendToggle: '使用量の推移',
+    refreshFailed: '更新に失敗しました',
+    pairingKicker: 'エンドツーエンド暗号化',
+    pairingTitle: '使用量パネルに接続',
+    pairingCopy: 'Mac 設定の QR コードをスキャンするか、復元コードを入力してください。',
+    pairingInput: '復元コード',
+    pairingSubmit: '接続',
+    pairingNote: 'キーはこのブラウザにのみ保存されます',
+    pairingInvalid: '復元コードが無効です。Mac から再コピーしてください。',
+    pairingMemoryOnly: '保存不可のため、閉じると再スキャンが必要です。',
+    pairingFailed: '接続できませんでした。しばらくして再試行してください。',
+    unpair: 'この端末を解除',
+    unpairFailed: '解除できません。ブラウザ設定でサイトデータを消去してください。',
+    unpairConfirm: '解除すると再スキャンが必要です。続けますか？',
+
+    navUsage: '使用量',
+    navReset: 'リセット',
+    navRadar: 'レーダー',
+    refresh: '更新',
+    close: '閉じる',
+    retry: '再試行',
+    details: '詳細',
+    fiveHourLeft: '5時間 残り',
+    weekLeft: '週間 残り',
+    unlimited: '無制限',
+    codexNo5hLimit: 'Codex は 5 時間制限なし',
+    notStarted: '未開始',
+    notStartedHint: '最初の送信からカウント開始',
+    exhausted: '使い切り',
+    noQuotaTitle: '従量課金',
+    balanceTitle: '残高',
+    todayTokens: '今日',
+    recent7d: '直近7日',
+    recent30d: '直近30日',
+    recent1y: '直近1年',
+    lastWeek: '先週',
+    thisMonthToDate: '{m}月（今日まで）',
+    tabQuota: '枠',
+    tab7d: '7日',
+    tab30d: '30日',
+    tab1y: '1年',
+    tabRecap: '週報',
+    barUnit: '棒上単位 {u}',
+    todayShort: '今日',
+    weekShort: '今週',
+    otherShort: 'その他',
+    otherModels: '他 {n} 件',
+    noUsage: '使用なし',
+    noDataDay: 'この日の使用量はありません',
+    noDataMonth: 'この月の使用量はありません',
+    less: '少',
+    more: '多',
+    busiestDay: '最多の日',
+    activeDays: '使用日',
+    longestStreak: '最長連続',
+    daysCount: '{n}日',
+    activeDaysRatio: '{n}/{total}日',
+    activeDaysShort: '使用 {n}日',
+    busiestWeekLine: '最多の週 {range} · {total}',
+    hitSummary: 'ヒット {hit}',
+    sessionsShort: '{n} 件',
+    fullRecap: '週報の詳細',
+    recapBusiest: '最多',
+    recapPeak: 'ピーク',
+    recapModel: 'モデル',
+    recapProject: 'プロジェクト',
+    recapLow: '週間枠の最低',
+    recapLowVal: '残り {left}%',
+    vsPace: '一定ペースとの差',
+    aheadPace: '+{n}',
+    behindPace: '−{n}',
+    pointsUnit: 'pt',
+    atThisPace: 'このペースだと',
+    wontRunOut: 'リセットまで持つ',
+    runOutOn: '{date} に枯渇',
+    runOutSoon: 'あと {t} で枯渇',
+    weekRunOutSoon: '{t}で終了',
+    weekExhaustedBack: '{time} に回復',
+    justStarted: '開始直後',
+    quotaNeedHistory: '開始直後のため集計中',
+    every5hWindow: '5時間枠ごと',
+    nowLabel: '現在',
+    resetAxis: '{date} リセット',
+    resetIn: '{t}後にリセット',
+    resetAt: '{date} {weekday} {time} リセット',
+    resetAtShort: '{date} {time} リセット',
+    resetToday: '今日 {time} リセット',
+    resetTomorrow: '明日 {time} リセット',
+    remainingShort: '残り {n}%',
+    inTime: '{t}後',
+    nowShort: '今',
+
+    offlineBanner: 'Mac に接続できず {time} の数値を表示',
+    offlineBannerNoTime: 'Mac に接続できません',
+    staleBanner: '枠を取得できず {time} の数値を表示',
+    heldBanner: 'Antigravity 未起動 · {time} 時点',
+    authExpiredBanner: 'Claude のログイン期限切れ · Mac で再ログイン',
+    serviceIssueBanner: '{name} 公式障害：{desc}',
+    serviceIssueNoDetail: '{name} 公式ステータス：{level}',
+    serviceLevel_minor: '一部障害',
+    serviceLevel_major: '大規模障害',
+    serviceLevel_critical: '重大障害',
     serviceLevel_maintenance: 'メンテナンス中',
-    serviceLevel_minor: 'パフォーマンス低下',
-    serviceLevel_major: '一部障害',
-    serviceLevel_critical: '重大な障害',
-    serviceStatusLine: '{name} 公式ステータス：{level}'
+    statusPageShort: '状況',
+    scanningBanner: 'ローカルログ走査中（{done}/{total}）',
+    firstScanHint: '初回ログを整理中、数秒後に自動更新',
+    noQuotaAvailableBanner: '枠データを待機中',
+    loadingShort: '読み込み中…',
+    loadingQuotaHint: '枠データを取得中、まもなく更新されます',
+    loadingActivityHint: 'ローカル使用量ログを読み込み中…',
+    activityErrorTitle: 'ローカル使用量を読めませんでした',
+    balanceToppedUp: 'チャージ {v}',
+    balanceGranted: '付与 {v}',
+    statusPaused: '一時停止',
+    statusUnavailable: '利用不可',
+    statusPending: '有効化待ち',
+    noExpiryShort: '期限なし',
+    fiveHourScoped: '5時間枠 · {scope}',
+
+    quotaDetailTitle: '枠の詳細',
+    planPrefix: 'プラン {plan}',
+    colTotal: '合計',
+    colIo: '入出力',
+    colHit: 'ヒット',
+    colSession: '会話',
+    colEstCost: '換算費用',
+    row5h: '5時間',
+    rowWeek: '今週',
+    whereWeekWent: '今週の枠の内訳',
+    fromWhichSurface: '利用元別',
+    pctOfWeek: '週間枠比',
+    byHour: '時間帯別',
+    peakRange: 'ピーク {a}–{b}時',
+    byModel: 'モデル別',
+    byProject: 'プロジェクト別',
+    normalChatsNote: '通常チャット {n} 件（OpenAI は使用量非公開）。',
+    priceEstimateNote: '{date} の公開 API 価格で換算。サブスクに含まれ追加課金なし。',
+    recapFootnote: 'ローカルログのみ（月〜日）。週間枠の最低値はアプリ起動中のみ記録。',
+    mobileReadOnlyFoot: '{time} に Mac から取得 · Glaudex {version} · 閲覧のみ',
+    monthLabel: '{m}月',
+    prevDay: '前の日',
+    nextDay: '次の日',
+    prevMonth: '前の月',
+    nextMonth: '次の月',
+    vsPrevWeekMore: '前週比 +{n}%',
+    vsPrevWeekLess: '前週比 −{n}%',
+    chatCowork: 'チャット · Cowork',
+    claudeCode: 'Claude Code',
+
+    resetCountdown5h: '5時間枠リセットまで',
+    resetCountdownWeek: '週間枠リセットまで',
+    resetCardsHead: 'リセットカード',
+    cardsUnit: '枚',
+    earliestExpire: '最短 {date} 期限',
+    noResetCardsShort: 'カードなし',
+    noAutoResetTitle: 'リセット枠',
+    noAutoResetWord: 'なし',
+    noAutoResetHint: '{name} には自動リセット枠がありません',
+    addOnMac: 'Mac で追加',
+    officialResetFull: '完全リセット',
+    officialReset5h: '5時間リセット',
+    officialResetWeek: '週間リセット',
+    manualRecord: '手動メモ',
+    cardExpireIn: '{date} 期限 · 残り {t}',
+    cardExpired: '{date} 期限切れ',
+    withheldClaude: '公式 API がカード情報を返さないため、手動メモのみ表示。',
+    withheldGoogle: 'Google はリセットカード API 未公開のため、手動メモのみ表示。',
+    upcomingHead: '予定',
+    officialUsagePage: '公式使用量',
+    cardExpireEvent: 'カード {n} 枚の期限',
+    fiveHourQuotaName: '5時間枠',
+    weekQuotaName: '週間枠',
+    weekQuotaScoped: '週間枠 · {scope}',
+    dayUnit: '日',
+    hourUnit: '時間',
+    minUnit: '分',
+
+    goalSmart: '最高性能',
+    goalValue: 'コスパ',
+    goalFast: '最速',
+    quotaWorth: '枠の換算',
+    perTaskMeta: '1問 {cost} · {time}',
+    costVsScore: '費用と点数',
+    topLeftBest: '左上ほど良い',
+    allModelsBtn: '全モデル',
+    recommendLine: '125点以上を推薦',
+    byTaskBtn: '4問の得点',
+    detailBtn: '詳細',
+    tryCheaper: '<b>{effort}</b> なら {pts} 点差で {pct}% 安い',
+    noCheaperHint: '同モデルにさらに安い近い設定なし',
+    scoreTab: '点数',
+    costTab: '費用',
+    timeTab: '時間',
+    matrixHintScore: '150点満点、濃いほど高得点',
+    matrixHintCost: '1問平均費用（USD）、濃いほど安い',
+    matrixHintTime: '1問平均時間（分）、濃いほど速い',
+    showOlderModels: '旧モデル {n} 件を表示',
+    hideOlderModels: '旧モデルを隠す',
+    openRadarSite: 'Codex Radar を開く（外部評価）',
+    totalScore: '合計点',
+    costPerTask: '1問費用',
+    timePerTask: '1問時間',
+    fourTasksHead: '4問の内訳',
+    taskCombined: '始皇帝',
+    taskPompeii: 'ポンペイ',
+    taskPelican: 'ペリカン',
+    taskCandy: 'キャンディ',
+    radarBatchNote: 'レーダー {date} 回、各4問のみ。数点差は誤差。API換算で実課金なし。',
+    worthTitle: '週間枠の API 費用換算',
+    worthNote: '面積が金額。{date} 推計。Plus と 5x は 20x Pro から換算。',
+    todayModelsHead: '今日のモデル別',
+    radarStaleBanner: 'レーダー点数は {date} で停止中',
+    radarPartialBanner: '{n}/{total} 設定のみ採点済、他は省略',
+    radarDropBanner: '{model} が {delta} 点低下',
+    radarErrBanner: 'レーダー取得失敗 · 前回の点数を表示',
+    radarNoDataTitle: 'レーダーデータなし',
+    radarNoDataBody: 'レーダーサイトが停止中です。使用量と枠は通常通り表示されます。',
+    openRadarShort: 'レーダーを開く',
+    cent1: '1¢',
+    cent10: '10¢',
+    dollar1: '$1',
+    minUnitFull: '分',
+    secUnitFull: '秒',
+    hourUnitFull: '時間',
+    weekdays: ['日', '月', '火', '水', '木', '金', '土']
   }
 };
 
+const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const ICONS = {
+  go: '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l4 4-4 4"/></svg>',
+  x: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+  bk: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>',
+  fw: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>',
+  sw: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4h8M7.5 1.8L10 4 7.5 6.2M10 8H2M4.5 5.8L2 8l2.5 2.2"/></svg>'
+};
+
 const els = {
-  paceToggle: document.getElementById('paceToggle'),
-  connectionLabel: document.getElementById('connectionLabel'),
-  refreshButton: document.getElementById('refreshButton'),
-  providerSwitch: document.getElementById('providerSwitch'),
-  viewSwitch: document.querySelector('.view-switch'),
-  viewButtons: [...document.querySelectorAll('.view-button')],
-  views: [...document.querySelectorAll('.view')],
-  usageHeading: document.getElementById('usageHeading'),
-  usageUpdated: document.getElementById('usageUpdated'),
-  quotaGrid: document.getElementById('quotaGrid'),
-  quotaDetailsToggle: document.getElementById('quotaDetailsToggle'),
-  serviceBanner: document.getElementById('serviceBanner'),
-  paceCard: document.getElementById('paceCard'),
-  tokenHeading: document.getElementById('tokenHeading'),
-  tokenUpdated: document.getElementById('tokenUpdated'),
-  tokenRange: document.getElementById('tokenRange'),
-  tokenCard: document.getElementById('tokenCard'),
-  radarView: document.getElementById('radarView'),
-  radarSubtabs: [...document.querySelectorAll('.radar-subtab')],
-  radarSubviews: [...document.querySelectorAll('.radar-subview')],
-  recommendedTitle: document.getElementById('recommendedTitle'),
-  recommendedModel: document.getElementById('recommendedModel'),
-  recommendedMeta: document.getElementById('recommendedMeta'),
-  iqDegradeTitle: document.getElementById('iqDegradeTitle'),
-  iqDegradeAlert: document.getElementById('iqDegradeAlert'),
-  iqDegradeValue: document.getElementById('iqDegradeValue'),
-  iqTitle: document.getElementById('iqTitle'),
-  iqSortButtons: [...document.querySelectorAll('[data-iq-sort]')],
-  expandModels: document.getElementById('expandModels'),
-  iqUpdated: document.getElementById('iqUpdated'),
-  iqList: document.getElementById('iqList'),
-  modelCatalogNotice: document.getElementById('modelCatalogNotice'),
-  radarDataNotice: document.getElementById('radarDataNotice'),
-  radarBriefStatus: document.getElementById('radarBriefStatus'),
-  modelCatalogNames: document.getElementById('modelCatalogNames'),
-  latestModelsFilter: document.getElementById('latestModelsFilter'),
-  modelUsageTitle: document.getElementById('modelUsageTitle'),
-  modelUsagePeriod: document.getElementById('modelUsagePeriod'),
-  modelUsageSummary: document.getElementById('modelUsageSummary'),
-  modelUsageRows: document.getElementById('modelUsageRows'),
-  quotaRadarTitle: document.getElementById('quotaRadarTitle'),
-  radarSource: document.getElementById('radarSource'),
-  radarCard: document.getElementById('radarCard'),
-  resetTitle: document.getElementById('resetTitle'),
-  resetSource: document.getElementById('resetSource'),
-  resetCards: document.getElementById('resetCards'),
-  footerStatus: document.getElementById('footerStatus'),
-  toast: document.getElementById('toast'),
+  app: document.getElementById('mobileApp'),
   pairingGate: document.getElementById('pairingGate'),
   pairingKicker: document.getElementById('pairingKicker'),
   pairingTitle: document.getElementById('pairingTitle'),
@@ -699,107 +762,326 @@ const els = {
   pairingInput: document.getElementById('pairingInput'),
   pairingSubmit: document.getElementById('pairingSubmit'),
   pairingNote: document.getElementById('pairingNote'),
-  syncDeviceButton: document.getElementById('syncDeviceButton')
+  providerSwitch: document.getElementById('providerSwitch'),
+  syncDeviceButton: document.getElementById('syncDeviceButton'),
+  refreshButton: document.getElementById('refreshButton'),
+  connectionLabel: document.getElementById('connectionLabel'),
+  usageHero: document.getElementById('usageHero'),
+  quotaGrid: document.getElementById('quotaGrid'),
+  resetHero: document.getElementById('resetHero'),
+  radarHero: document.getElementById('radarHero'),
+  usageView: document.getElementById('usageView'),
+  usageBanner: document.getElementById('usageBanner'),
+  tokenRange: document.getElementById('tokenRange'),
+  tokenCard: document.getElementById('tokenCard'),
+  resetView: document.getElementById('resetView'),
+  resetCards: document.getElementById('resetCards'),
+  radarView: document.getElementById('radarView'),
+  radarBanner: document.getElementById('radarBanner'),
+  radarBody: document.getElementById('radarBody'),
+  viewSwitch: document.getElementById('viewSwitch'),
+  sheetOverlay: document.getElementById('sheetOverlay'),
+  chartTooltip: document.getElementById('chartTooltip'),
+  toast: document.getElementById('toast')
 };
 
+const TOKEN_WEEK = window.CMM_TOKEN_WEEK;
+const CARDS = window.CMM_CARDS;
+const CHARTS = window.CMM_CHARTS;
+const PACE = window.CMM_PACE || null;
+
+// ---- 连接与同步状态（保持原语义） ----
 const SYNC_DATABASE = 'cmm-mobile-sync';
 const SYNC_STORE = 'private';
 const SYNC_CREDENTIAL_KEY = 'credentials';
 const SYNC_ENVELOPE_KEY = 'last-envelope';
 const CLOUD_POLL_MS = 30_000;
-let accessToken = '';
-let currentState = null;
-let provider = 'codex';
-let activeView = 'usage';
-let activeRadarView = 'intelligence';
-const radarSortByProvider = {};
-const radarExpandedByProvider = {};
-const radarLatestByProvider = {};
-const selectedDayByProvider = {};
-// 1 年视图里选中的那个月（key 是「起~止」），按平台、按范围分别记；没选过就默认本月。
-const selectedBucketByProvider = {};
-// Token 活动看近 7 天、30 天、1 年还是上周的周报（1.1.0 起；2.0.0 加了后两种）。只记在这台手机的浏览器里，读不到就按 30 天。
 const TOKEN_RANGE_KEY = 'cmm-mobile-token-range';
-const TOKEN_WEEK = window.CMM_TOKEN_WEEK;
-// 柱状图、1 年折线、周报、对比、分组明细、单日的按小时分布和额度去向的渲染和桌面面板共用 cards.js（2.0.0）。
-const CARDS = window.CMM_CARDS;
-let tokenRange = readTokenRange();
-// 只在用户点切换的那一次渲染里为真：柱子依次长出来、30 天格子淡入；后台刷新不重播（1.1.1）。
-let tokenRangeEnter = false;
-// 柱状图当前的模型分组和那一份数据，点某一天时用它给详情里的模型上色。
-let currentWeekSeries = null;
-let currentTokenView = null;
-// 单日明细里的 5 小时窗口要用这一份（点某一天时只重画明细）。
-let currentTokenActivity = null;
-const sectionSignatures = new Map();
-const renderedMarkup = new WeakMap();
-const disclosureState = new Map();
+const MOBILE_QUOTA_MODE_KEY = 'cmm.mobile.quotaCardMode';
 
-function restoreDisclosures(root = document) {
-  root.querySelectorAll('details[data-detail]').forEach((detail) => {
-    detail.dataset.detailOwner = provider;
-    detail.open = disclosureState.get(`${provider}:${detail.dataset.detail}`) || false;
-  });
-  syncQuotaDetailsToggle();
-}
-
-document.addEventListener('toggle', (event) => {
-  const detail = event.target;
-  if (detail.matches?.('details[data-detail]')) {
-    disclosureState.set(`${detail.dataset.detailOwner}:${detail.dataset.detail}`, detail.open);
-    if (detail.classList.contains('quota-activity')) syncQuotaDetailsToggle();
-  }
-}, true);
-
-function detailMetric(label, value) {
-  return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`;
-}
-let renderFrame = null;
+let connectionMode = 'local';
+let accessToken = '';
 let eventSource = null;
 let reconnectTimer = null;
-let toastTimer = null;
-let lang = 'zh-CN';
-let connectionMode = 'local';
+let reconnecting = null;
+let lastStreamEvent = 0;
+let connectionAlive = false;
 let syncCredentials = null;
 let syncEtag = '';
 let syncUpdatedAt = null;
 let syncPollTimer = null;
-let connectionAlive = false;
-// 节奏计算和桌面面板共用 usage-pace.js（同目录，云端页面也带着它）。
-const PACE = window.CMM_PACE || null;
 let pairingFragmentInvalid = false;
+let pendingSync = null;
+let persistPairing = false;
+let lastGoodStateAt = 0;
 
+// ---- UI 视图状态 ----
+let currentState = null;
+let lang = 'zh-CN';
+let provider = 'codex';
+let activeView = 'usage';
+let activeOverlay = null; // null | 'day' | 'month' | 'quota' | 'report' | 'status' | 'models' | 'model' | 'worth'
+let lastOverlayHtml = '';
+let renderFrame = null;
+let toastTimer = null;
+
+const selectedDayByProvider = {};
+const selectedMonthByProvider = {};
+const radarGoalByProvider = {};
+const radarSelectedByProvider = {};
+const radarAxisByProvider = {};
+const radarShowAllByProvider = {};
+
+let tokenRange = (() => {
+  try {
+    return CARDS.normalizeRange(localStorage.getItem(TOKEN_RANGE_KEY) || 'week');
+  } catch {
+    return 'week';
+  }
+})();
+
+const mobileQuotaMode = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(MOBILE_QUOTA_MODE_KEY) || '{}');
+  } catch {
+    return {};
+  }
+})();
+
+function saveQuotaMode() {
+  try { localStorage.setItem(MOBILE_QUOTA_MODE_KEY, JSON.stringify(mobileQuotaMode)); } catch { /* ignore */ }
+}
+
+function saveTokenRange(range) {
+  tokenRange = range;
+  try { localStorage.setItem(TOKEN_RANGE_KEY, range); } catch { /* ignore */ }
+}
+
+// ---- 深浅色 & 矮屏自适应 ----
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+function isDarkMode() {
+  return Boolean(darkQuery.matches);
+}
+
+function syncAppearanceAndViewport() {
+  const dark = isDarkMode();
+  document.documentElement.classList.toggle('dark', dark);
+  const short = window.innerHeight <= 780;
+  els.app?.classList.toggle('short', short);
+  syncThemeColorMeta();
+}
+
+function syncThemeColorMeta() {
+  const meta = PROVIDER_META[provider] || PROVIDER_META.codex;
+  const color = isDarkMode() ? meta.darkHero : meta.lightHero;
+  document.querySelectorAll('meta[name="theme-color"]').forEach((tag) => {
+    tag.setAttribute('content', color);
+  });
+}
+
+darkQuery.addEventListener?.('change', () => {
+  syncAppearanceAndViewport();
+  if (currentState) render();
+});
+syncAppearanceAndViewport();
+
+// ---- 工具函数 ----
 function T(key, params = {}) {
-  const table = TEXT[lang] || TEXT['zh-CN'];
-  return String(table[key] || TEXT['zh-CN'][key] || key).replace(/\{(\w+)\}/g, (_match, name) => params[name] ?? '');
+  const dict = TEXT[lang] || TEXT['zh-CN'];
+  let text = dict[key] ?? TEXT['zh-CN'][key] ?? key;
+  for (const [k, v] of Object.entries(params)) {
+    text = text.replaceAll(`{${k}}`, String(v));
+  }
+  return text;
 }
 
-function renderSection(key, dependencies, renderContent) {
-  const signature = JSON.stringify([provider, lang, ...dependencies]);
-  if (sectionSignatures.get(key) === signature) return;
-  renderContent();
-  sectionSignatures.set(key, signature);
-}
-
-function updateHtml(element, markup) {
-  if (renderedMarkup.get(element) === markup) return false;
-  element.innerHTML = markup;
-  restoreDisclosures(element);
-  renderedMarkup.set(element, markup);
-  return true;
+function langCode() {
+  return lang === 'en-US' ? 'en' : lang === 'ja-JP' ? 'ja' : 'zh';
 }
 
 function escapeHtml(value) {
   return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
+
+function showToast(message) {
+  if (!els.toast) return;
+  els.toast.textContent = String(message || '');
+  els.toast.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.remove('visible'), 2200);
+}
+
+function formatClock(ts) {
+  const d = new Date(Number(ts));
+  if (Number.isNaN(d.getTime())) return '--';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatMonthDay(tsOrIso) {
+  const d = typeof tsOrIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(tsOrIso)
+    ? new Date(`${tsOrIso}T00:00:00`)
+    : new Date(Number(tsOrIso));
+  if (Number.isNaN(d.getTime())) return '--';
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+function weekdayLabel(tsOrIso) {
+  const d = typeof tsOrIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(tsOrIso)
+    ? new Date(`${tsOrIso}T00:00:00`)
+    : new Date(Number(tsOrIso));
+  if (Number.isNaN(d.getTime())) return '';
+  return (TEXT[lang]?.weekdays || TEXT['zh-CN'].weekdays)[d.getDay()];
+}
+
+function formatDurationShort(ms, compact = false) {
+  const mins = Math.max(0, Math.round(Number(ms) / 60_000));
+  if (!Number.isFinite(mins)) return '--';
+  const d = Math.floor(mins / 1440);
+  const h = Math.floor((mins % 1440) / 60);
+  const m = mins % 60;
+  if (lang === 'en-US') {
+    if (d > 0) return h ? `${d}d ${h}h` : `${d}d`;
+    if (h > 0) return m ? `${h}h ${m}m` : `${h}h`;
+    return `${Math.max(1, m)}m`;
+  }
+  if (lang === 'ja-JP') {
+    if (d > 0) return h ? `${d}日${h}時間` : `${d}日`;
+    if (h > 0) return m ? `${h}時間${m}分` : `${h}時間`;
+    return `${Math.max(1, m)}分`;
+  }
+  if (d > 0) return h ? `${d} 天 ${h} 小时` : `${d} 天`;
+  if (h > 0) return m ? `${h} 小时 ${m} 分` : `${h} 小时`;
+  return compact ? `${Math.max(1, m)} 分` : `${Math.max(1, m)} 分钟`;
+}
+
+function formatCountdownTwoUnits(ms) {
+  const mins = Math.max(0, Math.round(Number(ms) / 60_000));
+  const d = Math.floor(mins / 1440);
+  const h = Math.floor((mins % 1440) / 60);
+  const m = mins % 60;
+  if (d > 0) {
+    return `${d}<span class="u">${escapeHtml(T('dayUnit'))}</span>${h}<span class="u">${escapeHtml(T('hourUnit'))}</span>`;
+  }
+  if (h > 0) {
+    return `${h}<span class="u">${escapeHtml(T('hourUnit'))}</span>${m}<span class="u">${escapeHtml(T('minUnit'))}</span>`;
+  }
+  return `${Math.max(1, m)}<span class="u">${escapeHtml(T('minUnit'))}</span>`;
+}
+
+function daysInCalendarMonth(ym) {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
+  if (!match) return 30;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const now = new Date();
+  if (year === now.getFullYear() && month === now.getMonth() + 1) {
+    return now.getDate();
+  }
+  return new Date(year, month, 0).getDate();
+}
+
+function splitAmount(tokens) {
+  const v = Number(tokens) || 0;
+  if (lang === 'en-US') {
+    if (v >= 1e9) return [(v / 1e9).toFixed(2).replace(/\.?0+$/, ''), 'B'];
+    if (v >= 1e6) return [(v / 1e6).toFixed(v >= 1e8 ? 0 : 1).replace(/\.0$/, ''), 'M'];
+    if (v >= 1e3) return [(v / 1e3).toFixed(v >= 1e5 ? 0 : 1).replace(/\.0$/, ''), 'K'];
+    return [String(Math.round(v)), ''];
+  }
+  if (v >= 1e8) return [(v / 1e8).toFixed(v >= 1e10 ? 0 : 2).replace(/\.?0+$/, ''), '亿'];
+  if (v >= 1e4) return [(v / 1e4).toFixed(v >= 1e6 ? 0 : 1).replace(/\.0$/, ''), '万'];
+  return [String(Math.round(v)), ''];
+}
+
+function formatTokensText(tokens) {
+  const [n, u] = splitAmount(tokens);
+  if (lang === 'en-US') return `${n}${u}`;
+  return u ? `${n} ${u}` : n;
+}
+
+function formatTokensBigHtml(tokens, withTokenWord = false) {
+  const [n, u] = splitAmount(tokens);
+  const suffix = withTokenWord ? (lang === 'en-US' ? (u ? `${u} tokens` : ' tokens') : `${u} token`) : u;
+  return `${escapeHtml(n)}${suffix ? `<span class="u">${escapeHtml(suffix)}</span>` : ''}`;
+}
+
+function formatUsd(cost) {
+  const n = Number(cost);
+  if (!Number.isFinite(n) || n <= 0) return '$0';
+  if (n >= 1000) return `$${Math.round(n).toLocaleString('en-US')}`;
+  if (n >= 100) return `$${n.toFixed(0)}`;
+  if (n >= 10) return `$${n.toFixed(1)}`;
+  if (n >= 0.1) return `$${n.toFixed(2)}`;
+  return `$${n.toFixed(3)}`;
+}
+
+function formatHitRate(hit) {
+  const n = Number(hit);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  const pct = n <= 1 ? n * 100 : n;
+  return `${pct.toFixed(1).replace(/\.0$/, '')}%`;
+}
+
+function hitClass(hit) {
+  const n = Number(hit);
+  if (!Number.isFinite(n)) return '';
+  const pct = n <= 1 ? n * 100 : n;
+  if (pct >= 97) return 'ok';
+  if (pct >= 93) return 'warn';
+  return 'bad';
+}
+
+function computeCacheHit(row) {
+  if (Number.isFinite(row?.cacheHitRate)) return row.cacheHitRate;
+  const cached = Number(row?.cachedInputTokens);
+  const input = Number(row?.inputTokens);
+  if (Number.isFinite(cached) && Number.isFinite(input) && input > 0) return (cached / input) * 100;
+  return null;
+}
+
+function formatRadarUsd(c) {
+  if (!Number.isFinite(c)) return '—';
+  if (c >= 1) return `$${c.toFixed(2)}`;
+  if (c >= 0.01) return `$${c.toFixed(2)}`;
+  return `$${c.toFixed(3)}`;
+}
+
+function formatRadarDuration(sec) {
+  if (!Number.isFinite(sec)) return '—';
+  if (sec < 90) return `${Math.round(sec)} ${T('secUnitFull')}`;
+  const mins = sec / 60;
+  if (mins >= 60) return `${(mins / 60).toFixed(1)} ${T('hourUnitFull')}`;
+  const v = mins < 10 ? mins.toFixed(1).replace(/\.0$/, '') : String(Math.round(mins));
+  return lang === 'ja-JP' ? `${v}${T('minUnitFull')}` : `${v} ${T('minUnitFull')}`;
+}
+
+function formatMonthLabel(monthKey) {
+  const m = Number(String(monthKey || '').slice(5, 7));
+  if (!m) return String(monthKey || '');
+  return T('monthLabel', { m, monthEn: EN_MONTHS[m - 1] || String(m) });
+}
+
+function parseTimestamp(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value > 1e12 ? value : value * 1000;
+  const n = Number(value);
+  if (Number.isFinite(n) && n > 0) return n > 1e12 ? n : n * 1000;
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : null;
+}
+
+// ============================================================================
+// 连接、事件流、鉴权、云同步与本地缓存（保持原有逻辑与安全边界）
+// ============================================================================
 
 function openSyncDatabase() {
   return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('no_idb'));
     const request = indexedDB.open(SYNC_DATABASE, 1);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(SYNC_STORE)) {
@@ -807,44 +1089,85 @@ function openSyncDatabase() {
       }
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error('indexeddb_failed'));
+    request.onerror = () => reject(request.error || new Error('idb_open_failed'));
   });
 }
 
 async function readPrivateValue(key) {
-  const database = await openSyncDatabase();
+  const db = await openSyncDatabase();
   return new Promise((resolve, reject) => {
-    const transaction = database.transaction(SYNC_STORE, 'readonly');
-    const request = transaction.objectStore(SYNC_STORE).get(key);
-    request.onsuccess = () => resolve(request.result || null);
-    request.onerror = () => reject(request.error || new Error('indexeddb_failed'));
-    transaction.oncomplete = () => database.close();
+    const tx = db.transaction(SYNC_STORE, 'readonly');
+    const req = tx.objectStore(SYNC_STORE).get(key);
+    let settled = false;
+    let value = null;
+    req.onsuccess = () => { value = req.result ?? null; };
+    req.onerror = () => {
+      if (settled) return;
+      settled = true;
+      db.close();
+      reject(req.error);
+    };
+    tx.oncomplete = () => {
+      db.close();
+      if (!settled) {
+        settled = true;
+        resolve(value);
+      }
+    };
+    tx.onerror = () => {
+      db.close();
+      if (!settled) {
+        settled = true;
+        reject(tx.error);
+      }
+    };
+    tx.onabort = () => {
+      db.close();
+      if (!settled) {
+        settled = true;
+        reject(tx.error || new Error('idb_aborted'));
+      }
+    };
   });
 }
 
 async function writePrivateValue(key, value) {
-  const database = await openSyncDatabase();
+  const db = await openSyncDatabase();
   return new Promise((resolve, reject) => {
-    const transaction = database.transaction(SYNC_STORE, 'readwrite');
-    transaction.objectStore(SYNC_STORE).put(value, key);
-    transaction.oncomplete = () => {
-      database.close();
+    const tx = db.transaction(SYNC_STORE, 'readwrite');
+    tx.objectStore(SYNC_STORE).put(value, key);
+    tx.oncomplete = () => {
+      db.close();
       resolve();
     };
-    transaction.onerror = () => reject(transaction.error || new Error('indexeddb_failed'));
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error || new Error('idb_aborted'));
+    };
   });
 }
 
 async function clearPrivateValues() {
-  const database = await openSyncDatabase();
+  const db = await openSyncDatabase();
   return new Promise((resolve, reject) => {
-    const transaction = database.transaction(SYNC_STORE, 'readwrite');
-    transaction.objectStore(SYNC_STORE).clear();
-    transaction.oncomplete = () => {
-      database.close();
+    const tx = db.transaction(SYNC_STORE, 'readwrite');
+    tx.objectStore(SYNC_STORE).clear();
+    tx.oncomplete = () => {
+      db.close();
       resolve();
     };
-    transaction.onerror = () => reject(transaction.error || new Error('indexeddb_failed'));
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error || new Error('idb_aborted'));
+    };
   });
 }
 
@@ -866,7 +1189,7 @@ function readAccessToken() {
   const hashToken = rawHash && !rawHash.includes('=') ? rawHash : '';
   const urlToken = queryToken || hashToken;
   if (urlToken) {
-    try { localStorage.setItem('cmm-mobile-token', urlToken); } catch { /* 无痕页面中仍可用当前链接 */ }
+    try { localStorage.setItem('cmm-mobile-token', urlToken); } catch { /* ignore */ }
     const manifest = document.querySelector('link[rel="manifest"]');
     if (manifest) manifest.href = `/mobile/manifest.webmanifest?token=${encodeURIComponent(urlToken)}`;
   }
@@ -899,7 +1222,6 @@ function hidePairingGate() {
   els.pairingNote.classList.remove('error');
 }
 
-// 换网后旧连接可能一直没有响应，不能让重连和刷新按钮无限等待。
 async function requestMobile(path, options = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
@@ -920,14 +1242,13 @@ async function api(path, options = {}) {
   return (await requestMobile(path, { ...options, headers })).data;
 }
 
-// 云端模式下，电脑每隔 heartbeatMs 至少上传一次（数据没变也传）。连续三次没等到，
-// 多半是电脑睡眠或断网：云端能连上，但内容已经旧了，状态点改成橙色并写明上次时间。
 function cloudSnapshotStale() {
   const heartbeat = Number(currentState?.sync?.heartbeatMs) || 0;
   return Boolean(syncUpdatedAt && heartbeat && Date.now() - syncUpdatedAt > heartbeat * 3);
 }
 
 function setConnection(connected) {
+  const prev = connectionAlive;
   connectionAlive = connected;
   const macStale = connectionMode === 'cloud' && connected && cloudSnapshotStale();
   document.body.classList.toggle('offline', !connected || macStale);
@@ -936,15 +1257,11 @@ function setConnection(connected) {
     els.connectionLabel.textContent = !connected
       ? T('cloudOffline', { time })
       : macStale ? T('cloudMacStale', { time }) : T('cloudLive', { time });
-    return;
+  } else {
+    els.connectionLabel.textContent = connected ? T('live') : T('offline');
   }
-  els.connectionLabel.textContent = connected ? T('live') : T('offline');
+  if (currentState && prev !== connected) scheduleRender();
 }
-
-// 用访问密钥换一个 HttpOnly Cookie。事件流（EventSource 不能带请求头）靠这个 Cookie 鉴权，
-// 密钥不进 URL，也就不会留在代理日志和浏览器历史里。
-let reconnecting = null;
-let lastStreamEvent = 0;
 
 function closeEvents() {
   clearTimeout(reconnectTimer);
@@ -983,7 +1300,6 @@ function connectEvents() {
   };
 }
 
-// iOS 从后台回来或 Tailscale 切换网络时，旧的 EventSource 可能仍显示 OPEN。
 function reconnectEvents() {
   if (reconnecting) return reconnecting;
   closeEvents();
@@ -1002,13 +1318,14 @@ function reconnectEvents() {
       setConnection(false);
       const revoked = error.message === 'unauthorized';
       if (!currentState) {
-        const notice = empty(T(revoked ? 'unauthorized' : 'offline'));
-        for (const el of [els.quotaGrid, els.tokenCard, els.iqList, els.radarCard]) el.innerHTML = notice;
+        renderEmptyOffline(revoked);
       }
       if (revoked) {
         els.connectionLabel.textContent = T('keyInvalid');
         showToast(T('unauthorized'));
-      } else retryLocal();
+      } else {
+        retryLocal();
+      }
     } finally {
       reconnecting = null;
     }
@@ -1016,8 +1333,6 @@ function reconnectEvents() {
   return reconnecting;
 }
 
-let pendingSync = null;
-let persistPairing = false;
 function refreshCloudState() {
   const credentials = syncCredentials;
   if (!credentials) return Promise.reject(new Error('unpaired'));
@@ -1049,7 +1364,6 @@ async function fetchCloudState(credentials, pairing = false) {
     syncUpdatedAt = null;
   }
   if (syncCredentials !== credentials || Number(envelope.updatedAt) < syncUpdatedAt) return null;
-  // 只有成功解密才能替换这台手机之前的配对。无法使用 IndexedDB 时仍显示本次读数。
   if (persistPairing) {
     try {
       await writePrivateValue(SYNC_CREDENTIAL_KEY, credentials);
@@ -1148,7 +1462,6 @@ async function unpairCloudDevice() {
   syncPollTimer = null;
   syncCredentials = null;
   persistPairing = false;
-  dismissTokenTip();
   syncEtag = '';
   syncUpdatedAt = null;
   currentState = null;
@@ -1160,2033 +1473,1935 @@ async function unpairCloudDevice() {
   }
 }
 
+// ============================================================================
+// 状态提取与辅助计算
+// ============================================================================
+
+function providerIdsFromState(state = currentState) {
+  const list = Object.keys(state?.providers || {});
+  return list.length ? list : ['codex'];
+}
+
+function providerSlice(id = provider) {
+  return currentState?.providers?.[id] || {};
+}
+
+function metaOf(id = provider) {
+  return PROVIDER_META[id] || PROVIDER_META.codex;
+}
+
+function providerHasQuota(id = provider) {
+  return !metaOf(id).noQuota;
+}
+
+function providerHasReset(id = provider) {
+  return Boolean(metaOf(id).resetTab);
+}
+
+function providerHasRadar(id = provider) {
+  return Boolean(metaOf(id).radar);
+}
+
+function remainingPercentOf(win) {
+  if (!win || typeof win !== 'object') return null;
+  if (Number.isFinite(win.remainingPercent)) return Math.max(0, Math.min(100, Math.round(win.remainingPercent)));
+  if (Number.isFinite(win.usedPercent)) return Math.max(0, Math.min(100, Math.round(100 - win.usedPercent)));
+  return null;
+}
+
+function displayGroupName(raw, id = provider) {
+  const name = String(raw || '').trim();
+  if (!name) {
+    if (id === 'claude') return 'Claude';
+    if (id === 'antigravity') return 'Antigravity';
+    return metaOf(id).switchLabel;
+  }
+  if (/gpt|claude/i.test(name) && id === 'antigravity') return 'GPT/Claude';
+  if (/gemini|antigravity/i.test(name) && id === 'antigravity') return 'Antigravity';
+  if (/fable/i.test(name)) return 'Fable';
+  if (/sonnet/i.test(name)) return 'Sonnet';
+  return name;
+}
+
+function buildQuotaOptions(usage, id, kind) {
+  const data = usage?.data;
+  if (!data) return [];
+  const list = [];
+  if (kind === 'five') {
+    if (data.primaryWindow) {
+      const raw = data.primaryWindow.group || data.primaryWindow.shortLabel || data.primaryWindow.label || data.primaryWindow.name || data.primaryWindow.groupName;
+      list.push({
+        key: 'primary',
+        label: displayGroupName(raw, id),
+        rawKey: data.primaryWindow.name || data.primaryWindow.group || null,
+        window: data.primaryWindow,
+        paceKey: 'five'
+      });
+    }
+    for (const extra of data.extraWindows || []) {
+      const dur = Number(extra?.durationSeconds) || 0;
+      const isFive = extra?.fold === 'five' || extra?.windowKind === 'fiveHour' || (dur > 0 && dur <= 24 * 3600);
+      if (!isFive) continue;
+      const raw = extra.group || extra.shortLabel || extra.label || extra.name || extra.groupName || extra.key;
+      const name = displayGroupName(raw, id);
+      const rawKey = extra.name || extra.group || extra.label || name;
+      list.push({ key: `extra:${name}`, label: name, rawKey, window: extra, paceKey: `extra:${name} · 5h` });
+    }
+  } else {
+    if (data.secondaryWindow) {
+      const raw = data.secondaryWindow.group || data.secondaryWindow.shortLabel || data.secondaryWindow.label || data.secondaryWindow.name || data.secondaryWindow.groupName;
+      list.push({
+        key: 'secondary',
+        label: displayGroupName(raw, id),
+        rawKey: data.secondaryWindow.name || data.secondaryWindow.group || null,
+        window: data.secondaryWindow,
+        paceKey: 'week'
+      });
+    }
+    for (const extra of data.extraWindows || []) {
+      const dur = Number(extra?.durationSeconds) || 0;
+      const isFive = extra?.fold === 'five' || extra?.windowKind === 'fiveHour' || (dur > 0 && dur <= 24 * 3600);
+      const isWeek = !isFive && (extra?.fold === 'week' || extra?.windowKind === 'weekly' || !extra?.fold || dur > 24 * 3600);
+      if (!isWeek) continue;
+      const raw = extra.group || extra.shortLabel || extra.label || extra.name || extra.groupName || extra.key;
+      const name = displayGroupName(raw, id);
+      const rawKey = extra.name || extra.group || extra.label || name;
+      list.push({ key: `extra:${name}`, label: name, rawKey, window: extra, paceKey: `extra:${name}` });
+    }
+  }
+  return list;
+}
+
+function resolveQuotaOption(options, id, kind) {
+  if (!options.length) return { current: null, index: 0, hiddenLow: false };
+  const savedKey = mobileQuotaMode[`${id}:${kind}`] ?? mobileQuotaMode[`${id}:group`];
+  let idx = options.findIndex((o) => o.key === savedKey);
+  if (idx < 0) idx = 0;
+  const hiddenLow = options.some((o, i) => i !== idx && (remainingPercentOf(o.window) ?? 100) <= 10);
+  return { current: options[idx], index: idx, hiddenLow };
+}
+
+function cycleQuotaGroup(id) {
+  const slice = providerSlice(id);
+  const usage = slice.usage;
+  const fOpts = buildQuotaOptions(usage, id, 'five');
+  const wOpts = buildQuotaOptions(usage, id, 'week');
+  if (wOpts.length > 1) {
+    const cur = resolveQuotaOption(wOpts, id, 'week');
+    const nextIdx = (cur.index + 1) % wOpts.length;
+    mobileQuotaMode[`${id}:week`] = wOpts[nextIdx].key;
+    if (fOpts.length > 1) {
+      mobileQuotaMode[`${id}:five`] = fOpts[nextIdx % fOpts.length].key;
+    }
+    saveQuotaMode();
+    render();
+  }
+}
+
+function quotaWindowPace(win, paceKey, id = provider) {
+  if (!PACE || !win) return null;
+  try {
+    const durationMs = PACE.windowDurationMs?.(paceKey, id)
+      || (String(paceKey).includes('five') || String(paceKey).includes('5h') ? 5 * 3600_000 : 7 * 86_400_000);
+    return PACE.computePace(win, { durationMs });
+  } catch {
+    return null;
+  }
+}
+
+function normalizedDays(activity) {
+  const data = activity?.data;
+  if (!data) return [];
+  const raw = Array.isArray(data.days) ? data.days : [];
+  const rawMap = new Map();
+  for (const d of raw) {
+    if (d?.day) rawMap.set(d.day, d);
+  }
+  const collected = CARDS.collectDays(data);
+  return [...collected.values()]
+    .sort((a, b) => String(a.day).localeCompare(String(b.day)))
+    .map((d) => {
+      const orig = rawMap.get(d.day);
+      return {
+        ...d,
+        hours: orig?.hours || d.hours || null,
+        projects: orig?.projects || d.projects || null
+      };
+    });
+}
+
+// 按日历生成最近 count 天（含今天），缺天补 0；保证中间停用或今天无记录时口径与桌面一致。
+function buildCalendarDays(activity, count = 30, now = new Date()) {
+  const data = activity?.data || null;
+  const raw = Array.isArray(data?.days) ? data.days : [];
+  const rawMap = new Map();
+  for (const d of raw) {
+    if (d?.day) rawMap.set(d.day, d);
+  }
+  const collected = data ? CARDS.collectDays(data) : new Map();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const out = [];
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = CARDS.isoDate(dt);
+    const found = collected.get(key);
+    const orig = rawMap.get(key);
+    if (found) {
+      out.push({
+        ...found,
+        day: key,
+        hours: orig?.hours || found.hours || null,
+        projects: orig?.projects || found.projects || null
+      });
+    } else {
+      out.push({
+        day: key,
+        tokens: 0,
+        ioTokens: 0,
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        sessions: 0,
+        threads: 0,
+        costUsd: 0,
+        models: [],
+        hours: orig?.hours || null,
+        projects: orig?.projects || null
+      });
+    }
+  }
+  return out;
+}
+
+function modelSeriesOf(activity) {
+  const days = normalizedDays(activity);
+  return CARDS.makeSeries(days, activity?.data?.modelColors || null);
+}
+
+function dayModelsList(dayObj, activity) {
+  if (!dayObj) return [];
+  const series = modelSeriesOf(activity);
+  const items = CARDS.dayModelsForChart(dayObj, series, lang, isDarkMode()) || [];
+  return items.map((m) => ({
+    ...m,
+    name: m.label || m.id,
+    className: m.slot ? `series-${m.slot}` : '',
+    styleColor: m.color || ''
+  }));
+}
+
+function todayActivityModels(activity) {
+  const cal = buildCalendarDays(activity, 1);
+  const today = cal[0];
+  if (!today || !today.tokens) return { total: 0, cost: 0, rows: [] };
+  const items = dayModelsList(today, activity);
+  return {
+    total: today.tokens,
+    cost: Number(today.costUsd) || 0,
+    rows: items.map((m) => ({
+      name: m.label || m.name,
+      tokens: m.tokens || 0,
+      share: today.tokens ? (m.tokens || 0) / today.tokens : 0,
+      className: m.className || '',
+      styleColor: m.styleColor || ''
+    }))
+  };
+}
+
+// ---- 响应式图表宽高计算 ----
+function getChartWidth() {
+  const pad = window.innerWidth <= 350 ? 28 : 40;
+  const measured = els.tokenCard?.clientWidth || (window.innerWidth - pad);
+  return Math.max(240, Math.min(390, Math.floor(measured)));
+}
+
+function getChartHeight(hasBanner) {
+  const short = window.innerHeight <= 780;
+  let ceiling;
+  if (!short) {
+    ceiling = 238;
+  } else if (window.innerHeight > 690) {
+    ceiling = 212;
+  } else {
+    ceiling = 182;
+  }
+  const target = Math.max(88, ceiling - (hasBanner ? 34 : 0));
+  const navTop = els.viewSwitch?.getBoundingClientRect()?.top || 0;
+  const cardTop = els.tokenCard?.getBoundingClientRect()?.top || 0;
+  if (navTop > cardTop && cardTop > 0) {
+    // 顶部与底部安全区（刘海/灵动岛/Home 指示条）会压缩视口中间白页空间，以实测可用高做动态约束；
+    // 无安全区的 390×844 / 390×746 与大屏 430×932 下可用高大于 ceiling，仍精确保持 238 / 212。
+    const overhead = short ? 104 : 120;
+    const avail = Math.floor(navTop - cardTop - overhead);
+    return Math.max(88, Math.min(target, avail));
+  }
+  return target;
+}
+
+function getRadarScatterHeight(hasBanner) {
+  const short = window.innerHeight <= 780;
+  let ceiling;
+  if (!short) ceiling = 210;
+  else if (window.innerHeight > 690) ceiling = 204;
+  else ceiling = 156;
+  const target = Math.max(84, ceiling - (hasBanner ? 34 : 0));
+  const navTop = els.viewSwitch?.getBoundingClientRect()?.top || 0;
+  const bodyTop = els.radarBody?.getBoundingClientRect()?.top || 0;
+  if (navTop > bodyTop && bodyTop > 0) {
+    const overhead = short ? 142 : 158;
+    const avail = Math.floor(navTop - bodyTop - overhead);
+    return Math.max(84, Math.min(target, avail));
+  }
+  return target;
+}
+
+function computeMobileKiteOptions(code) {
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  if (H <= 690) {
+    const w = W <= 350 ? 128 : W <= 384 ? 148 : 162;
+    const r = code === 'ja'
+      ? (W <= 350 ? 19 : 23)
+      : code === 'en'
+        ? (W <= 350 ? 23 : 27)
+        : (W <= 350 ? 27 : W <= 384 ? 32 : 35);
+    return { lang: code, phone: true, width: w, height: 120, radius: r };
+  }
+  if (W <= 384) {
+    const w = W <= 364 ? 150 : 164;
+    const r = code === 'ja'
+      ? (W <= 364 ? 21 : 24)
+      : code === 'en'
+        ? (W <= 364 ? 29 : 33)
+        : (W <= 364 ? 35 : 40);
+    return { lang: code, phone: true, width: w, height: 158, radius: r };
+  }
+  if (W <= 405) {
+    const h = H <= 780 ? 162 : 172;
+    const w = code === 'zh' ? 178 : 182;
+    const r = code === 'ja' ? 29 : code === 'en' ? 38 : 46;
+    return { lang: code, phone: true, width: w, height: h, radius: r };
+  }
+  const h = H <= 780 ? 162 : 174;
+  const w = code === 'zh' ? 184 : 188;
+  const r = code === 'ja' ? 31 : code === 'en' ? 40 : 48;
+  return { lang: code, phone: true, width: w, height: h, radius: r };
+}
+
+// ============================================================================
+// 渲染核心
+// ============================================================================
+
 function applyState(state) {
-  const nextLanguage = TEXT[state.language] ? state.language : 'zh-CN';
-  const languageChanged = !currentState || lang !== nextLanguage;
+  const nextLanguage = TEXT[state?.language] ? state.language : 'zh-CN';
   currentState = state;
+  lastGoodStateAt = Date.now();
   lang = nextLanguage;
   document.documentElement.lang = lang;
-  const providerIds = Object.keys(state.providers || {});
-  if (!providerIds.includes(provider)) provider = providerIds[0] || 'codex';
-  if (languageChanged) renderStaticText();
-  renderProviders(providerIds);
-  if (!renderFrame) renderFrame = window.requestAnimationFrame(() => {
-    renderFrame = null;
-    render();
-  });
+  els.app.dataset.lang = langCode();
+  const providerIds = providerIdsFromState(state);
+  if (!providerIds.includes(provider)) provider = providerIds[0];
+  renderStaticText();
+  scheduleRender();
   if (!document.body.classList.contains('ready')) {
-    window.requestAnimationFrame(() => {
-      document.body.classList.add('ready');
+    window.requestAnimationFrame(() => document.body.classList.add('ready'));
+  }
+}
+
+function scheduleRender() {
+  if (!renderFrame) {
+    renderFrame = window.requestAnimationFrame(() => {
+      renderFrame = null;
+      render();
     });
   }
 }
 
 function renderStaticText() {
-  document.querySelectorAll('[data-ui-copy]').forEach((node) => { node.textContent = T(node.dataset.uiCopy); });
-  // 页面标题、大标题和导航的读屏名称也跟着界面语言走（2.1.0 前写死中文）。
   document.title = T('appTitle');
-  const heading = document.querySelector('.app-title, header h1:not(#pairingTitle)');
-  if (heading) heading.textContent = T('appTitle');
   els.providerSwitch?.setAttribute('aria-label', T('providerNav'));
-  document.querySelector('.view-switch')?.setAttribute('aria-label', T('viewNav'));
-  const viewLabels = { usage: 'usage', reset: 'viewReset', radar: 'radar' };
-  els.viewButtons.forEach((button) => { button.textContent = T(viewLabels[button.dataset.view] || 'usage'); });
-  els.footerStatus.textContent = T(connectionMode === 'cloud' ? 'cloudReadOnly' : 'readOnly');
-  els.syncDeviceButton.title = T('unpair');
-  els.syncDeviceButton.setAttribute('aria-label', T('unpair'));
-  document.querySelector('.token-heading h2').textContent = T('tokenTitle');
-  if (els.radarSubtabs[0]) els.radarSubtabs[0].textContent = T('radarSubtabIntelligence');
-  if (els.radarSubtabs[1]) els.radarSubtabs[1].textContent = T('radarSubtabQuota');
-  if (els.recommendedTitle) els.recommendedTitle.textContent = T('recommendedModel');
-  if (els.iqDegradeTitle) els.iqDegradeTitle.textContent = T('degradationAlert');
-  if (els.iqTitle) els.iqTitle.textContent = T('iqModelsTitle');
-  if (els.modelUsageTitle) els.modelUsageTitle.textContent = T('modelUsageTitle');
-  if (els.modelUsagePeriod) els.modelUsagePeriod.textContent = T('modelUsagePeriod');
-  if (els.quotaRadarTitle) els.quotaRadarTitle.textContent = T('radarTitle');
-  if (els.resetTitle) els.resetTitle.textContent = T('reset');
-  const sortLabels = { iq: 'iqSortIq', value: 'iqSortValue', speed: 'iqSortSpeed' };
-  els.iqSortButtons.forEach((button) => {
-    button.textContent = T(sortLabels[button.dataset.iqSort] || 'iqSortIq');
-  });
-}
-
-function renderProviders(providerIds) {
-  const key = providerIds.join(',');
-  if (els.providerSwitch.dataset.providers !== key) {
-    els.providerSwitch.dataset.providers = key;
-    els.providerSwitch.style.setProperty('--provider-count', providerIds.length || 1);
-    els.providerSwitch.innerHTML = providerIds.map((id) => (
-      `<button class="provider-button" type="button" data-provider="${escapeHtml(id)}">${escapeHtml(currentState.providers[id].label)}</button>`
-    )).join('');
+  els.viewSwitch?.setAttribute('aria-label', T('viewNav'));
+  els.refreshButton?.setAttribute('aria-label', T('refresh'));
+  els.refreshButton?.setAttribute('title', T('refresh'));
+  els.syncDeviceButton?.setAttribute('aria-label', T('unpair'));
+  els.syncDeviceButton?.setAttribute('title', T('unpair'));
+  const navMap = { usage: T('navUsage'), reset: T('navReset'), radar: T('navRadar') };
+  for (const [k, label] of Object.entries(navMap)) {
+    const node = document.querySelector(`[data-nav-label="${k}"]`);
+    if (node) node.textContent = label;
   }
-  els.providerSwitch.style.setProperty('--provider-index', Math.max(0, providerIds.indexOf(provider)));
-  els.providerSwitch.querySelectorAll('.provider-button').forEach((button) => {
-    button.classList.toggle('active', button.dataset.provider === provider);
-  });
-  CARDS.syncProviderStrip(els.providerSwitch, providerIds.length);
-}
-
-function render() {
-  const providerData = currentState?.providers?.[provider];
-  document.body.dataset.provider = provider;
-  document.body.dataset.view = activeView;
-  if (!providerData) return;
-  // 附加平台（Kimi / GLM / Qwen）只有额度，没有本机 Token 记录和雷达：对应的区块收起来。
-  const hasActivity = Boolean(providerData.activity);
-  // 3.0.0 起视图是「用量 / 重置 / 雷达」（和桌面一致）：雷达只有 GPT 有，重置 GPT、Claude、Google 都有，附加平台只有用量。
-  const hasRadar = (providerData.capabilities?.radar ?? (provider === 'codex')) && Boolean(providerData.radar);
-  const hasReset = (providerData.capabilities?.resetTab ?? hasActivity) && Boolean(providerData.usage);
-  document.body.dataset.providerKind = hasActivity || hasRadar ? 'main' : 'extra';
-  document.body.dataset.radar = hasRadar ? 'on' : 'off';
-  document.body.dataset.reset = hasReset ? 'on' : 'off';
-  syncViewThumb();
-  els.tokenHeading.hidden = !hasActivity;
-  els.tokenCard.hidden = !hasActivity;
-  if ((!hasRadar && activeView === 'radar') || (!hasReset && activeView === 'reset')) {
-    selectView('usage');
-    return;
-  }
-  restoreDisclosures();
-  if (activeView === 'usage') {
-    const planLabel = providerData.usage?.data?.planType
-      ? ` · ${formatPlanType(providerData.usage.data.planType)}`
-      : '';
-    els.usageHeading.textContent = T('usageTitle', { name: providerData.label }) + planLabel;
-    els.usageHeading.title = els.usageHeading.textContent;
-    // 卡片上写的是「多久后重置」，所以分钟数也算进签名：数据没变，过一分钟也要重画。
-    renderSection('usage', [providerData.usage, providerData.activity?.data?.windows, minuteStamp()], () => renderUsage(providerData.usage, providerData.activity));
-    renderServiceBanner(providerData.serviceStatus, provider === 'codex' ? 'OpenAI' : providerData.label);
-    if (hasActivity) {
-      renderSection('activity', [providerData.activity, selectedDayByProvider[provider], selectedBucketByProvider[provider]?.[tokenRange], isoDate(new Date()), tokenRange], () => renderActivity(providerData.activity));
-    }
-    renderSection('pace', [providerData.usage?.data, providerData.history?.day?.at(-1)?.t, minuteStamp()], () => renderPaceCard(providerData.usage?.data, providerData.history));
-    fitPaceCard();
-    return;
-  }
-  els.paceCard.hidden = true;
-  els.paceToggle.hidden = true;
-  if (activeView === 'reset') {
-    renderSection('reset', [providerData.usage, providerData.manualCredits, minuteStamp()], () => renderResetView(providerData.usage, providerData.manualCredits));
-    return;
-  }
-  renderRadar(providerData.radar, providerData.usage, providerData.activity);
-}
-
-function minuteStamp() {
-  return Math.floor(Date.now() / 60_000);
-}
-
-function formatPlanType(value) {
-  const text = String(value || '').trim();
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
-}
-
-
-
-const MOBILE_QUOTA_MODE_KEY = 'cmm.mobile.quotaCardMode';
-const mobileQuotaMode = (() => {
-  try {
-    const raw = JSON.parse(window.localStorage.getItem(MOBILE_QUOTA_MODE_KEY) || '{}');
-    return raw && typeof raw === 'object' ? raw : {};
-  } catch {
-    return {};
-  }
-})();
-const MOBILE_SWITCH_ICON = '<svg class="quota-toggle-icon" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.2h7M7.4 2.2l2.1 2-2.1 2M9.5 7.8h-7M4.6 5.8l-2.1 2 2.1 2"/></svg>';
-
-function displayGroupName(raw, currentProvider = provider) {
-  const text = String(raw || '').trim();
-  if (currentProvider === 'antigravity') {
-    if (/^gemini$/i.test(text)) return 'Antigravity';
-    if (/claude/i.test(text) && /gpt/i.test(text)) return 'GPT/Claude';
-  }
-  return text;
-}
-
-function mobileQuotaModeKey(currentProvider, kind) {
-  return currentProvider === 'antigravity' ? 'antigravity' : `${currentProvider}:${kind}`;
-}
-
-function buildMobileQuotaOptions(usage, currentProvider, kind, activityWindows) {
-  const isFive = kind === 'five';
-  const baseWindow = isFive ? usage?.primaryWindow : usage?.secondaryWindow;
-  if (!baseWindow) return [];
-  const scopedList = (usage?.extraWindows || []).filter((item) => item && scopedWindowName(item));
-  const matchingExtras = scopedList.filter((item) => (
-    isFive
-      ? item.fold === 'five'
-      : item.fold === 'week' || (!item.fold && !['antigravity','minimax'].includes(currentProvider))
-  ));
-  const mainLabel = currentProvider === 'antigravity'
-    ? displayGroupName(baseWindow.group, currentProvider)
-    : matchingExtras.length
-      ? (currentProvider === 'claude' ? 'Claude' : T('providerPrimary'))
-      : displayGroupName(baseWindow.group, currentProvider);
-  const options = [{
-    id: 'main',
-    group: String(baseWindow.group || '').trim() || 'main',
-    label: mainLabel,
-    window: baseWindow,
-    paceKey: isFive ? 'five' : 'week',
-    activityWindow: isFive ? activityWindows.fiveHour : activityWindows.week,
-    tone: ''
-  }];
-  for (const extra of matchingExtras) {
-    const name = String(extra.name || '').trim();
-    options.push({
-      id: `extra:${name}`,
-      group: String(extra.group || '').trim() || name,
-      label: displayGroupName(extra.group || scopedWindowName(extra), currentProvider),
-      window: extra,
-      paceKey: `extra:${name}`,
-      // 和桌面一样：只用这个专项限额自己那份本机用量，没有就不显示。
-      activityWindow: activityWindows.extras?.[name] || null,
-      tone: isFive ? 'scoped-five' : 'scoped'
-    });
-  }
-  return options;
-}
-
-function resolveMobileQuotaOption(options, currentProvider, kind) {
-  if (!options.length) return { option: null, index: 0 };
-  if (options.length === 1) return { option: options[0], index: 0 };
-  const saved = mobileQuotaMode[mobileQuotaModeKey(currentProvider, kind)];
-  let found = -1;
-  if (currentProvider === 'antigravity') {
-    if (saved === 'secondary') found = 1;
-    else if (saved && saved !== 'primary') found = options.findIndex((item) => item.group === saved);
-  } else {
-    found = options.findIndex((item) => item.id === saved);
-  }
-  const index = found >= 0 && found < options.length ? found : 0;
-  return { option: options[index], index };
-}
-
-els.quotaGrid?.addEventListener('click', (event) => {
-  const toggle = event.target.closest('[data-quota-toggle]');
-  if (!toggle || !els.quotaGrid.contains(toggle)) return;
-  event.preventDefault();
-  const providerData = currentState?.providers?.[provider];
-  const usage = providerData?.usage?.data;
-  if (!usage) return;
-  const kind = toggle.dataset.quotaKind;
-  const options = buildMobileQuotaOptions(usage, provider, kind, providerData.activity?.data?.windows || {});
-  if (options.length < 2) return;
-  const { index } = resolveMobileQuotaOption(options, provider, kind);
-  const next = options[(index + 1) % options.length];
-  mobileQuotaMode[mobileQuotaModeKey(provider, kind)] = provider === 'antigravity' ? next.group : next.id;
-  try { window.localStorage.setItem(MOBILE_QUOTA_MODE_KEY, JSON.stringify(mobileQuotaMode)); } catch {}
-  renderUsage(providerData.usage, providerData.activity);
-  const nextToggle = els.quotaGrid.querySelector(`[data-quota-toggle][data-quota-kind="${kind}"]`);
-  nextToggle?.focus({ preventScroll: true });
-  fitPaceCard();
-  enterContent(nextToggle?.closest('.quota-card'));
-});
-
-function renderUsage(usageSlice, activitySlice) {
-  // 获取失败或超过 staleAfterMs 没刷新：标题右侧改成橙色的「数据截至 hh:mm」，卡片照常显示上次的数。
-  // Antigravity 没开时沿用的读数也写时间，但不用橙色（4.1.0）。
-  const held = Boolean(usageSlice?.data?.heldAt);
-  const stale = Boolean(usageSlice?.data && usageSlice.fetchedAt)
-    && (held || usageSlice.status === 'error' || Boolean(PACE?.isStale(usageSlice.fetchedAt, usageSlice.staleAfterMs)));
-  els.usageUpdated.textContent = stale
-    ? T('dataAsOf', { time: formatAsOf(usageSlice.fetchedAt) })
-    : formatUpdated(usageSlice?.fetchedAt);
-  els.usageUpdated.classList.toggle('stale', stale && !held);
-  const usage = usageSlice?.data;
-  if (['deepseek', 'qwen'].includes(provider) || (!usage && currentState?.providers?.[provider]?.capabilities && !['codex','claude','antigravity'].includes(provider))) {
-    updateHtml(els.quotaGrid, CARDS.localCards(provider, usage, activitySlice?.data?.windows, lang, usageSlice?.error));
-    return;
-  }
-  if (!usage) {
-    updateHtml(els.quotaGrid, empty(usageSlice?.error));
-    return;
-  }
-  const activityWindows = activitySlice?.data?.windows || {};
-  const cards = [];
-  const handledExtras = new Set();
-  let attributionWindow = usage.secondaryWindow;
-  let attributionActivity = activityWindows.week;
-  // 3.1.1：看整个周额度时，额度去向把官方的对话 · Cowork 单列一行；切到 Fable 等专项限额时没有入口拆分，不列。
-  let attributionSurfaces = usageSlice?.data?.surfaceBreakdown || null;
-
-  if (usage.fiveHourUnlimited) {
-    cards.push(unlimitedTemplate(T('label5h'), activityWindows.fiveHour));
-  } else if (usage.primaryWindow) {
-    const fiveOptions = buildMobileQuotaOptions(usage, provider, 'five', activityWindows);
-    fiveOptions.forEach((opt) => { if (opt.id !== 'main') handledExtras.add(opt.window); });
-    const { option: activeFive, index: fiveIdx } = resolveMobileQuotaOption(fiveOptions, provider, 'five');
-    cards.push(quotaTemplate(activeFive?.window || usage.primaryWindow, T('label5h'), {
-      kind: 'five',
-      activityWindow: activeFive ? activeFive.activityWindow : activityWindows.fiveHour,
-      detailKey: 'fiveHour',
-      paceKey: activeFive?.paceKey || 'five',
-      cardOptions: fiveOptions,
-      activeOptionIndex: fiveIdx,
-      cardTone: activeFive?.tone || ''
-    }));
-  }
-  if (usage.secondaryWindow) {
-    const weekOptions = buildMobileQuotaOptions(usage, provider, 'week', activityWindows);
-    weekOptions.forEach((opt) => { if (opt.id !== 'main') handledExtras.add(opt.window); });
-    const { option: activeWeek, index: weekIdx } = resolveMobileQuotaOption(weekOptions, provider, 'week');
-    if (activeWeek) {
-      attributionWindow = activeWeek.window;
-      attributionActivity = activeWeek.activityWindow;
-      if (activeWeek.id !== 'main') attributionSurfaces = null;
-    }
-    cards.push(quotaTemplate(activeWeek?.window || usage.secondaryWindow, T('labelWeek'), {
-      kind: 'week',
-      activityWindow: activeWeek ? activeWeek.activityWindow : activityWindows.week,
-      detailKey: 'week',
-      paceKey: activeWeek?.paceKey || 'week',
-      cardOptions: weekOptions,
-      activeOptionIndex: weekIdx,
-      cardTone: activeWeek?.tone || ''
-    }));
-  }
-
-  const extraWindows = usage.extraWindows || [];
-  const compact = extraWindows.length > 1;
-  const slimRows = [];
-  extraWindows.forEach((windowValue, index) => {
-    const name = scopedWindowName(windowValue);
-    if (!handledExtras.has(windowValue)) {
-      const prefix = windowValue.creditPack ? '' : windowValue.fold === 'five' ? T('label5h') : T('labelWeek');
-      slimRows.push(quotaSlimRowTemplate(windowValue, name || T('labelWeek'), name && !compact ? prefix : ''));
-    }
-  });
-  // 额度去向（2.0.0）：一整块接在额度卡下面，跟着标题行的「使用明细」按钮一起展开（渲染在 cards.js，和桌面同一份）。
-  const attribution = CARDS.attributionHtml(CARDS.attributionModel(attributionWindow, attributionActivity, { surfaces: attributionSurfaces }), { lang });
-  // Claude 本周按入口拆分（3.0.2），和桌面同一份。
-  const surfaces = provider === 'codex'
-    ? CARDS.codexBreakdownHtml(activityWindows.week?.codexBreakdown, { lang })
-    : CARDS.surfaceBreakdownHtml(attributionSurfaces, { lang });
-  const markup = cards.length || slimRows.length
-    ? `${cards.join('')}${slimRows.length ? `<div class="quota-slim-rows${compact ? ' compact' : ''}">${slimRows.join('')}</div>` : ''}${attribution}${surfaces}`
-    : '';
-  updateHtml(els.quotaGrid, markup || empty(usageSlice?.error));
-}
-
-// 专项限额的显示名、卡片标题后的分组名：规则和桌面 renderer.js 同名函数一致。
-function scopedWindowName(windowValue) {
-  return String(windowValue?.label || windowValue?.name || '').trim();
-}
-
-function cardLabel(base, windowValue) {
-  const group = displayGroupName(windowValue?.group, provider);
-  return group ? `${base} · ${group}` : base;
-}
-
-function remainingPercentOf(windowValue) {
-  return clamp(Math.round(Number(windowValue?.remainingPercent) || 0), 0, 100);
-}
-
-function quotaFooter(windowValue) {
-  // 这次没读出来、沿用上次值的窗口：写明是几点的数（3.0.2）。
-  if (windowValue.stale) {
-    const asOf = Number(windowValue.asOf);
-    if (!Number.isFinite(asOf) || asOf <= 0) return T('staleFooterNoTime');
-    const date = new Date(asOf);
-    return T('staleFooter', { time: `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` });
-  }
-  if (windowValue.resetAt) return formatReset(windowValue.resetAt);
-  return T(windowValue.inactive ? 'inactiveFooter' : 'noReset');
-}
-
-function quotaTemplate(windowValue, label, {
-  kind = 'five',
-  activityWindow = null,
-  detailKey = null,
-  paceKey = null,
-  cardOptions = [],
-  activeOptionIndex = 0,
-  cardTone = ''
-} = {}) {
-  const remaining = remainingPercentOf(windowValue);
-  const critical = !windowValue.inactive && remaining <= 10;
-  const resolvedPaceKey = paceKey || (kind === 'five' ? 'five' : kind === 'week' ? 'week' : extraPaceKey(windowValue));
-  const pace = windowValue.inactive ? null : windowPace(windowValue, resolvedPaceKey);
-  const serious = !critical && pace?.tier === 'serious';
-  const toneClass = !critical && cardTone ? ` quota-tone-${cardTone}` : '';
-
-  let group = '';
-  let groupTag = '';
-  if (cardOptions.length > 1) {
-    const active = cardOptions[activeOptionIndex] || cardOptions[0];
-    group = active.label;
-    const hiddenCritical = cardOptions.some((opt, idx) => (
-      idx !== activeOptionIndex
-      && !opt.window?.inactive
-      && Number.isFinite(Number(opt.window?.remainingPercent))
-      && Number(opt.window.remainingPercent) <= 10
-    ));
-    const next = cardOptions[(activeOptionIndex + 1) % cardOptions.length];
-    const tip = T('switchQuotaGroupTip', { next: next.label });
-    groupTag = `<button type="button" class="quota-group-tag quota-group-toggle" data-quota-toggle="1" data-quota-kind="${escapeHtml(kind)}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(`${active.label} · ${tip}`)}">${hiddenCritical ? '<i class="quota-toggle-alert" aria-hidden="true"></i>' : ''}<span class="quota-toggle-label">${escapeHtml(active.label)}</span>${MOBILE_SWITCH_ICON}</button>`;
-  } else {
-    group = displayGroupName(windowValue.group, provider);
-    if (group) groupTag = `<span class="quota-group-tag">${escapeHtml(group)}</span>`;
-  }
-
-  const fullTitle = T('remaining', { label });
-  const titleRest = fullTitle.startsWith(label) ? fullTitle.slice(label.length) : '';
-  const titleHtml = group && titleRest
-    ? `<span class="quota-top-label" aria-label="${escapeHtml(fullTitle)}">${escapeHtml(label)}<span class="quota-top-rest">${escapeHtml(titleRest)}</span></span>`
-    : `<span class="quota-top-label">${escapeHtml(fullTitle)}</span>`;
-  return `
-    <article class="quota-card quota-card-${kind}${critical ? ' critical' : ''}${serious ? ' pace-serious' : ''}${toneClass}" style="--quota:${remaining}%">
-      <div class="quota-top${group ? ' has-group' : ''}">${titleHtml}${groupTag}</div>
-      <div class="quota-value-row"><strong class="quota-value">${remaining}%</strong>${critical ? '' : paceFlagHtml(pace)}</div>
-      <div class="quota-progress" aria-hidden="true"><i></i>${paceTickHtml(pace)}</div>
-      <small>${escapeHtml(quotaFooter(windowValue))}</small>
-      ${quotaActivityTemplate(detailKey, activityWindow, windowValue, null)}
-    </article>
-  `;
-}
-
-function unlimitedTemplate(label, activityWindow = null) {
-  return `
-    <article class="quota-card quota-card-five quota-card-unlimited" style="--quota:100%">
-      <div class="quota-top">${escapeHtml(T('remaining', { label }))}</div>
-      <strong class="quota-value">${escapeHtml(T('unlimitedBadge'))}</strong>
-      <div class="quota-progress" aria-hidden="true"><i></i></div>
-      <small>${escapeHtml(T('unlimitedFooter'))}</small>
-      ${quotaActivityTemplate('fiveHour', activityWindow)}
-    </article>
-  `;
-}
-
-function quotaSlimRowTemplate(windowValue, label, prefix = '') {
-  const remaining = remainingPercentOf(windowValue);
-  const critical = !windowValue.inactive && remaining <= 10;
-  const pace = windowPace(windowValue, extraPaceKey(windowValue));
-  const serious = !critical && pace?.tier === 'serious';
-  // 行内没有空位放「偏快 N」：只在名称前放一个 ▲，颜色只落在图标上。
-  const icon = !critical && ['warning', 'serious'].includes(pace?.tier)
-    ? `<i class="pace-icon tier-${pace.tier}" role="img" aria-label="${escapeHtml(T('paceAheadShort'))}">▲</i>`
-    : '';
-  const prefixHtml = prefix ? `<span class="quota-slim-prefix">${escapeHtml(prefix)} · </span>` : '';
-  return `
-    <div class="quota-slim-row${critical ? ' critical' : ''}${serious ? ' pace-serious' : ''}" style="--quota:${remaining}%">
-      <span class="quota-slim-name">${icon}${prefixHtml}${escapeHtml(T('remaining', { label }))}</span>
-      <small>${escapeHtml(quotaFooter(windowValue))}</small>
-      <strong>${remaining}%</strong>
-      <span class="quota-slim-bar" aria-hidden="true"><i></i>${paceTickHtml(pace)}</span>
-    </div>
-  `;
-}
-
-// ---- 节奏 ----
-// 进度条显示的是「剩余」，匀速刻度放在「按匀速此刻应剩」的位置：填充短于刻度就是用得比匀速快。
-// 只给 GPT / Claude 算：附加平台的窗口长度不固定，算出来没有意义。
-function extraPaceKey(windowValue) {
-  return `extra:${String(windowValue?.name || '').trim() || 'limit'}`;
-}
-
-function windowPace(windowValue, key) {
-  if (!PACE || !windowValue || windowValue.inactive || currentState?.providers?.[provider]?.capabilities?.usageHistory === false) return null;
-  return PACE.computePace(windowValue, { durationMs: PACE.windowDurationMs(key, provider) });
-}
-
-function paceTickHtml(pace) {
-  if (!pace?.ready || pace.elapsedPercent === null) return '';
-  const left = clamp(100 - pace.elapsedPercent, 0, 100);
-  return `<span class="pace-tick" style="--pace-left:${left.toFixed(1)}%"></span>`;
-}
-
-function paceFlagHtml(pace) {
-  if (!pace?.ready || !['warning', 'serious'].includes(pace.tier)) return '';
-  const delta = Math.round(Math.abs(pace.delta));
-  return `<em class="pace-flag tier-${pace.tier}" aria-label="${escapeHtml(T('paceAheadShort'))}"><i aria-hidden="true">▲</i><span>${escapeHtml(T('paceAheadBadge', { delta }))}</span></em>`;
-}
-
-function paceWindowName(entry) {
-  if (provider === 'antigravity') {
-    if (entry.key === 'five') return cardLabel(T('windowName5h'), entry.window);
-    if (entry.key === 'week') return cardLabel(T('windowNameWeek'), entry.window);
-    const group = displayGroupName(scopedWindowName(entry.window) || entry.name || '', provider);
-    if (entry.window?.fold === 'five') return group ? `${T('windowName5h')} · ${group}` : T('windowName5h');
-    if (entry.window?.fold === 'week') return group ? `${T('windowNameWeek')} · ${group}` : T('windowNameWeek');
-  }
-  if (entry.key === 'five') return T('windowName5h');
-  if (entry.key === 'week') return provider === 'deepseek' ? CARDS.budgetLabel(lang) : T('windowNameWeek');
-  return T('windowNameScoped', { name: entry.name || '' });
-}
-
-// 和桌面面板 paceLine 同一套判断，文案按手机宽度缩短。
-function paceLineFor(entry) {
-  const pace = entry?.pace;
-  if (!pace) return null;
-  const window = paceWindowName(entry);
-  const delta = Math.round(Math.abs(pace.delta || 0));
-  switch (pace.status) {
-    case 'exhausted':
-      return { text: T('paceExhausted', { window, time: formatMoment(pace.resetAt) }), tier: 'critical' };
-    case 'reset':
-      return { text: T('paceResetPending', { window }), tier: 'neutral' };
-    case 'early':
-      return { text: T('paceEarly', { window }), tier: 'neutral' };
-    case 'unknown':
-    case 'idle':
-      return { text: T('paceUnknown', { window }), tier: 'neutral' };
-    default:
-      break;
-  }
-  if (!pace.lastsUntilReset && pace.runOutAt) {
-    return { text: T('paceRunOut', { window, delta, time: formatMoment(pace.runOutAt) }), tier: pace.tier };
-  }
-  if (pace.status === 'behind') return { text: T('paceBehind', { window, delta }), tier: 'good' };
-  return { text: T('paceSteady', { window }), tier: 'good' };
-}
-
-// 今天之内只写时刻，跨天带上日期（周限额的用完时间常在几天后）。
-function formatMoment(value) {
-  const date = new Date(Number(value) || value);
-  if (Number.isNaN(date.getTime())) return '--';
-  const today = new Date();
-  return date.toDateString() === today.toDateString() ? formatClock(date.getTime()) : formatDateTime(date.getTime());
-}
-
-// ---- 官方状态 ----
-const SERVICE_LEVELS = ['maintenance', 'minor', 'major', 'critical'];
-
-function renderServiceBanner(status, name) {
-  const banner = els.serviceBanner;
-  const level = SERVICE_LEVELS.includes(status?.level) ? status.level : null;
-  document.body.classList.toggle('service-alert', Boolean(level));
-  if (!level) {
-    banner.hidden = true;
-    return;
-  }
-  const affected = (status.components || []).filter((item) => item.level && item.level !== 'none').map((item) => item.name);
-  const detail = status.incidents?.[0]?.name || affected.join(' / ');
-  banner.className = `service-banner level-${level}`;
-  if (status.home && /^https:\/\//.test(status.home)) banner.href = status.home;
-  else banner.removeAttribute('href');
-  updateHtml(banner, `<i class="service-dot" aria-hidden="true"></i><b>${escapeHtml(T('serviceStatusLine', { name, level: T(`serviceLevel_${level}`) }))}</b>${detail ? `<span>${escapeHtml(detail)}</span>` : ''}`);
-  banner.hidden = false;
-}
-
-// ---- 近 24 小时曲线 + 节奏说明 ----
-// 曲线画「已用 %」（和桌面面板的额度曲线一致），虚线是当前最紧那个窗口的匀速线。
-// 按住或滑过曲线，第一行换成那个时刻的读数；松手 1.5 秒后恢复节奏说明。
-const MINI_TREND_SPAN_MS = 24 * 3600_000;
-const MINI_TREND_GAP_MS = 45 * 60_000;
-const MINI_TREND_W = 300;
-const MINI_TREND_H = 52;
-const MINI_TREND_PAD = 3;
-let miniTrendModel = null;
-let miniTrendRestoreTimer = null;
-
-function finiteOrNull(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-function miniTrendX(t, start) {
-  return clamp((t - start) / MINI_TREND_SPAN_MS, 0, 1) * MINI_TREND_W;
-}
-
-function miniTrendY(value) {
-  const usable = MINI_TREND_H - MINI_TREND_PAD * 2;
-  return MINI_TREND_PAD + (1 - clamp(value, 0, 100) / 100) * usable;
-}
-
-function miniTrendSeries(usage, points) {
-  const series = [];
-  if (provider === 'antigravity') {
-    const hasGroups = Boolean(usage.primaryWindow?.group || usage.secondaryWindow?.group || (usage.extraWindows || []).length);
-    if (!usage.fiveHourUnlimited && usage.primaryWindow) {
-      const group = displayGroupName(usage.primaryWindow.group, provider);
-      series.push({
-        key: 'five',
-        cls: 'five',
-        label: hasGroups && group ? `5h · ${group}` : T('label5h'),
-        read: (point) => point.five
-      });
-    }
-    if (usage.secondaryWindow) {
-      const group = displayGroupName(usage.secondaryWindow.group, provider);
-      series.push({
-        key: 'week',
-        cls: 'week',
-        label: hasGroups && group ? `7d · ${group}` : T('labelWeek'),
-        read: (point) => point.week
-      });
-    }
-    const extras = (usage.extraWindows || [])
-      .filter((item) => item && !item.inactive && String(item.name || '').trim())
-      .slice()
-      .sort((a, b) => (a.fold === 'five' ? 0 : 1) - (b.fold === 'five' ? 0 : 1));
-    for (const item of extras) {
-      const name = String(item.name).trim();
-      const isFive = item.fold === 'five';
-      const period = isFive ? '5h' : item.fold === 'week' ? '7d' : '';
-      const group = displayGroupName(scopedWindowName(item), provider);
-      series.push({
-        key: `extra:${name}`,
-        cls: isFive ? 'scoped-five' : 'scoped',
-        label: period && group ? `${period} · ${group}` : group,
-        read: (point) => point.ex?.[name]
-      });
-    }
-    return series.filter((item) => points.some((point) => finiteOrNull(item.read(point)) !== null));
-  }
-  if (!usage.fiveHourUnlimited && usage.primaryWindow) series.push({ key: 'five', cls: 'five', label: cardLabel(T('label5h'), usage.primaryWindow), read: (point) => point.five });
-  if (usage.secondaryWindow) series.push({ key: 'week', cls: 'week', label: provider === 'deepseek' ? CARDS.budgetLabel(lang) : cardLabel(T('labelWeek'), usage.secondaryWindow), read: (point) => point.week });
-  // 专项周限额只画一条：两条同色的线分不清，第二条以后只看卡片。
-  const scoped = (usage.extraWindows || []).find((item) => item && !item.inactive && String(item.name || '').trim());
-  if (scoped) {
-    const name = String(scoped.name).trim();
-    series.push({ key: `extra:${name}`, cls: 'scoped', label: scopedWindowName(scoped), read: (point) => point.ex?.[name] });
-  }
-  return series.filter((item) => points.some((point) => finiteOrNull(item.read(point)) !== null));
-}
-
-function miniTrendPath(points, read, start, now) {
-  let path = '';
-  let previous = null;
-  for (const point of points) {
-    const t = Number(point.t);
-    const value = finiteOrNull(read(point));
-    if (!(t >= start && t <= now) || value === null) {
-      previous = null;
-      continue;
-    }
-    const command = previous === null || t - previous > MINI_TREND_GAP_MS ? 'M' : 'L';
-    path += `${command}${miniTrendX(t, start).toFixed(1)} ${miniTrendY(value).toFixed(1)}`;
-    previous = t;
-  }
-  return path;
-}
-
-function renderPaceCard(usage, history) {
-  const card = els.paceCard;
-  const points = (Array.isArray(history?.day) ? history.day : []).filter((point) => Number.isFinite(Number(point?.t)));
-  const now = Date.now();
-  const start = now - MINI_TREND_SPAN_MS;
-  const series = usage && currentState?.providers?.[provider]?.capabilities?.usageHistory !== false ? miniTrendSeries(usage, points) : [];
-  const entries = usage && PACE ? PACE.listWindows(usage, { provider, now }) : [];
-  const focus = PACE?.mostUrgent(entries) || null;
-  const line = paceLineFor(focus);
-  // 近 24 小时少于两个点时画不出曲线（刚升级或刚配对），整张卡先不显示。
-  const plotted = series.some((item) => points.filter((point) => Number(point.t) >= start && finiteOrNull(item.read(point)) !== null).length >= 2);
-  if (!series.length || !line || !plotted) {
-    miniTrendModel = null;
-    card.dataset.ready = '';
-    updateHtml(card, '');
-    return;
-  }
-  const grid = [0, 50, 100].map((value) => `<line class="mini-grid${value === 0 ? ' base' : ''}" x1="0" x2="${MINI_TREND_W}" y1="${miniTrendY(value).toFixed(1)}" y2="${miniTrendY(value).toFixed(1)}" vector-effect="non-scaling-stroke"/>`).join('');
-  const focusSeries = series.find((item) => item.key === focus.key);
-  let guide = '';
-  const pace = focus.pace;
-  if (focusSeries && pace?.ready && pace.startAt && pace.durationMs) {
-    const from = Math.max(pace.startAt, start);
-    const to = Math.min(now, pace.resetAt || now);
-    if (to > from) {
-      const at = (t) => miniTrendY(((t - pace.startAt) / pace.durationMs) * 100);
-      guide = `<path class="mini-guide series-${focusSeries.cls}" d="M${miniTrendX(from, start).toFixed(1)} ${at(from).toFixed(1)}L${miniTrendX(to, start).toFixed(1)} ${at(to).toFixed(1)}" vector-effect="non-scaling-stroke"/>`;
-    }
-  }
-  const paths = series.map((item) => `<path class="mini-series series-${item.cls}" d="${miniTrendPath(points, item.read, start, now)}" vector-effect="non-scaling-stroke"/>`).join('');
-  // 末端圆点用 HTML 画：SVG 横向拉伸时圆会变形。
-  const dots = series.map((item) => {
-    const last = points.filter((point) => Number(point.t) >= start && finiteOrNull(item.read(point)) !== null).at(-1);
-    if (!last) return '';
-    const left = (miniTrendX(Number(last.t), start) / MINI_TREND_W) * 100;
-    return `<span class="mini-dot series-${item.cls}" style="left:${left.toFixed(2)}%;top:${miniTrendY(finiteOrNull(item.read(last))).toFixed(1)}px"></span>`;
-  }).join('');
-  const legend = series.map((item) => `<span class="mini-key series-${item.cls}"><i></i>${escapeHtml(item.label)}</span>`).join('')
-    + (guide ? `<span class="mini-key mini-key-guide"><i></i>${escapeHtml(T('trendPaceLegend'))}</span>` : '');
-  const icon = ['warning', 'serious', 'critical'].includes(line.tier)
-    ? `<i class="pace-icon tier-${line.tier}" aria-hidden="true">▲</i>`
-    : '';
-  miniTrendModel = { points, series, start, summary: line.text, defaultHtml: `${icon}<span>${escapeHtml(line.text)}</span>` };
-  card.dataset.ready = '1';
-  updateHtml(card, `
-    <div class="pace-line" aria-live="polite">${miniTrendModel.defaultHtml}</div>
-    <div class="mini-trend" role="img" aria-label="${escapeHtml(T('trendLabel'))}">
-      <div class="mini-plot">
-        <svg viewBox="0 0 ${MINI_TREND_W} ${MINI_TREND_H}" preserveAspectRatio="none" aria-hidden="true">${grid}${guide}${paths}</svg>
-        ${dots}
-        <span class="mini-cursor" hidden></span>
-      </div>
-      ${[100, 50, 0].map((value) => `<span class="mini-y" aria-hidden="true" style="top:${miniTrendY(value).toFixed(1)}px">${value}%</span>`).join('')}
-    </div>
-    <div class="mini-trend-foot">
-      <span>${escapeHtml(T('trendAxisStart'))}</span>
-      <span class="mini-legend">${legend}</span>
-      <span>${escapeHtml(T('trendAxisNow'))}</span>
-    </div>
-  `);
-}
-
-function showMiniTrendReadout(event) {
-  const chart = event.target.closest?.('.mini-trend');
-  const plot = chart?.querySelector('.mini-plot');
-  if (!plot || !miniTrendModel) return;
-  clearTimeout(miniTrendRestoreTimer);
-  const rect = plot.getBoundingClientRect();
-  const ratio = clamp((event.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
-  const { points, series, start } = miniTrendModel;
-  const t = start + ratio * MINI_TREND_SPAN_MS;
-  let nearest = null;
-  for (const point of points) {
-    const distance = Math.abs(Number(point.t) - t);
-    if (Number(point.t) >= start && (!nearest || distance < nearest.distance)) nearest = { point, distance };
-  }
-  const line = els.paceCard.querySelector('.pace-line');
-  const cursor = chart.querySelector('.mini-cursor');
-  if (!line || !cursor) return;
-  if (event.type === 'pointerdown' && chart.hasPointerCapture && event.pointerId != null) {
-    try { chart.setPointerCapture(event.pointerId); } catch {}
-  }
-  if (!nearest || nearest.distance > MINI_TREND_GAP_MS) {
-    line.innerHTML = miniTrendModel.defaultHtml;
-    cursor.hidden = true;
-    return;
-  }
-  const values = series
-    .map((item) => {
-      const value = finiteOrNull(item.read(nearest.point));
-      return value === null ? '' : T('trendUsed', { label: item.label, value: Math.round(value) });
-    })
-    .filter(Boolean);
-  line.innerHTML = `<span>${escapeHtml(T('trendReadout', { time: formatClock(Number(nearest.point.t)), values: values.join(' · ') }))}</span>`;
-  cursor.style.left = `${((miniTrendX(Number(nearest.point.t), start) / MINI_TREND_W) * 100).toFixed(2)}%`;
-  cursor.hidden = false;
-}
-
-function hideMiniTrendReadout(event) {
-  if (event.type === 'pointerleave' && !event.target.matches('.mini-trend')) return;
-  if (!event.target.closest?.('.mini-trend') || !miniTrendModel) return;
-  clearTimeout(miniTrendRestoreTimer);
-  const restore = () => {
-    const line = els.paceCard.querySelector('.pace-line');
-    const cursor = els.paceCard.querySelector('.mini-cursor');
-    if (line && miniTrendModel) line.innerHTML = miniTrendModel.defaultHtml;
-    if (cursor) cursor.hidden = true;
-  };
-  if (event.pointerType === 'mouse') restore();
-  else miniTrendRestoreTimer = window.setTimeout(restore, 1500);
-}
-
-// 修复手册第 10 项：一屏放得下就整张显示；放不下（小屏、展开了明细、有故障横幅）时不再整张藏掉，
-// 留一行「额度曲线 · 摘要」的展开入口，点开后曲线接在下面、整页自然滚动。旋转屏幕、展开收起明细后重新量。
-let compactPaceOpen = false;
-els.paceToggle.addEventListener('click', () => {
-  compactPaceOpen = !compactPaceOpen;
-  fitPaceCard();
-  if (compactPaceOpen) els.paceCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-});
-function fitPaceCard() {
-  const card = els.paceCard;
-  const toggle = els.paceToggle;
-  if (!card || !toggle) return;
-  toggle.hidden = true;
-  card.hidden = activeView !== 'usage' || card.dataset.ready !== '1';
-  if (card.hidden) return;
-  if (document.documentElement.scrollHeight <= window.innerHeight + 1) return;
-  toggle.hidden = false;
-  card.hidden = !compactPaceOpen;
-  const summary = miniTrendModel?.summary || '';
-  updateHtml(toggle, `<span class="pace-disclosure-title">${escapeHtml(T('trendToggle'))}</span>${summary ? `<small>${escapeHtml(summary)}</small>` : ''}`);
-  toggle.setAttribute('aria-expanded', String(compactPaceOpen));
-  toggle.setAttribute('aria-label', summary ? `${T('trendToggle')} · ${summary}` : T('trendToggle'));
-}
-
-// 卡片右上角箭头点开的明细：具体的重置时刻，加上同一周期内的本机 Token 用量。
-function quotaActivityTemplate(detailKey, activityWindow, windowValue = null, scopedWindow = null) {
-  const rows = [];
-  if (windowValue?.resetAt) {
-    rows.push(`<div class="quota-activity-row"><span>${escapeHtml(T('resetTime'))}</span><b>${escapeHtml(formatDateTime(windowValue.resetAt))}</b></div>`);
-  }
-  // 并进「一周」卡的专项限额：手机上没有悬停提示，它的重置时间放在这里。
-  if (scopedWindow?.resetAt) {
-    rows.push(`<div class="quota-activity-row"><span>${escapeHtml(T('scopedResetTime', { name: scopedWindowName(scopedWindow) }))}</span><b>${escapeHtml(formatDateTime(scopedWindow.resetAt))}</b></div>`);
-  }
-  if (activityWindow) {
-    const tone = cacheHitTone(activityWindow.cachedInputTokens, activityWindow.inputTokens);
-    const titleKey = detailKey === 'fiveHour' ? 'windowUsage5h' : 'windowUsageWeek';
-    rows.push(`<div class="quota-activity-row"><span>${escapeHtml(T(titleKey))}</span><b>${escapeHtml(T('totalShort', { value: formatTokens(activityWindow.tokens, false) }))}</b></div>`);
-    rows.push(`<div class="quota-activity-row">
-      <span>${escapeHtml(T('io', { value: formatTokens(activityWindow.ioTokens, false) }))}</span>
-      <em class="cache-hit-rate ${tone}">${escapeHtml(T('cacheHitShort', {
-        value: formatCacheHitRate(activityWindow.cachedInputTokens, activityWindow.inputTokens)
-      }))}</em>
-    </div>`);
-  }
-  if (!detailKey || !rows.length) return '';
-  return `
-    <details class="quota-activity inline-details" data-detail="quota-activity">
-      <summary aria-label="${escapeHtml(T('quotaDetails'))}"><span>${escapeHtml(T('quotaDetails'))}</span></summary>
-      <div class="disclosure-content">${rows.join('')}</div>
-    </details>
-  `;
-}
-
-// 5 小时卡和一周卡的明细共用标题行右侧这一个按钮（1.1.1，和桌面一致）：一起展开、一起收起，
-// 免得只展开一张、并排的另一张空出一截。两张卡的明细用同一个 data-detail，展开状态也一起记。
-function quotaDetailsList() {
-  return [...els.quotaGrid.querySelectorAll('details.quota-activity')];
-}
-
-function syncQuotaDetailsToggle() {
-  const button = els.quotaDetailsToggle;
-  if (!button || !els.quotaGrid) return;
-  const details = quotaDetailsList();
-  const open = details.some((detail) => detail.open);
-  button.hidden = !details.length;
-  button.setAttribute('aria-expanded', String(open));
-  const label = T('quotaDetails');
-  if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
-}
-
-els.quotaDetailsToggle?.addEventListener('click', () => {
-  const details = quotaDetailsList();
-  if (!details.length) return;
-  const open = !details.some((detail) => detail.open);
-  disclosureState.set(`${provider}:quota-activity`, open);
-  details.forEach((detail) => { detail.open = open; });
-  syncQuotaDetailsToggle();
-});
-
-// 大数字和单位分开排：数字用圆体，单位用小一号的次要色。
-function tokenValueHtml(value) {
-  const unit = lang === 'en-US' ? 'tokens' : 'token';
-  return `${escapeHtml(formatTokens(value, false))}<small> ${unit}</small>`;
-}
-
-function renderActivity(activitySlice) {
-  const activity = activitySlice?.data;
-  els.tokenUpdated.textContent = activitySlice?.fetchedAt ? formatClock(activitySlice.fetchedAt) : '';
-  if (activity?.scanProgress) {
-    const { done, total } = activity.scanProgress;
-    els.tokenUpdated.textContent = (lang === 'ja-JP' ? '読込中 ' : lang === 'en-US' ? 'Scanning ' : '扫描中 ') + Math.floor(done / total * 100) + '%';
-  }
-  if (!activity) {
-    els.tokenRange.hidden = true;
-    dismissTokenTip();
-    currentTokenView = null;
-    currentWeekSeries = null;
-    currentTokenActivity = null;
-    updateHtml(els.tokenCard, empty(activitySlice?.error));
-    return;
-  }
-  renderTokenRangeToggle();
-  // 合计、对比和分组都由共用模块按同一张「按天的表」算：近 30 天来自日志，更早的来自电脑上落盘的日汇总（2.0.0）。
-  const view = CARDS.buildView(tokenRange, activity);
-  const range = view.range;
-  const chartView = range !== 'month';
-  const dayView = range === 'week' || range === 'month';
-  const days = normalizeDays(activity.days || []);
-  // 7 天 / 30 天选的是某一天；1 年选的是某个月；周报就是上周一到周日。
-  const rangeDays = range === 'week' ? days.slice(-TOKEN_WEEK.WEEK_DAYS) : days;
-  const today = days.at(-1) || emptyDay(new Date());
-  const selectedDay = dayView ? rangeDays.find((day) => day.day === selectedDayByProvider[provider]) || today : null;
-  const selectedBucket = dayView ? null : CARDS.selectedBucket(view, selectedBucketByProvider[provider]?.[range]);
-  const totals = view.totals;
-  currentTokenView = view;
-  currentTokenActivity = activity;
-  // 30 天也算一套（按这 30 天的合计），所选那天的型号拆分和 7 天的柱子同一个颜色（3.0.3）。
-  currentWeekSeries = CARDS.seriesFor(view);
-  // 30 天格子在其余视图里照样排出来、只是藏起来，柱状图叠在同一格里按它的高度排：切换时卡片尺寸不动。
-  const totalLabel = T(range === 'week' ? 'totalWeek' : 'total');
-  const detailBody = dayView
-    ? `
-        <dl class="detail-metrics">
-          ${detailMetric(T('today'), T('io', { value: formatTokens(today.ioTokens, false) }))}
-          ${detailMetric(totalLabel, T('io', { value: formatTokens(totals.ioTokens, false) }))}
-          ${detailMetric(T('today'), T('cacheHit', { value: formatCacheHitRate(today.cachedInputTokens, today.inputTokens) }))}
-          ${detailMetric(totalLabel, T('cacheHit', { value: formatCacheHitRate(totals.cachedInputTokens, totals.inputTokens) }))}
-        </dl>
-        <div class="selected-day-detail" id="tokenDetail">${tokenDetailHtml(selectedDay)}</div>`
-    : CARDS.bucketDetailHtml(view, selectedBucket, { lang, series: currentWeekSeries });
-  const summaryText = dayView
-    ? `${formatDay(selectedDay.day)} · ${CARDS.dayTokenLabel(selectedDay, activity.chatDays, formatTokens(selectedDay.tokens))}`
-    : CARDS.summaryText(selectedBucket, lang, view);
-
-  // 深浅按这 30 天里的排名分五档（3.0.0，和桌面同一个函数），见 token-week.js 的 heatLevels。
-  const dayLevels = TOKEN_WEEK.heatLevels(days.map((day) => day.tokens));
-  updateHtml(els.tokenCard, `
-    <div class="token-summary">
-      <div>
-        <span>${escapeHtml(T('todayUsed'))}</span>
-        <strong>${CARDS.dayTokenLabel(today, activity.chatDays, tokenValueHtml(today.tokens))}</strong>
-      </div>
-      <div>
-        <span class="token-stat-label"><span>${escapeHtml(CARDS.statLabel(view, lang))}</span>${CARDS.changeHtml(view, lang)}</span>
-        <strong>${CARDS.rangeTokenLabel(view, activity.chatDays, tokenValueHtml(totals.tokens))}</strong>
-      </div>
-    </div>
-    <div class="token-stage${chartView ? ' is-week' : ''}${tokenRangeEnter ? ' range-enter' : ''}">
-    <div class="heatmap"${chartView ? ' inert aria-hidden="true"' : ''}>
-      ${days.map((day, index) => `
-        <button
-          class="heat-cell${day.day === (selectedDay || today).day ? ' active' : ''}"
-          type="button"
-          data-day="${escapeHtml(day.day)}"
-          aria-pressed="${day.day === (selectedDay || today).day}"
-          data-level="${dayLevels[index]}"
-          aria-label="${escapeHtml(day.day)}"
-        >${escapeHtml(day.day.endsWith('-01') ? String(Number(day.day.slice(5, 7))) + '/1' : String(Number(day.day.slice(-2))))}</button>
-      `).join('')}
-    </div>
-    ${chartView ? CARDS.chartHtml(view, {
-      lang,
-      skin: 'mobile',
-      selectedKey: range === 'week' ? selectedDay.day : selectedBucket?.key,
-      series: currentWeekSeries
-    }) : ''}
-    </div>
-    <details class="inline-details token-more" data-detail="token-metrics">
-      <summary><span id="selectedDayLabel">${escapeHtml(summaryText)}</span>${totals.pendingCloudPoints > 0
-        ? '<small>' + escapeHtml(CARDS.text(lang, 'pendingCloudShort', { n: Number(totals.pendingCloudPoints.toFixed(3)) })) + '</small>' : ''}</summary>
-      <div class="disclosure-content">${CARDS.pendingCloudHtml(totals, lang)}${detailBody}
-      </div>
-    </details>
-  `);
-  CARDS.fitLegends(els.tokenCard);
-  // 刷新或修改选中日期会重建图表。同一个目标仍可见时，将弹窗重新关联到新节点。
-  if (tipTarget && !tipTarget.isConnected) {
-    const previous = tipTarget.dataset;
-    const target = els.tokenCard.querySelector('.token-stage :is(.week-col, .heat-cell).active:not([inert] *)');
-    if (target && dayView && previous.day === selectedDay?.day) {
-      showTokenTip(target, selectedDay, CARDS.dayTooltipModels(selectedDay, currentWeekSeries), false, false);
-    } else if (target && selectedBucket && previous.bucket === selectedBucket.key) {
-      showTokenTip(target, selectedBucket.totals, CARDS.tooltipModels(selectedBucket, currentWeekSeries), true, false);
-    } else dismissTokenTip();
-  }
-}
-
-function readTokenRange() {
-  try {
-    return CARDS.normalizeRange(localStorage.getItem(TOKEN_RANGE_KEY));
-  } catch {
-    return 'month';
-  }
-}
-
-function renderTokenRangeToggle() {
-  els.tokenRange.hidden = false;
-  els.tokenRange.setAttribute('aria-label', T('tokenRangeAria'));
-  // 选中底块是容器的伪元素，按 data-range 滑到对应按钮下面（1.1.1；2.0.0 起四段，按钮和桌面同一份）
-  els.tokenRange.dataset.range = tokenRange;
-  CARDS.syncRange(els.tokenRange, tokenRange, lang, 'token-range-button');
-}
-
-// 所选那天的详情：会话数、成本、命中率，下面是按小时分布和 5 小时窗口（2.0.0，和桌面同一份）；
-// 7 天视图再多列一份按模型的拆分（颜色和柱子一致，渲染在 cards.js，和桌面同一份）。
-function tokenDetailHtml(day) {
-  const bucket = tokenRange === 'week' && currentTokenView
-    ? currentTokenView.buckets.find((item) => item.key === day.day)
-    : null;
-  const totals = bucket ? bucket.totals : tokenRange === 'month' ? day : null;
-  const models = totals && currentWeekSeries ? CARDS.modelsHtml(totals, { lang, series: currentWeekSeries }) : '';
-  const hours = CARDS.hoursHtml(day, {
-    lang,
-    windows: currentTokenActivity?.fiveHourWindows,
-    fiveHourUnlimited: currentTokenActivity?.fiveHourUnlimited
-  });
-  return tokenDetailTemplate(day) + hours + models + CARDS.chatActivityHtml(currentTokenActivity?.chatDays?.[day.day], lang);
-}
-
-function normalizeDays(rawDays) {
-  const byDay = new Map(rawDays.map((day) => [day.day, day]));
-  const days = [];
-  const today = new Date();
-  for (let offset = 29; offset >= 0; offset -= 1) {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset);
-    const key = isoDate(date);
-    const source = byDay.get(key) || {};
-    const hasCacheMetrics = source.inputTokens !== null
-      && source.inputTokens !== undefined
-      && source.cachedInputTokens !== null
-      && source.cachedInputTokens !== undefined
-      && Number.isFinite(Number(source.inputTokens))
-      && Number.isFinite(Number(source.cachedInputTokens));
-    days.push({
-      day: key,
-      chatWorkTokens: source.chatWorkTokens,
-      cloudPoints: source.cloudPoints,
-      tokens: Number(source.tokens ?? source.value ?? 0) || 0,
-      ioTokens: Number(source.ioTokens || 0) || 0,
-      inputTokens: hasCacheMetrics ? Math.max(0, Number(source.inputTokens)) : null,
-      cachedInputTokens: hasCacheMetrics ? Math.max(0, Number(source.cachedInputTokens)) : null,
-      threads: Number(source.threads || 0) || 0,
-      costUsd: Number(source.costUsd || 0) || 0,
-      models: Array.isArray(source.models) ? source.models : [],
-      // 本地时间每小时的 token（2.0.0），单日明细画按小时分布
-      hours: Array.isArray(source.hours) && source.hours.length === 24 ? source.hours : null
-    });
-  }
-  return days;
-}
-
-function tokenDetailTemplate(day) {
-  const detailMeta = `${T('sessions', { count: day.threads })} · ${T('cost', { value: formatUsd(day.costUsd) })}`;
-  const cacheText = T('cacheHit', { value: formatCacheHitRate(day.cachedInputTokens, day.inputTokens) });
-  // 日期和总量已经写在这一栏的标题行里，这里只补会话数、折算成本和命中率。
-  return `
-    <strong>${escapeHtml(formatDay(day.day))}</strong>
-    <span>${escapeHtml(detailMeta)} · <em class="cache-hit-rate ${cacheHitTone(day.cachedInputTokens, day.inputTokens)}">${escapeHtml(cacheText)}</em></span>
-  `;
-}
-
-function renderRadar(radarSlice, usageSlice, activitySlice) {
-  const radar = radarSlice?.data;
-  const items = radarItemsForProvider(radar);
-  const updatedAt = provider === 'claude'
-    ? radar?.iqUpdatedAt || radar?.updatedAt
-    : radar?.modelIq?.updatedAt || radar?.monitoredAt || radar?.modelIq?.latestDate;
-  els.iqUpdated.textContent = formatRadarTime(updatedAt) || formatUpdated(radarSlice?.fetchedAt);
-  if (radar?.modelIq?.timestampBasis === 'read') els.iqUpdated.textContent = T('radarReadAt', { t: formatDateTime(updatedAt) });
-  els.radarSource.textContent = provider === 'claude' ? T('sourceClaude') : T('sourceCodex');
-  // 没有任何雷达数据时，推荐模型卡和排序按钮都是空壳，收起来只留一句说明。
-  els.radarView.classList.toggle('radar-no-data', !radar);
-  if (activeRadarView === 'intelligence') {
-    renderSection('iq', [radarSlice, radarSortByProvider[provider], radarExpandedByProvider[provider], radarLatestByProvider[provider]], () => renderIqCards(items, radarSlice));
-    const timestamp = Date.parse(updatedAt);
-    const notices = [];
-    const fourMode = isCodexFourMode(radar?.modelIq);
-    if (radar?.modelIq?.scoreMode === 'radar-bench-v2-150') {
-      notices.push(T('radarBenchNotice'));
-      if (radar.modelIq.partial) notices.push(T('radarPartialRead', { n: radar.modelIq.receivedCount, total: radar.modelIq.requestedCount }));
-    } else if (fourMode) {
-      notices.push(T('radarFourNotice', { date: formatRadarRoundDate(radar.modelIq.roundTestedAt) }));
-      if (radar.modelIq.partial) notices.push(T('radarFourPartial', { n: radar.modelIq.receivedCount, total: radar.modelIq.requestedCount }));
-    }
-    if (radar && radarSlice?.error) notices.push(radarSlice.error);
-    if (Number.isFinite(timestamp) && Date.now() - timestamp > 72 * 3600_000) {
-      notices.push(T('radarSourceStale', { date: new Intl.DateTimeFormat(lang, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(timestamp) }));
-    }
-    if (radarLatestByProvider[provider] && !items.some((item) => item.isLatest && item.isCurrentGeneration && radarScore(item) !== null)) notices.push(T('radarLatestPending'));
-    els.radarDataNotice.textContent = notices.join(' ');
-    els.radarDataNotice.hidden = !notices.length;
-    els.radarDataNotice.classList.toggle('info', (radar?.modelIq?.scoreMode === 'radar-bench-v2-150' || fourMode) && !radarSlice?.error);
-    const stale = Number.isFinite(timestamp) && Date.now() - timestamp > 72 * 3600_000;
-    const partial = radar?.modelIq?.partial;
-    els.radarBriefStatus.hidden = !radarSlice?.error && !stale && !partial;
-    els.radarBriefStatus.textContent = radarSlice?.error || stale ? T('radarAttention')
-      : partial ? T(fourMode ? 'radarFourPartialShort' : 'radarPartialShort', { n: radar.modelIq.receivedCount, total: radar.modelIq.requestedCount }) : '';
-  } else {
-    renderSection('quota', [radarSlice, activitySlice?.data], () => {
-      renderModelUsage(radar, activitySlice);
-      renderQuotaRadar(radar, provider);
-    });
-  }
-  syncRadarView();
-}
-
-// 四题众测分榜（scoreMode 形如 codex-four-weighted-150-v2），和桌面面板同一套判断。
-function isCodexFourMode(modelIq) {
-  return typeof modelIq?.scoreMode === 'string' && modelIq.scoreMode.startsWith('codex-four');
-}
-
-function formatRadarRoundDate(value) {
-  const timestamp = Date.parse(value);
-  return Number.isFinite(timestamp)
-    ? new Intl.DateTimeFormat(lang, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(timestamp)
-    : '--';
-}
-
-const RADAR_TASK_LABELS = {
-  combined: 'iqTaskCombined',
-  pompeii: 'iqTaskPompeii',
-  pelican: 'iqTaskPelican',
-  candy: 'iqTaskCandy'
-};
-
-function radarTaskScores(item) {
-  return Array.isArray(item?.taskScores)
-    ? item.taskScores.filter((task) => RADAR_TASK_LABELS[task?.key])
-    : [];
-}
-
-function trimDecimal(value) {
-  return String(Number(Number(value).toFixed(1)));
-}
-
-function formatTaskPoints(task) {
-  const points = Number(task?.points);
-  const max = Number(task?.max);
-  if (task?.points === null || task?.points === undefined || !Number.isFinite(points)) return T('metricPending');
-  return Number.isFinite(max) && max > 0 ? `${trimDecimal(points)}/${trimDecimal(max)}` : trimDecimal(points);
-}
-
-function radarItemsForProvider(radar) {
-  if (!radar) return [];
-  return provider === 'claude' ? radar.items || [] : radar.modelIq?.items || [];
-}
-
-const RADAR_PAUSED_CODE = 'radar-source-unavailable';
-
-function renderIqCards(allItems, radarSlice = null) {
-  const error = radarSlice?.error || null;
-  const latestOnly = Boolean(radarLatestByProvider[provider]);
-  const items = latestOnly ? allItems.filter((item) => item.isLatest && item.isCurrentGeneration) : allItems;
-  const names = provider === 'codex'
-    ? [...new Set(allItems.filter((item) => item.isLatest && item.isCurrentGeneration).map((item) => item.modelLabel))]
-      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
-    : [];
-  els.modelCatalogNotice.hidden = names.length === 0;
-  els.modelCatalogNames.textContent = T('latestModels', { models: names.join(' / ') });
-  els.latestModelsFilter.textContent = T(latestOnly ? 'allModels' : 'onlyLatestModels');
-  els.latestModelsFilter.setAttribute('aria-pressed', String(latestOnly));
-  if (!items.length) {
-    renderRadarSummary([]);
-    const paused = !radarSlice?.data && radarSlice?.errorCode === RADAR_PAUSED_CODE;
-    updateHtml(els.iqList, paused
-      ? `<div class="empty radar-paused"><strong>${escapeHtml(T('radarPaused'))}</strong><p>${escapeHtml(T('radarPausedHint'))}</p></div>`
-      : empty(error || T('noIqData')));
-    els.expandModels.hidden = true;
-    return;
-  }
-
-  const sort = radarSortByProvider[provider] || 'iq';
-  const sortedItems = sortRadarItems(items, sort);
-  const expanded = Boolean(radarExpandedByProvider[provider]);
-  const visibleSet = new Set(expanded ? sortedItems : sortedItems.slice(0, 6));
-  const groups = groupRadarItems(sortedItems, visibleSet, expanded);
-  renderRadarSummary(allItems.filter((item) => !item.catalogOnly));
-
-  els.iqSortButtons.forEach((button) => {
-    const active = button.dataset.iqSort === sort;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-    const labels = { iq: 'iqSortIq', value: 'iqSortValue', speed: 'iqSortSpeed' };
-    button.textContent = `${T(labels[button.dataset.iqSort] || 'iqSortIq')}${active ? (sort === 'speed' ? ' ↑' : ' ↓') : ''}`;
-  });
-
-  updateHtml(els.iqList, groups.map((group) => `
-    <section class="mobile-model-group ${escapeHtml(group.key)}">
-      <div class="mobile-model-group-head">
-        <span><i class="model-group-dot" aria-hidden="true"></i><strong>${escapeHtml(group.label)}</strong></span>
-        <em>${group.total}</em>
-      </div>
-      <div class="mobile-iq-group-items">
-        ${group.items.map(mobileIqTemplate).join('')}
-      </div>
-    </section>
-  `).join(''));
-
-  const hiddenCount = Math.max(0, sortedItems.length - 6);
-  els.expandModels.hidden = hiddenCount === 0;
-  els.expandModels.textContent = expanded ? T('collapseModels') : T('expandModels', { n: hiddenCount });
-  els.expandModels.setAttribute('aria-expanded', String(expanded));
-}
-
-// 按原站显示精度（两位小数）比较 IQ：四题分榜常有多档并列满分，浮点误差不该拆开它们。
-function radarScoreKey(item) {
-  const score = radarScore(item);
-  return score === null ? null : Math.round(score * 100) / 100;
-}
-
-function sortRadarItems(items, sort) {
-  return items.slice().sort((left, right) => {
-    if (sort === 'value') {
-      const valueOrder = compareRadarNumbers(radarValueScore(left), radarValueScore(right));
-      if (valueOrder !== 0) return valueOrder;
-    } else if (sort === 'speed') {
-      const speedOrder = compareRadarNumbers(radarAverageSeconds(left), radarAverageSeconds(right), true);
-      if (speedOrder !== 0) return speedOrder;
-    }
-    const iqOrder = compareRadarNumbers(radarScoreKey(left), radarScoreKey(right));
-    if (iqOrder !== 0) return iqOrder;
-    // 同分时便宜的在前，推荐模型也就落在同分里最省钱的那一档。
-    const costOrder = compareRadarNumbers(radarAverageCost(left), radarAverageCost(right), true);
-    if (costOrder !== 0) return costOrder;
-    return String(left.modelLabel || left.label || '').localeCompare(String(right.modelLabel || right.label || ''), 'en', { sensitivity: 'base' });
-  });
-}
-
-function compareRadarNumbers(left, right, ascending = false) {
-  const leftNumber = Number(left);
-  const rightNumber = Number(right);
-  const leftValid = left !== null && left !== undefined && left !== '' && Number.isFinite(leftNumber);
-  const rightValid = right !== null && right !== undefined && right !== '' && Number.isFinite(rightNumber);
-  if (!leftValid && !rightValid) return 0;
-  if (!leftValid) return 1;
-  if (!rightValid) return -1;
-  return ascending ? leftNumber - rightNumber : rightNumber - leftNumber;
-}
-
-function radarScore(item) {
-  if (item?.score === null || item?.score === undefined || item?.score === '') return null;
-  const score = Number(item?.score);
-  return Number.isFinite(score) ? score : null;
-}
-
-function radarAverageCost(item) {
-  const average = Number(item?.averageCostUsd ?? item?.avgCostUsd);
-  if (Number.isFinite(average) && average > 0) return average;
-  const total = Number(item?.costUsd);
-  const tasks = Number(item?.tasks);
-  return Number.isFinite(total) && total > 0 && Number.isFinite(tasks) && tasks > 0 ? total / tasks : null;
-}
-
-function radarAverageSeconds(item) {
-  const seconds = Number(item?.averageTaskSeconds ?? item?.avgTaskSeconds);
-  if (Number.isFinite(seconds) && seconds > 0) return seconds;
-  const hours = Number(item?.wallHours);
-  return Number.isFinite(hours) && hours > 0 ? hours * 3600 : null;
-}
-
-function radarValueScore(item) {
-  const score = radarScore(item);
-  const cost = radarAverageCost(item);
-  return score !== null && cost !== null ? score / cost : null;
-}
-
-function groupRadarItems(items, visibleSet, expanded) {
-  const order = [
-    ['astra', T('modelGroupAstra')],
-    ['sol', T('modelGroupSol')],
-    ['terra', T('modelGroupTerra')],
-    ['luna', T('modelGroupLuna')],
-    ['other', T('modelGroupOther')]
-  ];
-  const grouped = new Map(order.map(([key, label]) => [key, { key, label, total: 0, items: [] }]));
-  items.forEach((item) => {
-    const key = radarModelGroup(item);
-    const group = grouped.get(key) || grouped.get('other');
-    group.total += 1;
-    if (expanded || visibleSet.has(item)) group.items.push(item);
-  });
-  return order.map(([key]) => grouped.get(key)).filter((group) => group.items.length);
-}
-
-function radarModelGroup(item) {
-  const label = `${item?.modelLabel || ''} ${item?.label || ''}`.toLowerCase();
-  if (label.includes('sol')) return 'sol';
-  if (label.includes('terra')) return 'terra';
-  if (label.includes('luna')) return 'luna';
-  if (label.includes('astra')) return 'astra';
-  return 'other';
-}
-
-function mobileIqTemplate(item) {
-  const score = radarScore(item);
-  const status = item.status || 'unknown';
-  const modelName = item.modelLabel || item.label || 'Model';
-  const reasoning = item.reasoningEffort ? String(item.reasoningEffort).toUpperCase() : T('metricPending');
-  const tasks = radarTaskScores(item);
-  const metrics = [
-    [T('iqMetricCost'), formatAverageCost(item), item.costBasis === 'official_standard_api_equivalent' ? T('radarCostEvidence', { n: item.costKnownSamples ?? '-', total: item.costTotalSamples ?? '-' }) : ''],
-    [T('iqMetricTime'), formatAverageTime(item)],
-    ...(tasks.length
-      ? tasks.map((task) => [T(RADAR_TASK_LABELS[task.key]), formatTaskPoints(task)])
-      : [
-          [T(item.sampleBasis === 'graded' ? 'iqMetricGraded' : 'iqMetricSamples'), formatSampleCount(item)],
-          [T('metricCoverage'), formatPassedRatio(item)]
-        ])
-  ];
-  return `
-    <details class="model-detail inline-details ${escapeHtml(status)}" data-detail="model:${escapeHtml(`${item.modelId || modelName}:${item.reasoningEffort || ''}`)}">
-      <summary class="model-summary">
-        <span class="model-identity"><strong>${escapeHtml(modelName)}</strong><small>${escapeHtml(reasoning)}</small></span>
-        <span class="model-score"><small>IQ</small><strong>${score === null ? '--' : score.toFixed(1)}</strong></span>
-      </summary>
-      <div class="disclosure-content">
-        <dl class="detail-metrics">${metrics.map(([label, value]) => detailMetric(label, value)).join('')}</dl>
-        ${item.costBasis === 'official_standard_api_equivalent' ? `<p class="detail-note">${escapeHtml(T('radarCostEvidence', { n: item.costKnownSamples ?? '-', total: item.costTotalSamples ?? '-' }))}</p>` : ''}
-      </div>
-    </details>
-  `;
-}
-
-function formatPassedRatio(item) {
-  if (item?.sampleBasis === 'graded' && item.coverage !== null && item.benchmarkTasks !== null) {
-    return T('radarCoverage', { n: item.coverage, total: item.benchmarkTasks });
-  }
-  if (item?.passed === null || item?.passed === undefined || item?.passed === ''
-    || item?.tasks === null || item?.tasks === undefined || item?.tasks === '') {
-    return T('metricPending');
-  }
-  const passed = Number(item?.passed);
-  const tasks = Number(item?.tasks);
-  return Number.isFinite(passed) && Number.isFinite(tasks)
-    ? T('passedRatio', { p: Math.round(passed), t: Math.round(tasks) })
-    : T('metricPending');
-}
-
-function formatAverageCost(item) {
-  const cost = radarAverageCost(item);
-  return cost === null ? '-' : `$${cost.toFixed(item?.costBasis === 'official_standard_api_equivalent' ? 2 : cost >= 10 ? 1 : 2)}`;
-}
-
-function formatAverageTime(item) {
-  const human = String(item?.averageTaskTimeHuman || '').trim();
-  if (human) return localizeRadarDuration(human);
-  const seconds = radarAverageSeconds(item);
-  if (seconds === null) return '-';
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}${T('secondsShort')}`;
-  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))}${T('minutesShort')}`;
-  return `${(seconds / 3600).toFixed(seconds >= 36_000 ? 0 : 1)}${T('hoursShort')}`;
-}
-
-function localizeRadarDuration(value) {
-  const match = String(value || '').match(/^([\d.]+)\s*(秒|分钟|小时|分|时)$/);
-  if (!match) return String(value || '');
-  if (match[2] === '秒') return `${match[1]}${T('secondsShort')}`;
-  if (match[2] === '分钟' || match[2] === '分') return `${match[1]}${T('minutesShort')}`;
-  return `${match[1]}${T('hoursShort')}`;
-}
-
-function formatSampleCount(item) {
-  const value = item?.sampleBasis === 'graded' ? item.sampleCount : item?.sampleCount24h;
-  if (value === null || value === undefined || value === '') return '-';
-  const count = Number(value);
-  return Number.isFinite(count) && count >= 0 ? String(Math.round(count)) : '-';
-}
-
-function renderRadarSummary(items) {
-  const recommended = sortRadarItems(items, 'iq')[0];
-  els.recommendedModel.textContent = recommended
-    ? recommended.modelLabel || recommended.label || 'Model'
-    : '--';
-  els.recommendedMeta.textContent = recommended
-    ? T('recommendedMeta', {
-        score: radarScore(recommended) === null ? '--' : radarScore(recommended).toFixed(1),
-        reasoning: recommended.reasoningEffort ? String(recommended.reasoningEffort).toUpperCase() : '-'
-      })
-    : T('recommendedWaiting');
-
-  const signal = radarDegradationSignal(items);
-  // 没有任何档位带历史分数时只会一直显示「样本积累中」，整行收起。
-  els.iqDegradeAlert.hidden = signal.level === 'neutral';
-  els.iqDegradeAlert.classList.toggle('warning', signal.level === 'warning');
-  els.iqDegradeAlert.classList.toggle('watch', signal.level === 'watch');
-  els.iqDegradeValue.textContent = signal.message;
-}
-
-function radarDegradationSignal(items) {
-  const changes = items.map((item) => {
-    const series = Array.isArray(item?.recentScores)
-      ? item.recentScores.filter((sample) => sample?.score !== null
-          && sample?.score !== undefined
-          && sample?.score !== ''
-          && Number.isFinite(Number(sample.score)))
-      : [];
-    if (series.length < 2) return null;
-    return { item, delta: Number(series.at(-1).score) - Number(series[0].score) };
-  }).filter(Boolean);
-  if (!changes.length) return { level: 'neutral', message: T('degradationMonitoring') };
-  const worst = changes.reduce((current, next) => next.delta < current.delta ? next : current);
-  const drop = Math.abs(worst.delta);
-  if (worst.delta <= -5) return { level: 'warning', message: T('degradationWarning', { model: worst.item.modelLabel || worst.item.label || 'Model', delta: drop.toFixed(1) }) };
-  if (worst.delta <= -2) return { level: 'watch', message: T('degradationWatch', { model: worst.item.modelLabel || worst.item.label || 'Model', delta: drop.toFixed(1) }) };
-  return { level: 'stable', message: T('degradationStable') };
-}
-
-function renderModelUsage(radar, activitySlice) {
-  const radarItems = radarItemsForProvider(radar);
-  const activityUsage = aggregateActivityModelUsage(activitySlice);
-  const rows = activityUsage.rows.map((row) => ({ ...row, radarItem: findRadarItemForModel(row.model, radarItems) }));
-  if (!rows.length) {
-    els.modelUsageSummary.innerHTML = '';
-    els.modelUsageRows.innerHTML = empty(activitySlice?.error || T('modelUsageNoActivity'));
-    return;
-  }
-  els.modelUsageSummary.innerHTML = `
-    <span>${escapeHtml(activityUsage.totalTokens > 0 ? T('modelUsageTotal', { v: formatTokens(activityUsage.totalTokens) }) : T('modelUsageNoActivity'))}</span>
-    ${activityUsage.totalCost > 0 ? `<strong>${escapeHtml(T('modelUsageEstimatedTotal', { v: formatUsd(activityUsage.totalCost) }))}</strong>` : ''}
-  `;
-  els.modelUsageRows.innerHTML = `
-    <div class="model-usage-row model-usage-head">
-      <span>${escapeHtml(T('modelUsageModel'))}</span><span>${escapeHtml(T('modelUsageTokens'))}</span><span>${escapeHtml(T('modelUsageShare'))}</span><span>${escapeHtml(T('modelUsageEstimate'))}</span>
-    </div>
-    ${rows.map((row) => {
-      const shareKnown = row.share !== null
-        && row.share !== undefined
-        && Number.isFinite(Number(row.share));
-      const share = shareKnown ? `${Math.round(Number(row.share) * 1000) / 10}%` : T('metricPending');
-      const bar = shareKnown ? `<i style="--share:${clamp(Number(row.share) * 100, 0, 100)}%"></i>` : '';
-      return `<div class="model-usage-row">
-        <span class="model-usage-model"><i class="model-usage-dot ${escapeHtml(radarModelGroup(row.radarItem || { modelLabel: row.model }))}" aria-hidden="true"></i><strong>${escapeHtml(formatModelName(row.model))}</strong></span>
-        <strong>${escapeHtml(row.tokens === null ? T('metricPending') : formatTokens(row.tokens, false))}</strong>
-        <span class="model-usage-share-cell"><span class="model-usage-share">${bar}</span><b>${escapeHtml(share)}</b></span>
-        <strong>${escapeHtml(row.estimatedCost === null ? T('metricPending') : formatUsd(row.estimatedCost))}</strong>
-      </div>`;
-    }).join('')}
-  `;
-}
-
-function aggregateActivityModelUsage(activitySlice) {
-  const days = Array.isArray(activitySlice?.data?.days)
-    ? activitySlice.data.days.filter((day) => !day.future && Array.isArray(day.models) && day.models.length)
-    : [];
-  if (!days.length) return { rows: [], totalTokens: 0, totalCost: 0 };
-  const latestDay = days.map((day) => String(day.day || '')).sort().at(-1);
-  const selectedDays = days.filter((day) => day.day === latestDay);
-  const modelMap = new Map();
-  selectedDays.forEach((day) => day.models.forEach((model) => {
-    const key = String(model?.model || '').trim();
-    if (key) modelMap.set(key, (modelMap.get(key) || 0) + Math.max(0, Number(model?.value) || 0));
-  }));
-  const totalTokens = [...modelMap.values()].reduce((sum, value) => sum + value, 0);
-  const totalCost = selectedDays.reduce((sum, day) => sum + Math.max(0, Number(day.costUsd) || 0), 0);
-  const rows = [...modelMap.entries()].sort((left, right) => right[1] - left[1]).map(([model, tokens]) => ({
-    model,
-    tokens,
-    share: totalTokens > 0 ? tokens / totalTokens : null,
-    estimatedCost: totalCost > 0 && totalTokens > 0 ? totalCost * tokens / totalTokens : null
-  }));
-  return { rows, totalTokens, totalCost };
-}
-
-function findRadarItemForModel(model, items) {
-  const key = normalizeModelKey(model);
-  return items.find((item) => [item?.modelLabel, item?.label].filter(Boolean).map(normalizeModelKey).some((candidate) => candidate.includes(key) || key.includes(candidate))) || null;
-}
-
-function normalizeModelKey(value) {
-  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
-// 型号写法和桌面一致（token-week.js）：claude-opus-5-5 → Opus 5.5，gpt-6.2-astra → GPT-6.2 Astra。
-function formatModelName(value) {
-  // 快照太大时折叠的型号（第 09 项），和「未知型号」分开写。
-  if (value === 'glaudex:folded-models') return CARDS.text(lang, 'modelsFolded');
-  if (/^glaudex:(?:cowork-estimate|chat-work)/.test(String(value || ''))) return CARDS.modelLabel(value, lang);
-  return TOKEN_WEEK.formatModelName(value) || 'Model';
-}
-
-function formatModelBenchmark(item) {
-  if (!item) return T('modelUsageUnavailable');
-  const parts = [];
-  const cost = formatAverageCost(item);
-  const time = formatAverageTime(item);
-  const samples = formatSampleCount(item);
-  if (cost !== '-') parts.push(T('modelUsageAvgCost', { v: cost }));
-  if (time !== '-') parts.push(time);
-  if (samples !== '-') parts.push(T('modelUsageSampleCount', { n: samples }));
-  return parts.length ? parts.join(' · ') : T('modelUsageUnavailable');
-}
-
-function renderQuotaRadar(radar, providerId) {
-  if (!radar) {
-    els.radarCard.innerHTML = empty(T('noQuotaRadar'));
-    return;
-  }
-  if (providerId === 'claude') {
-    const quota = radar.quota || {};
-    const byKey = Object.fromEntries((quota.usage || []).map((row) => [row.key, row]));
-    const rows = [
-      [T('measured'), formatUsd(quota.baseH5), formatUsd(quota.baseD7)],
-      [T('sharedUsed'), formatPercent(byKey.h5?.usedPercent), formatPercent(byKey.d7?.usedPercent)],
-      [T('reset'), byKey.h5?.resetText || '-', byKey.d7?.resetText || '-']
-    ];
-    els.radarCard.innerHTML = radarTableTemplate(T('tier'), rows);
-    return;
-  }
-  const rows = (radar.quotaRadar?.rows || []).map((row) => [row.tier || '-', formatUsd(row.five_h), formatUsd(row.seven_d)]);
-  els.radarCard.innerHTML = rows.length ? radarTableTemplate(T('tier'), rows) : empty(T('noQuotaRadar'));
-}
-
-function radarTableTemplate(firstLabel, rows) {
-  return `<div class="radar-table">
-    <div class="radar-row radar-head"><span>${escapeHtml(firstLabel)}</span><strong>5h</strong><strong>7d</strong></div>
-    ${rows.map(([label, five, week]) => `<div class="radar-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(five)}</strong><strong>${escapeHtml(week)}</strong></div>`).join('')}
-  </div>`;
-}
-
-// 重置视图（3.0.0，和桌面 renderer.js 的 renderResetCards 同一套内容）：
-// 最上面是重置卡（Google 的接口还没开放，写明「暂未开放」），下面是各额度窗口自动重置的时间。
-
-
-function renderResetView(usageSlice, manualCredits) {
-  const usage = usageSlice?.data;
-  els.resetTitle.textContent = T('viewReset');
-  els.resetSource.textContent = !['codex','claude','antigravity'].includes(provider) ? currentState.providers[provider].label : T(provider === 'claude' ? 'sourceClaudeOfficial' : provider === 'antigravity' ? 'sourceAntigravityOfficial' : 'sourceCodexOfficial');
-  const blocks = [
-    resetCreditsHtml(usage?.resetCredits),
-    manualCreditsHtml(manualCredits),
-    resetScheduleHtml(usage)
-  ].filter(Boolean);
-  els.resetCards.innerHTML = blocks.length ? blocks.join('') : empty(usageSlice?.error || T('noResetCards'));
-}
-
-function manualCreditsHtml(rows) {
-  if (!Array.isArray(rows) || !rows.length) return '';
-  const now = Date.now();
-  const count = rows.reduce((sum, row) => sum + (row.expiresAt > now ? row.count : 0), 0);
-  const items = [...rows].sort((a, b) => Number(a.expiresAt <= now) - Number(b.expiresAt <= now)).map((row) => {
-    const status = row.expiresAt > now ? 'available' : 'expired';
-    return resetTimelineItem(T('manualCreditCount', { n: row.count }), resetStatusLabel(status),
-      resetCreditDetail(row), resetStatusClass(status));
-  });
-  return `<div class="reset-timeline">
-    <div class="reset-timeline-summary"><span>${escapeHtml(T('manualCreditTitle'))}</span><strong>${escapeHtml(T('manualCreditTotal', { n: count }))}</strong></div>
-    ${items.join('')}
-  </div>`;
-}
-
-function resetCreditsHtml(credits) {
-  if (!credits) return '';
-  const items = credits.credits || [];
-  const withheld = !items.length && credits.unavailableReason && credits.unavailableReason !== 'no_grant';
-  const notReleased = withheld && credits.unavailableReason === 'not_released';
-  const summary = credits.error
-    ? T('resetCardsWithheld')
-    : withheld
-      ? T(notReleased ? 'resetNotReleasedShort' : 'resetCardsWithheld')
-      : T('creditsAvailable', { n: credits.availableCount ?? items.length });
-  let body = '';
-  if (credits.error) {
-    body = `<p class="reset-timeline-note">${escapeHtml(credits.error)}</p>`;
-  } else if (items.length) {
-    body = items.map((credit) => resetTimelineItem(
-      credit.title || resetKindTitle(credit.kind) || (provider === 'claude' ? T('resetCardFallback') : 'Codex reset'),
-      resetStatusLabel(credit.status),
-      resetCreditDetail(credit),
-      resetStatusClass(credit.status)
-    )).join('');
-  } else if (withheld) {
-    body = `<p class="reset-timeline-note">${escapeHtml(T(notReleased ? 'resetNotReleased' : 'resetWithheld'))}</p>`;
-  }
-  return `<div class="reset-timeline">
-    <div class="reset-timeline-summary"><span>${escapeHtml(T('resetCardsTitle'))}</span><strong>${escapeHtml(summary)}</strong></div>
-    ${body}
-  </div>`;
-}
-
-function resetScheduleRows(usage) {
-  if (!usage) return [];
-  if (provider === 'antigravity') {
-    const windows = [
-      usage.primaryWindow ? { ...usage.primaryWindow, fold: 'five' } : null,
-      usage.secondaryWindow ? { ...usage.secondaryWindow, fold: 'week' } : null,
-      ...(usage.extraWindows || []).filter((item) => item?.fold === 'five' || item?.fold === 'week')
-    ].filter(Boolean);
-    const groupOf = (item) => displayGroupName(item.group || scopedWindowName(item), 'antigravity');
-    const order = (item) => (groupOf(item) === 'Antigravity' || !groupOf(item) ? 0 : 2) + (item.fold === 'five' ? 0 : 1);
-    return windows.sort((left, right) => order(left) - order(right)).map((item) => {
-      const base = T(item.fold === 'five' ? 'label5h' : 'labelWeek');
-      const group = groupOf(item);
-      return { title: group ? `${base} · ${group}` : base, window: item, tone: item.fold === 'five' ? 'five' : 'week' };
-    });
-  }
-  const rows = [];
-  if (usage.fiveHourUnlimited) rows.push({ title: T('label5h'), unlimited: true });
-  else if (usage.primaryWindow) rows.push({ title: T('label5h'), window: usage.primaryWindow, tone: 'five' });
-  const weekTitle = provider === 'deepseek' ? CARDS.budgetLabel(lang) : usage.extraWindows?.length ? T('resetWindowWeekAll') : T('labelWeek');
-  if (usage.secondaryWindow) rows.push({ title: weekTitle, window: usage.secondaryWindow, tone: 'week' });
-  (usage.extraWindows || []).forEach((windowValue) => {
-    const name = scopedWindowName(windowValue);
-    const base = T(windowValue.fold === 'five' ? 'label5h' : 'labelWeek');
-    rows.push({ title: windowValue.creditPack ? name : name ? `${base} · ${name}` : base, window: windowValue, tone: 'week' });
-  });
-  return rows;
-}
-
-function resetScheduleHtml(usage) {
-  const rows = resetScheduleRows(usage);
-  if (!rows.length) return '';
-  return `<div class="reset-timeline reset-schedule">${rows.map((row) => resetScheduleRow(row)).join('')}</div>`;
-}
-
-function resetScheduleRow({ title, window: windowValue, unlimited = false, tone = 'five' }) {
-  if (unlimited) {
-    return `<article class="reset-row unlimited" style="--reset-percent:100"><span class="reset-ring" aria-hidden="true"></span><div class="reset-row-main"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(T('unlimitedFooter'))}</small></div><div class="reset-row-side"><strong>${escapeHtml(T('unlimitedBadge'))}</strong></div></article>`;
-  }
-  const remaining = remainingPercentOf(windowValue);
-  const used = clamp(Math.round(Number(windowValue.usedPercent) || 0), 0, 100);
-  const critical = !windowValue.inactive && remaining <= 10;
-  const when = windowValue.resetAt ? formatResetMoment(windowValue.resetAt) : T(windowValue.inactive ? 'notStarted' : 'noneShort');
-  return `<article class="reset-row ${escapeHtml(tone)}${critical ? ' critical' : ''}" style="--reset-percent:${remaining}"><span class="reset-ring" aria-hidden="true"></span><div class="reset-row-main"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(T('resetUsageLine', { left: remaining, used }))}</small></div><div class="reset-row-side"><strong>${escapeHtml(when)}</strong><small>${escapeHtml(quotaFooter(windowValue))}</small></div></article>`;
-}
-
-// 重置时刻：今天/明天只写时间，更远的日期带上星期（和桌面一致）。接口给的时刻带零点几秒偏差，先取整到分钟。
-function formatResetMoment(value) {
-  const date = new Date(Math.round(Number(new Date(value)) / 60_000) * 60_000);
-  if (Number.isNaN(date.getTime())) return '--';
-  const today = new Date();
-  const tomorrow = new Date(today);
-  tomorrow.setDate(today.getDate() + 1);
-  const sameDay = (left, right) => left.toDateString() === right.toDateString();
-  const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
-  if (sameDay(date, today)) return T('todayAt', { time });
-  if (sameDay(date, tomorrow)) return T('tomorrowAt', { time });
-  const day = new Intl.DateTimeFormat(lang, { month: 'numeric', day: 'numeric' }).format(date);
-  const weekday = new Intl.DateTimeFormat(lang, { weekday: 'short' }).format(date);
-  return `${day} ${weekday} ${time}`;
-}
-
-function resetKindTitle(kind) {
-  const key = { session: 'resetKindSession', weekly: 'resetKindWeekly', full: 'resetKindFull' }[kind];
-  return key ? T(key) : '';
-}
-
-function resetCreditDetail(credit) {
-  const expiry = credit.expiresAt ? T('expiresAt', { t: formatDateTime(credit.expiresAt) }) : T('noExpiry');
-  // 一张卡可以带多次重置（Claude 侧），只有一次时不必写出来。
-  return Number(credit.resetsTotal) > 1
-    ? `${T('resetsLeft', { left: credit.resetsLeft ?? 0, total: credit.resetsTotal })} · ${expiry}`
-    : expiry;
-}
-
-function resetTimelineItem(title, status, detail, tone = 'neutral') {
-  return `<article class="reset-item ${escapeHtml(tone)}"><span class="reset-marker" aria-hidden="true"></span><div class="reset-item-body"><div class="reset-item-head"><strong>${escapeHtml(title)}</strong><span class="reset-status ${escapeHtml(tone)}">${escapeHtml(status)}</span></div><p>${escapeHtml(detail)}</p></div></article>`;
-}
-
-function resetStatusClass(status) {
-  return ['available', 'redeemed', 'expired'].includes(status) ? status : 'neutral';
-}
-
-function resetStatusLabel(status) {
-  const key = {
-    available: 'statusAvailable',
-    redeemed: 'statusRedeemed',
-    expired: 'statusExpired',
-    pending: 'statusPending',
-    paused: 'statusPaused'
-  }[status] || 'statusUnknown';
-  return T(key);
-}
-
-function syncRadarView() {
-  document.body.dataset.radarView = activeRadarView;
-  els.radarSubtabs.forEach((button) => {
-    const active = button.dataset.radarView === activeRadarView;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-selected', String(active));
-  });
-  els.radarSubviews.forEach((view) => view.classList.toggle('active', view.dataset.radarView === activeRadarView));
-}
-
-// 视图切换的滑块：按当前可见的按钮数和所选按钮的位置摆（Claude、Google 没有雷达时只有两段）。
-function syncViewThumb() {
-  const visible = els.viewButtons.filter((button) => getComputedStyle(button).display !== 'none');
-  const index = Math.max(0, visible.findIndex((button) => button.dataset.view === activeView));
-  els.viewSwitch.style.setProperty('--view-count', Math.max(1, visible.length));
-  els.viewSwitch.style.setProperty('--view-index', index);
-}
-
-const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const entranceEffects = new WeakMap();
-function enterContent(element, offset = 4) {
-  if (!element || !element.animate || reducedMotion.matches || document.hidden) return;
-  entranceEffects.get(element)?.cancel();
-  entranceEffects.set(element, element.animate([
-    { opacity: 0.55, transform: `translateY(${offset}px)` }, { opacity: 1, transform: 'translateY(0)' }
-  ], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' }));
 }
 
 function selectView(view) {
-  if (!['usage', 'reset', 'radar'].includes(view)) return;
-  const changed = activeView !== view;
-  activeView = view;
-  if (view === 'radar' && changed) activeRadarView = 'intelligence';
-  document.body.dataset.view = view;
-  els.viewSwitch.dataset.view = view;
-  if (changed && currentState) render();
-  els.viewButtons.forEach((button) => {
-    const active = button.dataset.view === view;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-selected', String(active));
+  let target = ['usage', 'reset', 'radar'].includes(view) ? view : 'usage';
+  if (target === 'radar' && !providerHasRadar(provider)) target = 'usage';
+  if (target === 'reset' && !providerHasReset(provider)) target = 'usage';
+  activeView = target;
+  document.body.dataset.view = target;
+  els.app.dataset.page = target === 'reset' ? 'reset' : target === 'radar' ? 'radar' : 'use';
+
+  els.usageHero.hidden = target !== 'usage';
+  els.resetHero.hidden = target !== 'reset';
+  els.radarHero.hidden = target !== 'radar';
+
+  els.usageView.hidden = target !== 'usage';
+  els.usageView.classList.toggle('active', target === 'usage');
+  els.resetView.hidden = target !== 'reset';
+  els.resetView.classList.toggle('active', target === 'reset');
+  els.radarView.hidden = target !== 'radar';
+  els.radarView.classList.toggle('active', target === 'radar');
+
+  for (const btn of els.viewSwitch.querySelectorAll('[data-view]')) {
+    const v = btn.dataset.view;
+    if (v === 'radar') btn.hidden = !providerHasRadar(provider);
+    if (v === 'reset') btn.hidden = !providerHasReset(provider);
+    btn.classList.toggle('on', v === target);
+    btn.setAttribute('aria-current', v === target ? 'page' : 'false');
+  }
+}
+
+function renderProviders() {
+  const ids = providerIdsFromState();
+  const many = ids.length > 3;
+  els.providerSwitch.classList.toggle('many', many);
+  els.providerSwitch.innerHTML = ids.map((id) => {
+    const meta = metaOf(id);
+    const on = id === provider;
+    let sub = '';
+    if (!on && !many && !meta.noQuota) {
+      const slice = providerSlice(id);
+      const wLeft = remainingPercentOf(slice.usage?.data?.secondaryWindow);
+      if (wLeft != null) sub = `<small>${wLeft}%</small>`;
+    }
+    return `<button type="button" class="p${on ? ' on' : ''}" data-provider="${escapeHtml(id)}">${escapeHtml(meta.switchLabel)}${sub}</button>`;
+  }).join('');
+  // 选中项横向居中
+  if (many) {
+    const onBtn = els.providerSwitch.querySelector('.on');
+    if (onBtn) {
+      els.providerSwitch.scrollLeft = Math.max(0, onBtn.offsetLeft - (els.providerSwitch.clientWidth - onBtn.offsetWidth) / 2);
+    }
+  }
+}
+
+function renderEmptyOffline(revoked) {
+  els.app.dataset.p = provider;
+  els.usageHero.hidden = false;
+  els.quotaGrid.innerHTML = `<div class="cn"><h3>${escapeHtml(revoked ? T('keyInvalid') : T('offline'))}</h3><p>${escapeHtml(revoked ? T('unauthorized') : T('offlineBannerNoTime'))}</p>${revoked ? '' : `<button type="button" data-retry-conn>${escapeHtml(T('retry'))}</button>`}</div>`;
+  els.tokenRange.innerHTML = '';
+  els.tokenCard.innerHTML = '';
+}
+
+function render() {
+  if (!currentState) return;
+  syncAppearanceAndViewport();
+  document.body.dataset.provider = provider;
+  els.app.dataset.p = provider;
+  els.app.dataset.lang = langCode();
+  syncThemeColorMeta();
+
+  // 确保系列色 CSS 注入
+  const slice = providerSlice(provider);
+  modelSeriesOf(slice.activity);
+
+  renderProviders();
+  selectView(activeView);
+
+  if (activeView === 'usage') renderUsageView(slice);
+  else if (activeView === 'reset') renderResetView(slice);
+  else if (activeView === 'radar') renderRadarView(slice);
+
+  if (activeOverlay) renderOverlay(false);
+}
+
+// ============================================================================
+// 1. 用量页（色块 + 提示条 + 5 标签 + 5 张图 + 底部摘要行）
+// ============================================================================
+
+function quotaBarHtml(win, paceKey, id) {
+  const left = remainingPercentOf(win);
+  const pct = left == null ? 0 : left;
+  const pace = quotaWindowPace(win, paceKey, id);
+  const elapsed = pace && Number.isFinite(pace.elapsedPercent) ? Math.max(0, Math.min(100, 100 - pace.elapsedPercent)) : null;
+  return `<div class="bar"><i style="width:${pct}%"></i>${elapsed != null && elapsed > 2 && elapsed < 98 ? `<b style="left:${elapsed.toFixed(1)}%"></b>` : ''}</div>`;
+}
+
+function resetFooterText(win, isWeek) {
+  if (!win) return T('notStarted');
+  const resetAt = parseTimestamp(win.resetsAt || win.resetAt);
+  if (!resetAt) return T('notStarted');
+  const leftMs = resetAt - Date.now();
+  if (leftMs <= 0) return T('nowShort');
+  if (isWeek) {
+    const keepWeekday = lang === 'zh-CN' ? window.innerWidth >= 375 : window.innerWidth >= 412;
+    if (keepWeekday) {
+      return T('resetAt', { date: formatMonthDay(resetAt), weekday: weekdayLabel(resetAt), time: formatClock(resetAt) });
+    }
+    return T('resetAtShort', { date: formatMonthDay(resetAt), time: formatClock(resetAt) });
+  }
+  return T('resetIn', { t: formatDurationShort(leftMs) });
+}
+
+function renderUsageHero(slice) {
+  const meta = metaOf(provider);
+  const usage = slice.usage;
+  const activity = slice.activity;
+
+  if (meta.noQuota) {
+    // DeepSeek / Qwen 无官方额度平台：左边今日 Token，右边余额或本月用量
+    const calToday = buildCalendarDays(activity, 1)[0];
+    const monthView = CARDS.buildView('month', activity?.data || null);
+    const monthSum = Number(monthView?.totals?.tokens) || 0;
+    const bal = usage?.data?.balance;
+    const balTotal = bal ? Number(bal.total ?? bal.amount) : NaN;
+    const hasBalance = Boolean(bal && Number.isFinite(balTotal));
+    const curSym = bal?.currency === 'CNY' ? '¥' : '$';
+    const rightVal = hasBalance
+      ? `${escapeHtml(curSym)}${escapeHtml(balTotal.toFixed(2))}`
+      : formatTokensBigHtml(monthSum);
+    const rightTitle = hasBalance ? T('balanceTitle') : T('recent30d');
+    let rightFoot = '';
+    if (hasBalance) {
+      const parts = [];
+      if (Number.isFinite(Number(bal.toppedUp)) && Number(bal.toppedUp) > 0) {
+        parts.push(T('balanceToppedUp', { v: `${curSym}${Number(bal.toppedUp).toFixed(2)}` }));
+      }
+      if (Number.isFinite(Number(bal.granted)) && Number(bal.granted) > 0) {
+        parts.push(T('balanceGranted', { v: `${curSym}${Number(bal.granted).toFixed(2)}` }));
+      }
+      rightFoot = parts.length ? parts.join(' · ') : (bal.note || T('noQuotaTitle'));
+    } else {
+      rightFoot = calToday.costUsd ? `≈${formatUsd(calToday.costUsd)}` : T('noQuotaTitle');
+    }
+    els.quotaGrid.innerHTML = `<div class="q">
+      <div>
+        <div class="l"><span>${escapeHtml(T('todayTokens'))}</span></div>
+        <div class="n num big">${formatTokensBigHtml(calToday.tokens)}</div>
+        <div class="r"><span class="rt">${escapeHtml(calToday.costUsd ? `≈${formatUsd(calToday.costUsd)}` : T('noQuotaTitle'))}</span></div>
+      </div>
+      <div>
+        <div class="l"><span>${escapeHtml(rightTitle)}</span></div>
+        <div class="n num sm">${rightVal}</div>
+        <div class="r"><span class="rt">${escapeHtml(rightFoot)}</span></div>
+      </div>
+    </div>`;
+    return;
+  }
+
+  const data = usage?.data;
+  if (!data) {
+    const status = String(usage?.status || 'idle');
+    if (status === 'loading' || status === 'idle' || status === 'refreshing') {
+      els.quotaGrid.innerHTML = `<div class="cn"><h3>${escapeHtml(T('loadingShort'))}</h3><p>${escapeHtml(T('loadingQuotaHint'))}</p></div>`;
+      return;
+    }
+    const errText = usage?.error || T('noQuotaAvailableBanner');
+    els.quotaGrid.innerHTML = `<div class="cn"><h3>${escapeHtml(meta.label)}</h3><p>${escapeHtml(errText)}</p><button type="button" data-retry-conn>${escapeHtml(T('retry'))}</button></div>`;
+    return;
+  }
+
+  const fOpts = buildQuotaOptions(usage, provider, 'five');
+  const wOpts = buildQuotaOptions(usage, provider, 'week');
+  const fRes = resolveQuotaOption(fOpts, provider, 'five');
+  const wRes = resolveQuotaOption(wOpts, provider, 'week');
+  const fWin = fRes.current?.window || data.primaryWindow;
+  const wWin = wRes.current?.window || data.secondaryWindow;
+
+  const isCodexUnl = provider === 'codex' && (data.fiveHourUnlimited || activity?.data?.fiveHourUnlimited);
+  const fLeft = remainingPercentOf(fWin);
+  const wLeft = remainingPercentOf(wWin);
+  const fLow = !isCodexUnl && fLeft != null && fLeft <= 10;
+  const wLow = wLeft != null && wLeft <= 10;
+  const fPace = !isCodexUnl && fWin ? quotaWindowPace(fWin, fRes.current?.paceKey || 'five', provider) : null;
+  const wPace = wWin ? quotaWindowPace(wWin, wRes.current?.paceKey || 'week', provider) : null;
+
+  let fiveMain;
+  let fiveFoot;
+  if (isCodexUnl) {
+    fiveMain = `<div class="n txt">${escapeHtml(T('unlimited'))}</div>`;
+    fiveFoot = T('codexNo5hLimit');
+  } else if (fLeft == null) {
+    fiveMain = `<div class="n txt">${escapeHtml(T('notStarted'))}</div>`;
+    fiveFoot = T('notStartedHint');
+  } else {
+    fiveMain = `<div class="n big">${fLeft}<span class="u">%</span></div>`;
+    if (fLeft === 0) fiveFoot = `${T('exhausted')} · ${resetFooterText(fWin, false)}`;
+    else if (fLow && fPace?.runOutAt && fPace.runOutAt > Date.now()) fiveFoot = T('runOutSoon', { t: formatDurationShort(fPace.runOutAt - Date.now()) });
+    else fiveFoot = resetFooterText(fWin, false);
+  }
+
+  // Google 5 小时若只有一个独立分组名（mobile-server 字段为 group）则静默显示小标签
+  const fiveGroupRaw = fWin?.group || fWin?.groupName;
+  const fiveChip = !isCodexUnl && fRes.current && fiveGroupRaw && provider === 'antigravity' && fOpts.length <= 1
+    ? `<span class="chip">${escapeHtml(fRes.current.label)}</span>`
+    : '';
+
+  const wMain = wLeft == null
+    ? `<div class="n txt">${escapeHtml(T('notStarted'))}</div>`
+    : `<div class="n sm">${wLeft}<span class="u">%</span></div>`;
+
+  const wResetAt = parseTimestamp(wWin?.resetsAt || wWin?.resetAt);
+  let weekPaceText = '';
+  if (wLeft === 0) {
+    weekPaceText = wResetAt
+      ? T('weekExhaustedBack', { time: `${formatMonthDay(wResetAt)} ${formatClock(wResetAt)}` })
+      : T('exhausted');
+  } else if (wLow && wPace?.runOutAt && wPace.runOutAt > Date.now()) {
+    weekPaceText = T('weekRunOutSoon', { t: formatDurationShort(wPace.runOutAt - Date.now(), true) });
+  }
+
+  // 唯一 ⇄ 切换按钮放右格底行（隐藏项 ≤10% 显示红点）；有切换按钮时照桌面只留按钮避免撑宽右格。
+  const hasToggle = wOpts.length > 1;
+  const hiddenLow = fRes.hiddenLow || wRes.hiddenLow;
+  const wFoot = hasToggle
+    ? `<button type="button" class="chip" data-quota-toggle>${escapeHtml(wRes.current.label)} ⇄${hiddenLow ? '<i class="al" aria-hidden="true"></i>' : ''}</button>`
+    : `<span class="rt">${escapeHtml(weekPaceText || resetFooterText(wWin, true))}</span>`;
+
+  els.quotaGrid.innerHTML = `<div class="q">
+    <div class="${fLow ? 'crit' : ''}">
+      <div class="l"><span>${escapeHtml(T('fiveHourLeft'))}</span>${fiveChip}</div>
+      ${fiveMain}
+      ${isCodexUnl || fLeft == null ? '<div class="bar"><i style="width:100%"></i></div>' : quotaBarHtml(fWin, fRes.current?.paceKey || 'five', provider)}
+      <div class="r"><span class="rt">${escapeHtml(fiveFoot)}</span></div>
+    </div>
+    <div class="${wLow ? 'crit' : ''}">
+      <div class="l"><span>${escapeHtml(T('weekLeft'))}</span><button type="button" class="lk" data-go="quota">${escapeHtml(T('details'))}${ICONS.go}</button></div>
+      ${wMain}
+      ${wLeft == null ? '<div class="bar"><i style="width:0%"></i></div>' : quotaBarHtml(wWin, wRes.current?.paceKey || 'week', provider)}
+      <div class="r">${wFoot}</div>
+    </div>
+  </div>`;
+}
+
+function buildUsageBanner(slice) {
+  // 优先级 1：连不上 Mac（或云同步停更）
+  const macOffline = !connectionAlive || (connectionMode === 'cloud' && cloudSnapshotStale());
+  if (macOffline) {
+    const ts = connectionMode === 'cloud' ? syncUpdatedAt : (slice.usage?.fetchedAt || lastGoodStateAt);
+    const text = ts ? T('offlineBanner', { time: formatClock(ts) }) : T('offlineBannerNoTime');
+    return { tone: 'bad', text, retry: true };
+  }
+  const usage = slice.usage;
+  if (usage?.status === 'error' && usage?.data) {
+    const ts = usage.fetchedAt || usage.data?.heldAt;
+    if (/auth|login|401|expired|token/i.test(String(usage.error || '')) && provider === 'claude') {
+      return { tone: 'bad', text: T('authExpiredBanner'), retry: false };
+    }
+    return { tone: 'bad', text: T('staleBanner', { time: formatClock(ts || Date.now()) }), retry: true };
+  }
+  if (usage?.data?.heldAt && provider === 'antigravity') {
+    return { tone: 'off', text: T('heldBanner', { time: formatClock(usage.data.heldAt) }), retry: false };
+  }
+  const svc = slice.serviceStatus;
+  if (svc && ['minor', 'major', 'critical', 'maintenance'].includes(svc.level)) {
+    const affected = (Array.isArray(svc.components) ? svc.components : [])
+      .filter((c) => c?.level && c.level !== 'none')
+      .map((c) => c.name)
+      .filter(Boolean);
+    const detail = svc.incidents?.[0]?.name || affected.join(' / ') || svc.description || '';
+    const svcName = provider === 'codex' ? 'OpenAI' : metaOf(provider).label;
+    const text = detail
+      ? T('serviceIssueBanner', { name: svcName, desc: detail })
+      : T('serviceIssueNoDetail', { name: svcName, level: T(`serviceLevel_${svc.level}`) });
+    const home = typeof svc.home === 'string' && /^https:\/\//.test(svc.home) ? svc.home : '';
+    return {
+      tone: svc.level === 'critical' || svc.level === 'major' ? 'bad' : 'warn',
+      text,
+      retry: false,
+      link: home ? { url: home, label: T('statusPageShort') } : null
+    };
+  }
+  const sp = slice.activity?.data?.scanProgress;
+  if (sp && sp.total > 0 && sp.done < sp.total) {
+    return { tone: 'off', text: T('scanningBanner', { done: sp.done, total: sp.total }), retry: false };
+  }
+  return null;
+}
+
+function renderBannerHtml(banner) {
+  if (!banner) return '';
+  const cls = banner.tone === 'bad' ? 'nb bad' : banner.tone === 'warn' ? 'nb warn' : 'nb';
+  const dotCls = banner.tone === 'bad' ? 'dot bad' : banner.tone === 'warn' ? 'dot warn' : 'dot off';
+  const btn = banner.retry ? `<button type="button" data-retry-conn>${escapeHtml(T('retry'))}</button>` : '';
+  const link = banner.link
+    ? `<a href="${escapeHtml(banner.link.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(banner.link.label)}</a>`
+    : '';
+  return `<div class="${cls}"><i class="${dotCls}"></i><span>${escapeHtml(banner.text)}</span>${link}${btn}</div>`;
+}
+
+function renderTokenTabByRange(slice, W, H, calDays, chatDays, modelColors, compact = false) {
+  const activity = slice.activity;
+  if (tokenRange !== 'quota') {
+    const actStatus = String(activity?.status || 'idle');
+    const hasRecords = normalizedDays(activity).length > 0 || Boolean(activity?.data?.weeklyReport);
+    if (!activity?.data && (actStatus === 'loading' || actStatus === 'idle' || actStatus === 'refreshing')) {
+      els.tokenCard.innerHTML = `<div class="em" style="min-height:${H}px"><span>${escapeHtml(T('loadingActivityHint'))}</span></div>`;
+      return;
+    }
+    if (actStatus === 'error' && !hasRecords) {
+      const reason = activity?.error ? `<small style="display:block;margin-top:6px;color:var(--ink2);font-size:12px">${escapeHtml(activity.error)}</small>` : '';
+      els.tokenCard.innerHTML = `<div class="em" style="min-height:${H}px;flex-direction:column;text-align:center;padding:0 12px"><b>${escapeHtml(T('activityErrorTitle'))}</b>${reason}</div>`;
+      return;
+    }
+  }
+  if (tokenRange === 'quota') {
+    renderQuotaTab(slice, W, H, calDays, compact);
+  } else if (tokenRange === 'week') {
+    renderWeekTab(slice, W, H, calDays, chatDays, modelColors, compact);
+  } else if (tokenRange === 'month') {
+    renderMonthTab(slice, W, H, calDays, chatDays, compact);
+  } else if (tokenRange === 'year') {
+    renderYearTab(slice, W, H, activity, compact);
+  } else {
+    renderRecapTab(slice, W, H, activity, calDays, compact);
+  }
+}
+
+function renderUsageView(slice) {
+  renderUsageHero(slice);
+
+  const banner = buildUsageBanner(slice);
+  els.usageBanner.innerHTML = renderBannerHtml(banner);
+  const hasBanner = Boolean(banner);
+
+  // 5 标签（无额度平台自动藏掉「额度」标签）
+  const showQuota = providerHasQuota(provider);
+  const ranges = showQuota ? CARDS.RANGES : CARDS.RANGES.filter((r) => r !== 'quota');
+  if (!ranges.includes(tokenRange)) tokenRange = 'week';
+  const labels = { quota: T('tabQuota'), week: T('tab7d'), month: T('tab30d'), year: T('tab1y'), recap: T('tabRecap') };
+  els.tokenRange.innerHTML = ranges.map((r) =>
+    `<button type="button" role="tab" data-token-range="${r}" class="${r === tokenRange ? 'on' : ''}" aria-selected="${r === tokenRange}" aria-pressed="${r === tokenRange}">${escapeHtml(labels[r])}</button>`
+  ).join('');
+
+  const W = getChartWidth();
+  let H = getChartHeight(hasBanner);
+  const activity = slice.activity;
+  const calDays = buildCalendarDays(activity, 30);
+  const chatDays = activity?.data?.chatDays || {};
+  const modelColors = activity?.data?.modelColors || null;
+
+  renderTokenTabByRange(slice, W, H, calDays, chatDays, modelColors, H < 196);
+
+  // 渲染后二次校准：仅当底部 .dy 真正超出底栏顶边（> 0.5px）时按精确溢出量收紧图高；
+  // 正常贴底（dy.bottom === navTop）绝不误判为溢出，避免无故缩小图高或套用 compact。
+  const navTop = els.viewSwitch?.getBoundingClientRect()?.top || 0;
+  for (let pass = 0; pass < 2 && navTop > 0; pass += 1) {
+    const dy = els.tokenCard.querySelector('.dy');
+    if (!dy) break;
+    const rawOverflow = dy.getBoundingClientRect().bottom - navTop;
+    if (rawOverflow <= 0.5) break;
+    const overflow = Math.ceil(rawOverflow);
+    const nextH = Math.max(84, H - overflow);
+    if (nextH === H) {
+      const ch = els.tokenCard.querySelector('.ch');
+      if (ch) {
+        ch.classList.add('compact');
+        ch.style.height = `${Math.max(76, H - overflow)}px`;
+        ch.style.overflow = 'hidden';
+      }
+      break;
+    }
+    H = nextH;
+    renderTokenTabByRange(slice, W, H, calDays, chatDays, modelColors, true);
+  }
+
+  // 30 天视图防压底行校验：若三项统计下边距离底行分隔线不足 4px（如 iPhone 13 mini 带断线提示条），
+  // 切换 .tight 收小格子与统计行距，保证统计完整保留且与底行保持至少 4px 间距。
+  if (tokenRange === 'month') {
+    const ch = els.tokenCard.querySelector('.ch[data-chart="month"]');
+    const ft = ch?.querySelector('.ft');
+    const dy = els.tokenCard.querySelector('.dy');
+    if (ch && ft && dy) {
+      const gap = dy.getBoundingClientRect().top - ft.getBoundingClientRect().bottom;
+      if (gap < 4) {
+        ch.classList.add('compact', 'tight');
+      }
+    }
+  }
+}
+
+function daySummaryFooterHtml(dayObj, chatDays, activity, clickGo = 'day') {
+  if (!dayObj) {
+    return `<button type="button" class="dy" data-go="${clickGo}"><b>${escapeHtml(T('todayShort'))}</b><span class="sp">${escapeHtml(T('noUsage'))}</span>${ICONS.go}</button>`;
+  }
+  const md = formatMonthDay(dayObj.day);
+  const hit = computeCacheHit(dayObj);
+  const models = dayModelsList(dayObj, activity);
+  const total = dayObj.tokens || 0;
+  const segBar = models.length && total > 0
+    ? `<span class="mx">${models.slice(0, 4).map((m) => `<i class="${escapeHtml(m.className || '')}" style="flex:${Math.max(0.04, (m.tokens || 0) / total)};background:${escapeHtml(m.styleColor || 'var(--a)')}"></i>`).join('')}</span>`
+    : '';
+  const parts = [];
+  if (hit != null && total > 0) parts.push(T('hitSummary', { hit: formatHitRate(hit) }));
+  const sess = Number(dayObj.sessions ?? dayObj.threads) || 0;
+  if (sess > 0) parts.push(T('sessionsShort', { n: sess }));
+  const cost = Number(dayObj.costUsd) || 0;
+  if (cost > 0 && window.innerWidth > 350) parts.push(`≈${formatUsd(cost)}`);
+  const chatCount = Number(chatDays?.[dayObj.day]) || 0;
+  const text = total > 0
+    ? parts.join(' · ')
+    : chatCount > 0 ? T('normalChatsNote', { n: chatCount }).replace(/[，,].*$/, '') : T('noUsage');
+  return `<button type="button" class="dy" data-go="${clickGo}"><b>${escapeHtml(md)}</b>${segBar}<span class="sp">${escapeHtml(text)}</span>${ICONS.go}</button>`;
+}
+
+function renderQuotaTab(slice, W, H, calDays, compact = false) {
+  const usage = slice.usage;
+  const data = usage?.data;
+  const wOpts = buildQuotaOptions(usage, provider, 'week');
+  const wRes = resolveQuotaOption(wOpts, provider, 'week');
+  const wWin = wRes.current?.window || data?.secondaryWindow;
+  const wLeft = remainingPercentOf(wWin);
+  const pace = wWin ? quotaWindowPace(wWin, wRes.current?.paceKey || 'week', provider) : null;
+  const resetAt = parseTimestamp(wWin?.resetsAt || wWin?.resetAt);
+  const spanMs = (PACE?.windowDurationMs?.(wRes.current?.paceKey || 'week', provider)) || (7 * 86_400_000);
+  const startAt = resetAt ? resetAt - spanMs : Date.now() - spanMs;
+
+  let statHtml;
+  if (!wWin || wLeft == null || !pace || !Number.isFinite(pace.elapsedPercent)) {
+    statHtml = `<div class="st"><div><small>${escapeHtml(T('vsPace'))}</small><strong>—</strong></div><div><small>${escapeHtml(T('atThisPace'))}</small><strong>${escapeHtml(T('justStarted'))}</strong></div></div>`;
+  } else {
+    const gap = Math.round(wLeft - (100 - pace.elapsedPercent));
+    const gapHtml = gap >= 0
+      ? `${escapeHtml(T('aheadPace', { n: Math.abs(gap) }))}<span class="u">${escapeHtml(T('pointsUnit'))}</span>`
+      : `${escapeHtml(T('behindPace', { n: Math.abs(gap) }))}<span class="u">${escapeHtml(T('pointsUnit'))}</span>`;
+    const runOut = pace.runOutAt && resetAt && pace.runOutAt < resetAt
+      ? T('runOutOn', { date: formatMonthDay(pace.runOutAt) })
+      : T('wontRunOut');
+    statHtml = `<div class="st"><div><small>${escapeHtml(T('vsPace'))}</small><strong>${gapHtml}</strong></div><div><small>${escapeHtml(T('atThisPace'))}</small><strong>${escapeHtml(runOut)}</strong></div></div>`;
+  }
+
+  // 提取周燃尽曲线历史点（手机快照存于 slice.history.week / .day，每项为 { t, five, week, ex }，字段值为已用百分比）
+  // 额外分组（如 Fable）只读 p.ex 对应键，绝不借用主周曲线 p.week；无独立采样时由 charts.quotaChart 展示「积累中」。
+  const rawHist = slice.history?.week || slice.history?.day || [];
+  const isExtraGroup = Boolean(wRes.current?.key?.startsWith('extra:'));
+  const extraKeys = isExtraGroup
+    ? [...new Set([wRes.current.rawKey, wWin?.name, wWin?.group, wWin?.label, wRes.current.label].filter(Boolean))]
+    : [];
+  const samples = (Array.isArray(rawHist) ? rawHist : [])
+    .map((p) => {
+      const t = parseTimestamp(p?.t ?? p?.at ?? p?.ts);
+      let used = null;
+      if (isExtraGroup) {
+        if (p?.ex && typeof p.ex === 'object') {
+          for (const k of extraKeys) {
+            if (Number.isFinite(p.ex[k])) {
+              used = p.ex[k];
+              break;
+            }
+          }
+        }
+      } else {
+        used = Number.isFinite(p?.week) ? p.week
+          : Number.isFinite(p?.usedPercent) ? p.usedPercent
+            : Number.isFinite(p?.used) ? p.used
+              : null;
+      }
+      if (!t || used == null || t < startAt - 3600_000) return null;
+      const clampedUsed = Math.max(0, Math.min(100, used));
+      return { t, remainingPercent: 100 - clampedUsed, usedPercent: clampedUsed };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.t - b.t);
+
+  // mobile-server.js 导出的 5 小时窗口字段为 { startAt, endAt, peak }
+  const fiveBars = (slice.activity?.data?.fiveHourWindows || []).map((w) => {
+    const peak = Number(w.peak ?? w.maxUsedPercent ?? w.usedPercent) || 0;
+    return {
+      startAt: parseTimestamp(w.startAt),
+      endAt: parseTimestamp(w.endAt),
+      peak,
+      maxUsedPercent: peak,
+      usedPercent: peak
+    };
+  }).filter((w) => w.startAt);
+
+  const svg = CHARTS.quotaChart({
+    samples,
+    resetAt: resetAt || (startAt + spanMs),
+    now: Date.now(),
+    remainingPercent: wLeft,
+    fiveHourWindows: fiveBars,
+    pace,
+    durationMs: spanMs,
+    provider,
+    paceKey: wRes.current?.paceKey || 'week'
+  }, {
+    width: W,
+    height: H,
+    lang: langCode(),
+    dark: isDarkMode(),
+    phone: true,
+    short: window.innerHeight <= 780
   });
-  els.views.forEach((node) => node.classList.toggle('active', node.id === `${view}View`));
-  syncViewThumb();
-  if (view === 'radar') syncRadarView();
-  if (changed) {
-    dismissTokenTip();
-    enterContent(document.querySelector('.view.active'));
-  }
-  // render() 跑在切换 active 之前，那时量到的是另一个视图的高度：切完再量一次曲线卡。
-  fitPaceCard();
+
+  const lastDay = calDays[calDays.length - 1] || null;
+  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="quota" style="height:${H}px">${svg}</div>${daySummaryFooterHtml(lastDay, slice.activity?.data?.chatDays, slice.activity, 'day')}`;
 }
 
-function showToast(message) {
-  clearTimeout(toastTimer);
-  els.toast.textContent = message;
-  els.toast.classList.add('visible');
-  toastTimer = window.setTimeout(() => els.toast.classList.remove('visible'), 2200);
+function renderWeekTab(slice, W, H, calDays, chatDays, modelColors, compact = false) {
+  const weekView = CARDS.buildView('week', slice.activity?.data || null);
+  const last7 = calDays.slice(-7);
+  const todayKey = last7[last7.length - 1]?.day || '';
+  const selKey = selectedDayByProvider[provider] && last7.some((d) => d.day === selectedDayByProvider[provider])
+    ? selectedDayByProvider[provider]
+    : todayKey;
+  const selDay = last7.find((d) => d.day === selKey) || last7[last7.length - 1] || null;
+  const sum7 = Number(weekView?.totals?.tokens) || last7.reduce((s, d) => s + (d.tokens || 0), 0);
+  const change = CARDS.changeInfo(weekView, lang);
+  const deltaTag = change ? ` ${change.short}` : '';
+
+  const selTitle = selDay && selDay.day === todayKey ? T('todayTokens') : formatMonthDay(selDay?.day);
+  const statHtml = `<div class="st">
+    <div><small>${escapeHtml(selTitle)}</small><strong>${formatTokensBigHtml(selDay?.tokens || 0)}</strong></div>
+    <div><small>${escapeHtml(`${T('recent7d')}${deltaTag}`)}</small><strong>${formatTokensBigHtml(sum7, true)}</strong></div>
+  </div>`;
+
+  const chartDays = last7.map((d) => ({
+    day: d.day,
+    tokens: d.tokens || 0,
+    models: dayModelsList(d, slice.activity)
+  }));
+  const chartHtml = CHARTS.weekChart({ days: chartDays }, {
+    width: W,
+    height: H,
+    phone: true,
+    dark: isDarkMode(),
+    lang: langCode(),
+    selectedDay: selDay?.day || '',
+    chatDays,
+    modelColors
+  });
+
+  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="week" style="height:${H}px">${chartHtml}</div>${daySummaryFooterHtml(selDay, chatDays, slice.activity, 'day')}`;
 }
 
-function empty(message) {
-  return `<div class="empty">${escapeHtml(message || T('noData'))}</div>`;
+function renderMonthTab(slice, W, H, calDays, chatDays, compact = false) {
+  const monthView = CARDS.buildView('month', slice.activity?.data || null);
+  const last30 = calDays.slice(-30);
+  const todayKey = last30[last30.length - 1]?.day || '';
+  const selKey = selectedDayByProvider[provider] && last30.some((d) => d.day === selectedDayByProvider[provider])
+    ? selectedDayByProvider[provider]
+    : todayKey;
+  const selDay = last30.find((d) => d.day === selKey) || last30[last30.length - 1] || null;
+  const sum30 = Number(monthView?.totals?.tokens) || last30.reduce((s, d) => s + (d.tokens || 0), 0);
+  const change = CARDS.changeInfo(monthView, lang);
+  const deltaTag = change ? ` ${change.short}` : '';
+
+  const selTitle = selDay && selDay.day === todayKey ? T('todayTokens') : formatMonthDay(selDay?.day);
+  const statHtml = `<div class="st">
+    <div><small>${escapeHtml(selTitle)}</small><strong>${formatTokensBigHtml(selDay?.tokens || 0)}</strong></div>
+    <div><small>${escapeHtml(`${T('recent30d')}${deltaTag}`)}</small><strong>${formatTokensBigHtml(sum30, true)}</strong></div>
+  </div>`;
+
+  // charts.js monthChart 内置 3×10 格阵、H>=230 时的少多图例、以及最忙/有用量/最长连续三项统计
+  const gridHtml = CHARTS.monthChart({ days: last30 }, {
+    width: W,
+    height: H,
+    lang: langCode(),
+    dark: isDarkMode(),
+    selectedDay: selDay?.day || ''
+  });
+
+  const tight = H < 155;
+  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}${tight ? ' tight' : ''}" data-chart="month" style="height:${H}px">${gridHtml}</div>${daySummaryFooterHtml(selDay, chatDays, slice.activity, 'day')}`;
 }
 
-function formatUpdated(value) {
-  if (!value) return '--';
-  return T('updated', { time: formatClock(value) });
-}
-
-function formatRadarTime(value) {
-  if (!value) return '--';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : formatUpdated(date.getTime());
-}
-
-function formatClock(value) {
-  const date = new Date(Number(value) || value);
-  if (Number.isNaN(date.getTime())) return '--';
-  return new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(date);
-}
-
-// 当天写几点；隔天只写日期，标题旁边放不下两样。
-function formatAsOf(value) {
-  const date = new Date(Number(value));
-  if (date.toDateString() === new Date().toDateString()) return formatClock(value);
-  return `${date.getMonth() + 1}/${date.getDate()}`;
-}
-
-function formatDateTime(value) {
-  const date = new Date(Number(value) || value);
-  if (Number.isNaN(date.getTime())) return '--';
-  return new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
-}
-
-function formatDay(day) {
-  const date = new Date(`${day}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return '--';
-  return new Intl.DateTimeFormat(lang, { month: 'short', day: 'numeric' }).format(date);
-}
-
-// 和桌面面板的 formatTokenCount（src/i18n.js）同一套写法，两边看到的数字才一样。
-function formatTokens(value, withUnit = true) {
-  const number = Number(value) || 0;
-  if (lang === 'en-US') {
-    const unit = withUnit ? ' tokens' : '';
-    if (number >= 1e9) return `${(number / 1e9).toFixed(2)}B${unit}`;
-    if (number >= 1e6) return `${(number / 1e6).toFixed(2)}M${unit}`;
-    if (number >= 1e4) return `${(number / 1e3).toFixed(1)}K${unit}`;
-    return `${new Intl.NumberFormat('en-US').format(Math.round(number))}${unit}`;
-  }
-  const unit = withUnit ? ' token' : '';
-  const hundredMillion = lang === 'ja-JP' ? '億' : '亿';
-  if (number >= 1e8) return `${(number / 1e8).toFixed(2)} ${hundredMillion}${unit}`;
-  if (number >= 1e4) return `${(number / 1e4).toFixed(2)} 万${unit}`;
-  return `${new Intl.NumberFormat('en-US').format(Math.round(number))}${unit}`;
-}
-
-// 相对重置时间，四舍五入到分钟，和桌面面板、Touch Bar 的写法一致。
-function formatReset(value) {
-  const diffMs = Number(value) - Date.now();
-  // 过了 resetAt 而数据还没换成新窗口：写「已重置」，不再一直停在「即将重置」（和桌面面板一致）。
-  if (diffMs <= 0) return T('resetPassed');
-  const totalMinutes = Math.max(0, Math.round(diffMs / 60_000));
-  const days = Math.floor(totalMinutes / 1440);
-  const hours = Math.floor((totalMinutes % 1440) / 60);
-  const minutes = totalMinutes % 60;
-  if (days > 0) return hours > 0 ? T('resetInDH', { d: days, h: hours }) : T('resetInD', { d: days });
-  if (hours > 0 && minutes > 0) return T('resetInHM', { h: hours, m: minutes });
-  if (hours > 0) return T('resetInH', { h: hours });
-  if (minutes > 0) return T('resetInM', { m: minutes });
-  return T('resetSoon');
-}
-
-// 金额写法和桌面、cards.js 一致（$128、$12.3、$0.45）；以前中文界面会写成「US$128.4」。
-function formatUsd(value) {
-  if (value === null || value === undefined || value === '') return '--';
-  const number = Number(value);
-  if (!Number.isFinite(number)) return '--';
-  return CARDS.formatUsd(number);
-}
-
-function formatHours(value) {
-  const hours = Number(value);
-  if (!Number.isFinite(hours)) return '--';
-  return hours < 1 ? `${Math.max(1, Math.round(hours * 60))}m` : `${hours.toFixed(hours >= 10 ? 0 : 1)}h`;
-}
-
-function formatPercent(value) {
-  if (value === null || value === undefined || value === '') return '--';
-  const number = Number(value);
-  return Number.isFinite(number) ? `${Math.round(number)}%` : '--';
-}
-
-function cacheHitPercent(cachedInputTokens, inputTokens) {
-  const cached = Number(cachedInputTokens);
-  const input = Number(inputTokens);
-  if (!Number.isFinite(cached) || !Number.isFinite(input) || input <= 0) return null;
-  return clamp((cached / input) * 100, 0, 100);
-}
-
-function formatCacheHitRate(cachedInputTokens, inputTokens) {
-  const rate = cacheHitPercent(cachedInputTokens, inputTokens);
-  if (rate === null) return '--';
-  return `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(rate)}%`;
-}
-
-function cacheHitTone(cachedInputTokens, inputTokens) {
-  const rate = cacheHitPercent(cachedInputTokens, inputTokens);
-  if (rate === null) return 'cache-hit-neutral';
-  // Antigravity 的常态命中率还不知道，先不上色，和桌面一致（2.1.0）。
-  if (provider === 'antigravity') return 'cache-hit-neutral';
-  // 按显示出来的那个数字（保留 1 位小数）判色，否则 96.97% 会显示成 97% 却是黄色。
-  // 分界 97 / 93（2.0.0 起，原来是 99 / 95），和桌面面板一致。
-  const shown = Math.round(rate * 10) / 10;
-  if (shown >= 97) return 'cache-hit-good';
-  if (shown >= 93) return 'cache-hit-warning';
-  return 'cache-hit-critical';
-}
-
-function isoDate(date) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-function emptyDay(date) {
+function buildYearContext(activity) {
+  const view = CARDS.buildView('year', activity?.data || null);
   return {
-    day: isoDate(date),
-    tokens: 0,
-    ioTokens: 0,
-    inputTokens: null,
-    cachedInputTokens: null,
-    threads: 0,
-    costUsd: 0
+    buckets: view?.buckets || [],
+    weeks: view?.weeks || [],
+    view
   };
 }
 
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value));
-}
+function renderYearTab(slice, W, H, activity, compact = false) {
+  const { buckets, weeks } = buildYearContext(activity);
+  const ymOf = (b) => String(b?.start || b?.key || '').slice(0, 7);
+  const lastBucket = buckets[buckets.length - 1] || null;
+  const savedYm = String(selectedMonthByProvider[provider] || '').slice(0, 7);
+  const selYm = savedYm && buckets.some((b) => ymOf(b) === savedYm)
+    ? savedYm
+    : ymOf(lastBucket);
+  const selBucket = buckets.find((b) => ymOf(b) === selYm) || lastBucket;
+  const sumYear = buckets.reduce((s, b) => s + (b.totals?.tokens || 0), 0);
 
-els.providerSwitch.addEventListener('click', (event) => {
-  const button = event.target.closest('.provider-button');
-  if (!button || button.dataset.provider === provider) return;
-  provider = button.dataset.provider;
-  activeRadarView = 'intelligence';
-  renderProviders(Object.keys(currentState.providers || {}));
-  const wasUsage = activeView === 'usage';
-  selectView('usage');
-  if (wasUsage) {
-    render();
-    enterContent(document.getElementById('usageView'));
-  }
-});
+  const selMonthNum = Number(selYm.slice(5, 7));
+  const isCurrentMonth = selBucket && lastBucket && ymOf(selBucket) === ymOf(lastBucket);
+  const leftLabel = isCurrentMonth && selMonthNum
+    ? T('thisMonthToDate', { m: selMonthNum, monthEn: EN_MONTHS[selMonthNum - 1] })
+    : formatMonthLabel(selYm);
 
-els.viewButtons.forEach((button) => {
-  button.addEventListener('click', () => selectView(button.dataset.view));
-});
+  const statHtml = `<div class="st">
+    <div><small>${escapeHtml(leftLabel)}</small><strong>${formatTokensBigHtml(selBucket?.totals?.tokens || 0)}</strong></div>
+    <div><small>${escapeHtml(T('recent1y'))}</small><strong>${formatTokensBigHtml(sumYear, true)}</strong></div>
+  </div>`;
 
-els.radarSubtabs.forEach((button) => {
-  button.addEventListener('click', () => {
-    const nextView = ['intelligence', 'quota'].includes(button.dataset.radarView)
-      ? button.dataset.radarView
-      : 'intelligence';
-    if (activeRadarView === nextView) return;
-    activeRadarView = nextView;
-    syncRadarView();
-    if (currentState) render();
+  const svg = CHARTS.yearChart({ weeks }, {
+    width: W,
+    height: H,
+    lang: langCode(),
+    dark: isDarkMode(),
+    selectedMonth: selYm
   });
-});
 
-els.iqSortButtons.forEach((button) => {
-  button.addEventListener('click', () => {
-    radarSortByProvider[provider] = button.dataset.iqSort || 'iq';
-    if (currentState && activeView === 'radar') render();
-  });
-});
+  // 底部摘要行（选中月）
+  const tot = selBucket?.totals || {};
+  const hit = computeCacheHit(tot);
+  const actDays = Number(tot.activeDays) || 0;
+  const parts = [];
+  if (hit != null && tot.tokens > 0) parts.push(T('hitSummary', { hit: formatHitRate(hit) }));
+  if (actDays > 0) parts.push(T('activeDaysShort', { n: actDays }));
+  const foot = `<button type="button" class="dy" data-go="month"><b>${escapeHtml(formatMonthLabel(selYm))}</b><span class="sp">${escapeHtml(parts.join(' · ') || T('noUsage'))}</span>${ICONS.go}</button>`;
 
-els.expandModels.addEventListener('click', () => {
-  radarExpandedByProvider[provider] = !radarExpandedByProvider[provider];
-  if (currentState && activeView === 'radar') render();
-});
+  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="year" style="height:${H}px">${svg}</div>${foot}`;
+}
 
-els.latestModelsFilter.addEventListener('click', () => {
-  radarLatestByProvider[provider] = !radarLatestByProvider[provider];
-  radarExpandedByProvider[provider] = false;
-  if (currentState) render();
-});
+function renderRecapTab(slice, W, H, activity, calDays, compact = false) {
+  const recapView = CARDS.buildView('recap', activity?.data || null);
+  const rep = recapView?.report || activity?.data?.weeklyReport;
+  const today = (calDays && calDays[calDays.length - 1]) || buildCalendarDays(activity, 1)[0];
+  const total = Number(rep?.tokens ?? recapView?.totals?.tokens) || 0;
+  const change = CARDS.changeInfo(recapView, lang);
+  const deltaTag = change ? ` ${change.short}` : '';
 
-els.tokenRange.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-token-range]');
-  if (!button) return;
-  const next = CARDS.normalizeRange(button.dataset.tokenRange);
-  if (next === tokenRange) return;
-  tokenRange = next;
-  try {
-    localStorage.setItem(TOKEN_RANGE_KEY, tokenRange);
-  } catch {
-    // 无痕模式等存不了：这次照样切换，下次打开回到 30 天。
+  const statHtml = `<div class="st">
+    <div><small>${escapeHtml(T('todayTokens'))}</small><strong>${formatTokensBigHtml(today.tokens)}</strong></div>
+    <div><small>${escapeHtml(`${T('lastWeek')}${deltaTag}`)}</small><strong>${formatTokensBigHtml(total, true)}</strong></div>
+  </div>`;
+
+  const chartHtml = CARDS.recapHtml(recapView, { lang, dark: isDarkMode() });
+
+  const startDay = rep?.start || rep?.startDay;
+  const endDay = rep?.end || rep?.endDay;
+  const rangeText = startDay && endDay ? `${formatMonthDay(startDay)}–${formatMonthDay(endDay)}` : '';
+  const sessText = rep?.sessions ? T('sessionsShort', { n: rep.sessions }) : '';
+  const costText = rep?.costUsd ? `≈${formatUsd(rep.costUsd)}` : '';
+  const summary = [rangeText, sessText, costText].filter(Boolean).join(' · ') || T('noUsage');
+  const foot = `<button type="button" class="dy" data-go="report"><b>${escapeHtml(T('lastWeek'))}</b><span class="sp">${escapeHtml(summary)}</span><span>${escapeHtml(T('fullRecap'))}</span>${ICONS.go}</button>`;
+
+  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="recap" style="height:${H}px">${chartHtml}</div>${foot}`;
+}
+
+// ============================================================================
+// 2. 重置页（只读：色块倒计时 + 票根式重置卡 + 接下来时间线）
+// ============================================================================
+
+function collectResetCards(slice) {
+  const now = Date.now();
+  const cards = [];
+  // mobile-server.js 把官方重置卡放在 slice.usage.data.resetCredits（保留旧路径兼容）
+  const rc = slice.usage?.data?.resetCredits || slice.resetCredits?.data || null;
+  const officialList = Array.isArray(rc?.credits) ? rc.credits : Array.isArray(rc?.cards) ? rc.cards : [];
+  for (const c of officialList) {
+    if (!c || c.status === 'redeemed') continue;
+    const rawCount = c.resetsLeft ?? c.remaining ?? c.count;
+    const count = rawCount !== null && rawCount !== undefined && Number.isFinite(Number(rawCount))
+      ? Math.max(0, Number(rawCount))
+      : 1;
+    const exp = parseTimestamp(c.expiresAt || c.expireAt);
+    const status = String(c.status || 'available');
+    const expired = Boolean((exp && exp <= now) || status === 'expired');
+    // 只有状态为 available 或 pending、未过期且剩余次数 > 0 的卡才计入可用张数；
+    // paused / unavailable / 0 次 / 已过期的卡仍列出，但置灰并写明状态。
+    const usable = !expired && count > 0 && (status === 'available' || status === 'pending');
+    const kind = c.title
+      || (/5|session/i.test(String(c.kind || c.type || ''))
+        ? T('officialReset5h')
+        : /week/i.test(String(c.kind || c.type || ''))
+          ? T('officialResetWeek')
+          : T('officialResetFull'));
+    cards.push({
+      official: true,
+      count,
+      status,
+      usable,
+      kind,
+      expiresAt: exp,
+      expired,
+      soon: Boolean(usable && exp && exp > now && exp - now < 3 * 86_400_000)
+    });
   }
-  tokenRangeEnter = true;
-  if (currentState) render();
-  tokenRangeEnter = false;
-});
-
-// 点击选中后在图表旁显示和桌面悬停相同的内容。弹窗挂在 body 上，
-// 不占图表的布局高度，也不会被卡片的 overflow 或切换动效裁掉。
-const tokenTip = document.getElementById('tokenTip');
-let tipTarget = null;
-let tipScrollY = 0;
-const cellSelector = '.heat-cell, .week-col';
-
-function dismissTokenTip() {
-  tipTarget?.removeAttribute('aria-describedby');
-  tipTarget = null;
-  tokenTip.hidden = true;
-}
-
-function showTokenTip(cell, totals, models, monthly = false, animate = true) {
-  if (!cell || !totals) return;
-  const bucket = monthly ? currentTokenView?.buckets.find(b => b.key === cell.dataset.bucket) : null;
-  const chats = currentTokenActivity?.chatDays;
-  const formatted = formatTokens(totals.tokens);
-  const label = monthly ? CARDS.bucketTokenLabel(bucket, chats, formatted) : CARDS.dayTokenLabel(totals, chats, formatted);
-  const meta = monthly
-    ? CARDS.text(lang, 'activeDays', { n: totals.activeDays, total: totals.dayCount })
-    : CARDS.sessionLabel(lang, chats?.[cell.dataset.day], T('sessions', { count: totals.threads || 0 }));
-  tipTarget?.removeAttribute('aria-describedby');
-  tipTarget = cell;
-  cell.setAttribute('aria-describedby', tokenTip.id);
-  tokenTip.innerHTML = CARDS.tokenTooltipHtml({
-    lang, title: cell.dataset.title || cell.dataset.day,
-    used: CARDS.text(lang, 'usedAmount', { v: label }),
-    io: totals.ioTokens > 0 ? T('io', { value: formatTokens(totals.ioTokens) }) : '',
-    cache: T('cacheHit', { value: formatCacheHitRate(totals.cachedInputTokens, totals.inputTokens) }),
-    tone: cacheHitTone(totals.cachedInputTokens, totals.inputTokens), models, meta
-  });
-  tokenTip.hidden = false;
-  tokenTip.scrollTop = 0;
-  tipScrollY = window.scrollY;
-  positionTokenTip(animate);
-}
-
-// 优先让整个图表和范围控件都能继续点。横屏时明细可在浮层内滚动。
-function positionTokenTip(animate = false) {
-  const cell = tipTarget;
-  if (!cell?.isConnected || !cell.getClientRects().length) return dismissTokenTip();
-  const dot = cell.querySelector('.line-dot');
-  const anchor = (dot?.getClientRects().length ? dot : cell).getBoundingClientRect();
-  const plot = cell.closest('.token-stage').getBoundingClientRect();
-  const viewport = window.visualViewport;
-  const margin = 10;
-  const left = (viewport?.offsetLeft || 0) + margin;
-  const top = (viewport?.offsetTop || 0) + margin;
-  const width = (viewport?.width || window.innerWidth) - 2 * margin;
-  const bottom = top + (viewport?.height || window.innerHeight) - 2 * margin;
-  const heading = els.tokenHeading.getBoundingClientRect();
-  let before = Math.min(plot.top, heading.top) - margin;
-  let after = plot.bottom + margin;
-  if (Math.max(before - top, bottom - after) < 112) {
-    before = Math.min(plot.top - margin, anchor.top - margin);
-    after = anchor.bottom + margin;
+  const manual = Array.isArray(slice.manualCredits) ? slice.manualCredits : [];
+  for (const m of manual) {
+    const exp = parseTimestamp(m?.expiresAt);
+    const count = Math.max(1, Number(m?.count) || 1);
+    const expired = Boolean(exp && exp <= now);
+    cards.push({
+      official: false,
+      count,
+      status: expired ? 'expired' : 'available',
+      usable: !expired,
+      kind: T('manualRecord'),
+      expiresAt: exp,
+      expired,
+      soon: Boolean(!expired && exp && exp > now && exp - now < 3 * 86_400_000)
+    });
   }
-  const up = before - top >= bottom - after;
-  const available = up ? before - top : bottom - after;
-  tokenTip.style.maxWidth = Math.max(0, width) + 'px';
-  tokenTip.style.maxHeight = Math.max(64, available) + 'px';
-  const w = tokenTip.offsetWidth;
-  const h = tokenTip.offsetHeight;
-  // 按图表内的相对位置分配浮层可移动的宽度。靠近屏幕边缘时，相邻几根柱也能逐根跟随。
-  const center = anchor.left + anchor.width / 2;
-  const axis = cell.parentElement.getBoundingClientRect();
-  const fraction = clamp((center - axis.left) / Math.max(1, axis.width), 0, 1);
-  const travel = Math.max(0, width - w);
-  const x = left + (travel - Math.min(travel, axis.width)) / 2 + fraction * Math.min(travel, axis.width);
-  const y = clamp(up ? before - h : after, top, bottom - h);
-  tokenTip.style.left = Math.round(x) + 'px';
-  tokenTip.style.top = Math.round(y) + 'px';
-  const offset = clamp(center - x, 16, w - 16);
-  tokenTip.style.setProperty('--mark-x', offset + 'px');
-  tokenTip.style.setProperty('--mark-y', up ? 'bottom' : 'top');
-  tokenTip.style.transformOrigin = offset + 'px ' + (up ? 'bottom' : 'top');
-  if (animate) enterContent(tokenTip, up ? 3 : -3);
-}
-
-// iOS 在标题、空白等不可点击元素上可能只派发 pointerdown，不会发 click。
-function dismissOutsideTip(event) {
-  if (!tipTarget || event.target.closest?.(cellSelector) || tokenTip.contains(event.target)) return;
-  dismissTokenTip();
-}
-document.addEventListener('pointerdown', dismissOutsideTip, { capture: true, passive: true });
-document.addEventListener('click', dismissOutsideTip, true);
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') dismissTokenTip();
-});
-window.addEventListener('scroll', () => {
-  if (tipTarget && Math.abs(window.scrollY - tipScrollY) > 5) dismissTokenTip();
-}, { passive: true });
-function realignTokenTip() {
-  if (tipTarget) requestAnimationFrame(() => { if (tipTarget) positionTokenTip(); });
-}
-window.addEventListener('resize', realignTokenTip);
-window.visualViewport?.addEventListener('resize', realignTokenTip);
-document.addEventListener('visibilitychange', () => { if (document.hidden) dismissTokenTip(); });
-
-// touchmove 的 target 一直是起点。按实时坐标命中下一项，松手保留读数，再点同一项收起。
-// 不在手指下面重建图表，尤其是 1 年折线，避免 WebKit 中途丢掉后续触摸事件。
-let chartTouch = null;
-els.tokenCard.addEventListener('touchstart', (event) => {
-  chartTouch = null;
-  const cell = event.target.closest(cellSelector);
-  if (event.touches.length !== 1 || !cell || cell.closest('[inert]')) return;
-  const t = event.touches[0];
-  chartTouch = { id: t.identifier, toggle: cell === tipTarget, range: tokenRange, provider };
-  if (!chartTouch.toggle) activateTokenCell(cell);
-}, { passive: true });
-
-function followChartTouch(t) {
-  if (!t || !chartTouch || t.identifier !== chartTouch.id
-    || chartTouch.range !== tokenRange || chartTouch.provider !== provider) return;
-  const cell = document.elementFromPoint(t.clientX, t.clientY)?.closest(cellSelector);
-  if (!cell || cell === tipTarget || !els.tokenCard.contains(cell) || cell.closest('[inert]')) return;
-  chartTouch.toggle = false;
-  activateTokenCell(cell);
-}
-
-els.tokenCard.addEventListener('touchmove', (event) => {
-  if (event.touches.length !== 1) chartTouch = null;
-  else followChartTouch(event.touches[0]);
-}, { passive: true });
-els.tokenCard.addEventListener('touchcancel', () => { chartTouch = null; }, { passive: true });
-els.tokenCard.addEventListener('touchend', (event) => {
-  if (!chartTouch) return;
-  if (event.cancelable) event.preventDefault();
-  if (!event.touches.length) {
-    followChartTouch(event.changedTouches[0]);
-    if (chartTouch.toggle) dismissTokenTip();
-  }
-  chartTouch = null;
-}, { passive: false });
-els.tokenCard.addEventListener('click', (event) => {
-  const cell = event.target.closest(cellSelector);
-  if (cell && cell === tipTarget) dismissTokenTip();
-  else activateTokenCell(cell);
-});
-
-function activateTokenCell(cell) {
-  if (!cell || cell.closest('[inert]') || !currentTokenView || !currentWeekSeries) return;
-  const animate = !tipTarget;
-  const selectedLabel = document.getElementById('selectedDayLabel');
-  const marks = [...cell.parentElement.querySelectorAll(cellSelector)];
-  const bucket = cell.dataset.bucket && currentTokenView.buckets.find((item) => item.key === cell.dataset.bucket);
-  const day = !bucket && normalizeDays(currentTokenActivity?.days || []).find((item) => item.day === cell.dataset.day);
-  if (!bucket && !day) return;
-  const labels = bucket && CARDS.labelVisibility(marks.length, CARDS.YEAR_LABEL_EVERY, marks.indexOf(cell));
-  marks.forEach((node, i) => {
-    node.classList.toggle('active', node === cell);
-    node.setAttribute('aria-pressed', String(node === cell));
-    if (labels) node.querySelector('.week-day')?.classList.toggle('is-blank', !labels[i]);
+  cards.sort((a, b) => {
+    if (a.usable !== b.usable) return a.usable ? -1 : 1;
+    if (a.expired !== b.expired) return a.expired ? 1 : -1;
+    return (a.expiresAt || Infinity) - (b.expiresAt || Infinity);
   });
-  if (bucket) {
-    const keys = selectedBucketByProvider[provider] || (selectedBucketByProvider[provider] = {});
-    keys[tokenRange] = bucket.key;
-    if (selectedLabel) selectedLabel.textContent = CARDS.summaryText(bucket, lang, currentTokenView);
-    const detail = els.tokenCard.querySelector('.token-more .disclosure-content');
-    if (detail) detail.innerHTML = CARDS.pendingCloudHtml(currentTokenView.totals, lang)
-      + CARDS.bucketDetailHtml(currentTokenView, bucket, { lang, series: currentWeekSeries });
-    showTokenTip(cell, bucket.totals, CARDS.tooltipModels(bucket, currentWeekSeries), true, animate);
+  return { cards, meta: rc };
+}
+
+function renderResetView(slice) {
+  const now = Date.now();
+  const usage = slice.usage?.data;
+  const isCodexUnl = provider === 'codex' && (usage?.fiveHourUnlimited || slice.activity?.data?.fiveHourUnlimited);
+  const fWin = !isCodexUnl ? usage?.primaryWindow : null;
+  const wWin = usage?.secondaryWindow;
+  const fReset = parseTimestamp(fWin?.resetsAt || fWin?.resetAt);
+  const wReset = parseTimestamp(wWin?.resetsAt || wWin?.resetAt);
+
+  const useFive = Boolean(fReset && fReset > now);
+  const firstReset = useFive ? fReset : (wReset && wReset > now ? wReset : null);
+  const firstSpan = useFive ? 5 * 3600_000 : 7 * 86_400_000;
+  const leftMs = firstReset ? Math.max(0, firstReset - now) : 0;
+  const progressPct = firstReset ? Math.max(4, Math.min(100, ((firstSpan - leftMs) / firstSpan) * 100)) : 0;
+
+  const { cards, meta: rcMeta } = collectResetCards(slice);
+  const activeCards = cards.filter((c) => c.usable);
+  const totalCount = activeCards.reduce((s, c) => s + c.count, 0);
+  const earliest = activeCards.find((c) => c.expiresAt)?.expiresAt || null;
+
+  const leftHero = firstReset
+    ? `<div>
+        <div class="l"><span>${escapeHtml(useFive ? T('resetCountdown5h') : T('resetCountdownWeek'))}</span></div>
+        <div class="n big two">${formatCountdownTwoUnits(leftMs)}</div>
+        <div class="bar"><i style="width:${progressPct.toFixed(1)}%"></i></div>
+        <div class="r">${escapeHtml(T('resetAt', { date: formatMonthDay(firstReset), weekday: weekdayLabel(firstReset), time: formatClock(firstReset) }))}</div>
+      </div>`
+    : `<div>
+        <div class="l"><span>${escapeHtml(T('noAutoResetTitle'))}</span></div>
+        <div class="n txt">${escapeHtml(T('noAutoResetWord'))}</div>
+        <div class="bar"><i style="width:0%"></i></div>
+        <div class="r">${escapeHtml(T('noAutoResetHint', { name: metaOf(provider).label }))}</div>
+      </div>`;
+
+  const pips = activeCards.slice(0, 6).map((c) => `<i class="${c.official ? 'on' : ''}"></i>`).join('');
+  const rightHero = `<div>
+    <div class="l"><span>${escapeHtml(T('resetCardsHead'))}</span></div>
+    <div class="n sm">${totalCount}${T('cardsUnit') ? `<span class="u">${escapeHtml(T('cardsUnit'))}</span>` : ''}</div>
+    <div class="pips">${pips}</div>
+    <div class="r">${escapeHtml(earliest ? T('earliestExpire', { date: formatMonthDay(earliest) }) : T('noResetCardsShort'))}</div>
+  </div>`;
+
+  els.resetHero.innerHTML = `<div class="q">${leftHero}${rightHero}</div>`;
+
+  // 白页：重置卡票根（只读）+ 接下来时间线
+  const ticketsHtml = cards.length
+    ? `<div class="tks">${cards.map((c) => {
+      const cls = `tk1${c.official ? ' of' : ''}${!c.usable ? ' exp' : c.soon ? ' w' : ''}`;
+      let sub = '';
+      if (c.expired) {
+        sub = c.expiresAt ? T('cardExpired', { date: formatMonthDay(c.expiresAt) }) : T('statusUnavailable');
+      } else if (!c.usable) {
+        const st = c.status === 'paused' ? T('statusPaused') : T('statusUnavailable');
+        sub = c.expiresAt ? `${st} · ${formatMonthDay(c.expiresAt)}` : st;
+      } else if (c.status === 'pending') {
+        sub = c.expiresAt
+          ? `${T('cardExpireIn', { date: formatMonthDay(c.expiresAt), t: formatDurationShort(c.expiresAt - now) })} · ${T('statusPending')}`
+          : T('statusPending');
+      } else {
+        sub = c.expiresAt
+          ? T('cardExpireIn', { date: formatMonthDay(c.expiresAt), t: formatDurationShort(c.expiresAt - now) })
+          : T('noExpiryShort');
+      }
+      return `<div class="${cls}"><div class="no">${c.count}${T('cardsUnit') ? `<small>${escapeHtml(T('cardsUnit'))}</small>` : ''}</div><div class="tx"><b>${escapeHtml(c.kind)}</b><small>${escapeHtml(sub)}</small></div></div>`;
+    }).join('')}</div>`
+    : `<p class="nt">${escapeHtml(T('noResetCardsShort'))}</p>`;
+
+  const hasOfficial = cards.some((c) => c.official);
+  let withheldNote = '';
+  if (!hasOfficial && rcMeta?.error) {
+    withheldNote = `<p class="nt">${escapeHtml(rcMeta.error)}</p>`;
+  } else if (provider === 'claude') {
+    withheldNote = `<p class="nt">${escapeHtml(T('withheldClaude'))}</p>`;
+  } else if (provider === 'antigravity') {
+    withheldNote = `<p class="nt">${escapeHtml(T('withheldGoogle'))}</p>`;
+  }
+
+  // 接下来时间线（使用语义化 <time> / <i> / <span> / <em> 匹配 ui.css .phone .tl，避免折行）
+  const events = [];
+  if (fReset && fReset > now) {
+    const fl = remainingPercentOf(fWin);
+    const fGrp = fWin?.group || fWin?.groupName;
+    const fTitle = fGrp && provider === 'antigravity'
+      ? T('fiveHourScoped', { scope: displayGroupName(fGrp, provider) })
+      : T('fiveHourQuotaName');
+    events.push({ t: fReset, title: fTitle, sub: fl != null ? T('remainingShort', { n: fl }) : '', kind: 'r' });
+  }
+  if (wReset && wReset > now) {
+    const wl = remainingPercentOf(wWin);
+    const wGrp = wWin?.group || wWin?.groupName;
+    const scope = wGrp ? T('weekQuotaScoped', { scope: displayGroupName(wGrp, provider) }) : T('weekQuotaName');
+    events.push({ t: wReset, title: scope, sub: wl != null ? T('remainingShort', { n: wl }) : '', kind: 'r' });
+  }
+  for (const ex of usage?.extraWindows || []) {
+    const er = parseTimestamp(ex?.resetsAt || ex?.resetAt);
+    if (!er || er <= now) continue;
+    const el = remainingPercentOf(ex);
+    const exName = displayGroupName(ex.group || ex.shortLabel || ex.label || ex.name || ex.groupName || ex.key, provider);
+    const isFiveEx = ex.fold === 'five' || ex.windowKind === 'fiveHour';
+    events.push({
+      t: er,
+      title: isFiveEx ? T('fiveHourScoped', { scope: exName }) : T('weekQuotaScoped', { scope: exName }),
+      sub: el != null ? T('remainingShort', { n: el }) : '',
+      kind: 'r'
+    });
+  }
+  for (const c of activeCards) {
+    if (!c.expiresAt) continue;
+    events.push({ t: c.expiresAt, title: T('cardExpireEvent', { n: c.count }), sub: c.kind, kind: c.soon ? 'w' : 'c' });
+  }
+  events.sort((a, b) => a.t - b.t);
+
+  const claudeLink = provider === 'claude'
+    ? `<a class="lk" href="https://claude.ai/settings/usage" target="_blank" rel="noopener noreferrer">${escapeHtml(T('officialUsagePage'))}${ICONS.go}</a>`
+    : '';
+
+  const timelineHtml = events.length
+    ? `<ul class="tl">${events.map((ev) => {
+      const dt = formatMonthDay(ev.t);
+      const subTime = `${weekdayLabel(ev.t)} ${formatClock(ev.t)}`;
+      const right = T('inTime', { t: formatDurationShort(ev.t - now) });
+      return `<li class="${ev.kind}"><time>${escapeHtml(dt)}<small>${escapeHtml(subTime)}</small></time><i></i><span>${escapeHtml(ev.title)}<small>${escapeHtml(ev.sub)}</small></span><em>${escapeHtml(right)}</em></li>`;
+    }).join('')}</ul>`
+    : `<p class="nt">${escapeHtml(T('noDataDay'))}</p>`;
+
+  els.resetCards.innerHTML = `
+    <div class="sh"><b>${escapeHtml(T('resetCardsHead'))}</b><span class="ro-hint">${escapeHtml(T('addOnMac'))}</span></div>
+    ${ticketsHtml}
+    ${withheldNote}
+    <div class="sh"><b>${escapeHtml(T('upcomingHead'))}</b>${claudeLink}</div>
+    ${timelineHtml}
+  `;
+}
+
+// ============================================================================
+// 3. 雷达页（色块三目标 + 风筝图 + 选型图 + 六档强度 + 省钱提示 + 三明细页）
+// ============================================================================
+
+function radarItemsOf(slice) {
+  const iq = slice.radar?.data?.modelIq;
+  const raw = Array.isArray(iq?.items) ? iq.items : Array.isArray(slice.radar?.data?.items) ? slice.radar.data.items : [];
+  return raw.filter((it) => Number.isFinite(Number(it?.score ?? it?.s)));
+}
+
+function radarSelectionContext(slice) {
+  const radar = slice.radar?.data || null;
+  const scoreMode = radar?.modelIq?.scoreMode || null;
+  const items = radarItemsOf(slice);
+  const goal = radarGoalByProvider[provider] || 'smart';
+  const manual = radarSelectedByProvider[provider] || null;
+  let selected = null;
+  if (manual) {
+    selected = items.find((x) => (x.modelLabel || x.n) === manual.n && (x.reasoningEffort || x.e) === manual.e) || null;
+  }
+  if (!selected && items.length) {
+    selected = CHARTS.recommendRadarItem(items, goal, { scoreMode }) || items[0];
+  }
+  const allFamilies = CHARTS.radarFamilies(items, selected, { scoreMode, all: true });
+  const currentFamily = selected ? allFamilies.find((f) => f.n === (selected.modelLabel || selected.n)) : null;
+  return { radar, scoreMode, items, goal, selected, allFamilies, currentFamily };
+}
+
+function buildRadarBanner(slice, items) {
+  if (!connectionAlive) {
+    const ts = slice.radar?.fetchedAt || lastGoodStateAt;
+    return { tone: 'bad', text: ts ? T('offlineBanner', { time: formatClock(ts) }) : T('offlineBannerNoTime'), retry: true };
+  }
+  if (slice.radar?.status === 'error' && items.length) {
+    return { tone: 'bad', text: T('radarErrBanner'), retry: true };
+  }
+  const iq = slice.radar?.data?.modelIq;
+  const updatedAt = parseTimestamp(iq?.updatedAt || slice.radar?.data?.updatedAt);
+  if (updatedAt && Date.now() - updatedAt > 72 * 3600_000) {
+    return { tone: 'warn', text: T('radarStaleBanner', { date: formatMonthDay(updatedAt) }), retry: false };
+  }
+  if (iq?.partial && Number(iq.receivedCount) < Number(iq.requestedCount)) {
+    return { tone: 'off', text: T('radarPartialBanner', { n: iq.receivedCount, total: iq.requestedCount }), retry: false };
+  }
+  // 掉分 >= 2 分检查
+  for (const it of items) {
+    const rs = it.recentScores;
+    if (Array.isArray(rs) && rs.length >= 2) {
+      const prev = Number(rs[rs.length - 2]?.score);
+      const curr = Number(rs[rs.length - 1]?.score);
+      if (Number.isFinite(prev) && Number.isFinite(curr) && prev - curr >= 2) {
+        return { tone: 'warn', text: T('radarDropBanner', { model: it.modelLabel || it.n, delta: (prev - curr).toFixed(1) }), retry: false };
+      }
+    }
+  }
+  return null;
+}
+
+function renderRadarView(slice) {
+  const ctx = radarSelectionContext(slice);
+  const { items, goal, selected, scoreMode, currentFamily } = ctx;
+
+  if (!selected) {
+    const sourceUrl = slice.radar?.data?.sourceUrl || 'https://codexradar.com/';
+    els.radarHero.innerHTML = `<div class="cn">
+      <h3>${escapeHtml(T('radarNoDataTitle'))}</h3>
+      <p>${escapeHtml(T('radarNoDataBody'))}</p>
+      <a class="btn-like" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(T('openRadarShort'))}</a>
+    </div>`;
+    els.radarBanner.innerHTML = '';
+    const todayM = todayActivityModels(slice.activity);
+    els.radarBody.innerHTML = `
+      <div class="sh"><b>${escapeHtml(T('todayModelsHead'))}</b><small>${escapeHtml(todayM.total ? `${formatTokensText(todayM.total)}${todayM.cost ? ` · ≈${formatUsd(todayM.cost)}` : ''}` : T('noUsage'))}</small></div>
+      ${todayM.rows.length ? `<div class="rw2">${todayM.rows.map((r) => `<div><span>${escapeHtml(r.name)}</span><u><i class="${escapeHtml(r.className)}" style="width:${Math.max(4, Math.round(r.share * 100))}%;background:${escapeHtml(r.styleColor || 'var(--a)')}"></i></u><small>${Math.round(r.share * 100)}%</small><b>${escapeHtml(formatTokensText(r.tokens))}</b></div>`).join('')}</div>` : `<p class="nt">${escapeHtml(T('noUsage'))}</p>`}
+    `;
     return;
   }
-  selectedDayByProvider[provider] = day.day;
-  if (selectedLabel) selectedLabel.textContent = `${formatDay(day.day)} · ${CARDS.dayTokenLabel(day, currentTokenActivity?.chatDays, formatTokens(day.tokens))}`;
-  const detail = document.getElementById('tokenDetail');
-  if (detail) detail.innerHTML = tokenDetailHtml(day);
-  showTokenTip(cell, day, CARDS.dayTooltipModels(day, currentWeekSeries), false, animate);
+
+  const goals = [['smart', T('goalSmart')], ['value', T('goalValue')], ['fast', T('goalFast')]];
+  const score = Math.round(Number(selected.score ?? selected.s));
+  const avgCost = CHARTS.radarAverageCost(selected);
+  const avgSec = CHARTS.radarAverageSeconds(selected);
+  const kiteSvg = CHARTS.kiteChart(selected, computeMobileKiteOptions(langCode()));
+  const hasTasks = Boolean(kiteSvg);
+
+  let rightVisual = kiteSvg;
+  if (!rightVisual) {
+    const passText = Number.isFinite(selected.passed) && Number.isFinite(selected.tasks)
+      ? `${selected.passed}/${selected.tasks}`
+      : '—';
+    const timeText = selected.wallTimeHuman || formatRadarDuration(avgSec);
+    rightVisual = `<div class="rl" style="align-items:flex-end;justify-content:center;font-size:12px;color:rgba(255,255,255,.88)"><span>${escapeHtml(passText)}</span><small>${escapeHtml(timeText)}</small></div>`;
+  }
+
+  els.radarHero.innerHTML = `
+    <div class="gl">
+      ${goals.map(([k, label]) => `<button type="button" data-goal="${k}" class="${k === goal ? 'on' : ''}">${escapeHtml(label)}</button>`).join('')}
+      <span class="sp"></span>
+      <button type="button" class="lk" data-go="worth">${escapeHtml(T('quotaWorth'))}${ICONS.go}</button>
+    </div>
+    <div class="rd">
+      <div class="rl">
+        <div class="rn"><b>${escapeHtml(selected.modelLabel || selected.n)}</b>${selected.reasoningEffort || selected.e ? `<span class="chip">${escapeHtml(selected.reasoningEffort || selected.e)}</span>` : ''}</div>
+        <div class="n big">${score}<span class="u">/150</span></div>
+        <div class="r">${escapeHtml(T('perTaskMeta', { cost: formatRadarUsd(avgCost), time: formatRadarDuration(avgSec) }))}</div>
+      </div>
+      ${rightVisual}
+    </div>
+  `;
+
+  // 提示条
+  const banner = buildRadarBanner(slice, items);
+  els.radarBanner.innerHTML = renderBannerHtml(banner);
+  const hasBanner = Boolean(banner);
+
+  // 选型图（radarMapChart 已自带外层 .ch 容器）
+  const W = getChartWidth();
+  let H = getRadarScatterHeight(hasBanner);
+
+  // 同型号六档强度
+  const selName = selected.modelLabel || selected.n;
+  const selEff = selected.reasoningEffort || selected.e;
+  const famItems = currentFamily?.it || items.filter((x) => (x.modelLabel || x.n) === selName);
+  const effortsHtml = CHARTS.RADAR_EFFORTS.map((ef) => {
+    const it = famItems.find((x) => (x.reasoningEffort || x.e) === ef);
+    if (!it) return '';
+    const sc = Number(it.score ?? it.s) || 0;
+    const barPct = Math.max(12, Math.min(100, ((sc - 60) / 90) * 100));
+    const isSel = ef === selEff;
+    return `<button type="button" data-it="${escapeHtml(`${selName}|${ef}`)}" class="${isSel ? 'on' : ''}"><span><i style="height:${barPct.toFixed(1)}%"></i></span><b>${Math.round(sc)}</b><small>${escapeHtml(ef)}</small></button>`;
+  }).filter(Boolean).join('');
+
+  // 省钱换档建议（复用 CHARTS.radarSavingsTip）
+  const tipData = CHARTS.radarSavingsTip(famItems, selected);
+  const tipHtml = tipData
+    ? T('tryCheaper', { effort: escapeHtml(tipData.effort), pts: tipData.scoreDiff.toFixed(1), pct: tipData.savePct })
+    : escapeHtml(T('noCheaperHint'));
+
+  const footLabel = hasTasks ? T('byTaskBtn') : T('detailBtn');
+  const drawRadarBody = (scatterH, compact) => {
+    els.radarBody.classList.toggle('radar-compact', compact);
+    const mapHtml = CHARTS.radarMapChart({ items, scoreMode }, {
+      width: W,
+      height: scatterH,
+      lang: langCode(),
+      goal,
+      selected,
+      scoreMode
+    });
+    els.radarBody.innerHTML = `
+      <div class="sh"><span><b>${escapeHtml(T('costVsScore'))}</b> <small style="margin-left:6px">${escapeHtml(T('topLeftBest'))}</small></span><button type="button" class="lk" data-go="models">${escapeHtml(T('allModelsBtn'))}${ICONS.go}</button></div>
+      ${mapHtml}
+      <div class="ef">${effortsHtml}</div>
+      <button type="button" class="dy" data-go="model"><span class="sp">${tipHtml}</span><span>${escapeHtml(footLabel)}</span>${ICONS.go}</button>
+    `;
+  };
+
+  drawRadarBody(H, H < 120);
+
+  // 渲染后二次校准：仅当底行真正超出导航栏（> 0.5px）时才按精确溢出量收缩散点图高；
+  // 正常贴底（dy.bottom === navTop）绝不触发收缩，且 .dy 始终保留 margin-top: auto 贴着底栏。
+  const navTop = els.viewSwitch?.getBoundingClientRect()?.top || 0;
+  for (let pass = 0; pass < 2 && navTop > 0; pass += 1) {
+    const dy = els.radarBody.querySelector('.dy');
+    if (!dy) break;
+    const rawOverflow = dy.getBoundingClientRect().bottom - navTop;
+    if (rawOverflow <= 0.5) break;
+    const overflow = Math.ceil(rawOverflow);
+    const nextH = Math.max(66, H - overflow);
+    if (nextH === H) break;
+    H = nextH;
+    drawRadarBody(H, true);
+  }
 }
 
+// ============================================================================
+// 4. 明细页浮层（单日 / 单月 / 额度 / 周报 / 全部型号 / 四题得分 / 额度折算）
+// ============================================================================
+
+function openOverlay(kind) {
+  activeOverlay = kind;
+  renderOverlay(true);
+}
+
+function closeOverlay() {
+  activeOverlay = null;
+  lastOverlayHtml = '';
+  els.sheetOverlay.hidden = true;
+  els.sheetOverlay.innerHTML = '';
+}
+
+function overlayShell(title, bodyHtml, { cls = '', headHtml = '' } = {}) {
+  const head = headHtml || `<b>${escapeHtml(title)}</b>`;
+  // 生成确定性 HTML（不写死 rise 类），刷新重绘对比相同则跳过 DOM 重写以保留 .scr 滚动位置。
+  return `<div class="over ${cls}"><div class="oh">${head}<span class="sp"></span><button type="button" class="ico" data-close aria-label="${escapeHtml(T('close'))}">${ICONS.x}</button></div><div class="scr">${bodyHtml}</div></div>`;
+}
+
+function factsHtml(items) {
+  return `<dl class="fc">${items.map(([k, v, cls]) => `<div><dt>${escapeHtml(k)}</dt><dd class="${cls || ''}">${v}</dd></div>`).join('')}</dl>`;
+}
+
+function rowsBarHtml(items) {
+  if (!items.length) return '';
+  const maxBar = Math.max(0.0001, ...items.map((it) => Number(it[1]) || 0));
+  return `<div class="rw2">${items.map(([name, ratio, right, colorCls, styleColor, displayRatio]) => {
+    const barW = Math.max(4, Math.min(100, ((Number(ratio) || 0) / maxBar) * 100)).toFixed(1);
+    const pct = Math.round((Number(displayRatio ?? ratio) || 0) * 100);
+    return `<div><span>${escapeHtml(name)}</span><u><i class="${escapeHtml(colorCls || '')}" style="width:${barW}%;background:${escapeHtml(styleColor || 'var(--series-color, var(--a))')}"></i></u><small>${pct}%</small><b>${escapeHtml(right)}</b></div>`;
+  }).join('')}</div>`;
+}
+
+function daySheetHtml(slice) {
+  const activity = slice.activity;
+  const days = buildCalendarDays(activity, 30);
+  const selKey = selectedDayByProvider[provider] && days.some((d) => d.day === selectedDayByProvider[provider])
+    ? selectedDayByProvider[provider]
+    : (days[days.length - 1]?.day || '');
+  const idx = Math.max(0, days.findIndex((d) => d.day === selKey));
+  const d = days[idx];
+  if (!d) return overlayShell(T('details'), `<p class="nt">${escapeHtml(T('noDataDay'))}</p>`);
+
+  const headHtml = `<button type="button" class="ico" data-step="-1" ${idx > 0 ? '' : 'disabled'} aria-label="${escapeHtml(T('prevDay'))}">${ICONS.bk}</button><b>${escapeHtml(`${formatMonthDay(d.day)} ${weekdayLabel(d.day)}`)}</b><button type="button" class="ico" data-step="1" ${idx < days.length - 1 ? '' : 'disabled'} aria-label="${escapeHtml(T('nextDay'))}">${ICONS.fw}</button>`;
+  if (!d.tokens) {
+    return overlayShell('', `<p class="nt" style="margin-top:36px;text-align:center">${escapeHtml(T('noDataDay'))}</p>`, { headHtml });
+  }
+
+  const hit = computeCacheHit(d);
+  const io = Number(d.ioTokens) || 0;
+  const sess = Number(d.sessions ?? d.threads) || 0;
+  const cost = Number(d.costUsd) || 0;
+  const W = getChartWidth();
+
+  const hoursArr = Array.isArray(d.hours) ? d.hours : [];
+  const peakH = hoursArr.length ? hoursArr.indexOf(Math.max(...hoursArr)) : null;
+  const hoursSvg = hoursArr.length
+    ? `<div class="sh"><b>${escapeHtml(T('byHour'))}</b>${peakH != null && hoursArr[peakH] > 0 ? `<small>${escapeHtml(T('peakRange', { a: peakH, b: peakH + 1 }))}</small>` : ''}</div>${CHARTS.hoursChart({ hours: hoursArr, fiveHourWindows: slice.activity?.data?.fiveHourWindows || [], day: d.day }, { width: W, lang: langCode() })}`
+    : '';
+
+  const models = dayModelsList(d, activity);
+  const mSum = models.reduce((s, m) => s + (m.tokens || 0), 0) || 1;
+  const modelsHtml = models.length
+    ? `<div class="sh"><b>${escapeHtml(T('byModel'))}</b></div>
+       <div class="sbr">${models.map((m) => `<i class="${escapeHtml(m.className || '')}" style="flex:${(m.tokens || 0) / mSum};background:${escapeHtml(m.styleColor || 'var(--a)')}"></i>`).join('')}</div>
+       <div class="ml">${models.map((m) => `<div><i class="${escapeHtml(m.className || '')}" style="background:${escapeHtml(m.styleColor || 'var(--a)')}"></i><span>${escapeHtml(m.label || m.name)}</span><small>${Math.round(((m.tokens || 0) / mSum) * 100)}%</small><b>${escapeHtml(formatTokensText(m.tokens))}</b></div>`).join('')}</div>`
+    : '';
+
+  const chatCount = Number(activity?.data?.chatDays?.[d.day]) || 0;
+  const chatNote = chatCount > 0 ? `<p class="nt">${escapeHtml(T('normalChatsNote', { n: chatCount }))}</p>` : '';
+
+  const projs = Array.isArray(d.projects) ? d.projects.filter((p) => p && (p.tokens > 0 || p.costUsd > 0)) : [];
+  const pSum = projs.reduce((s, p) => s + (p.tokens || p.costUsd || 0), 0) || 1;
+  const projHtml = projs.length
+    ? `<div class="sh"><b>${escapeHtml(T('byProject'))}</b></div>${rowsBarHtml(projs.slice(0, 6).map((p) => [p.other > 0 || !p.name ? T('otherShort') : p.name, (p.tokens || p.costUsd || 0) / pSum, p.costUsd ? formatUsd(p.costUsd) : formatTokensText(p.tokens)]))}`
+    : '';
+
+  const priceDate = currentState?.priceTableDate || formatMonthDay(Date.now());
+  const body = `<div class="hd1">${formatTokensBigHtml(d.tokens, true)}</div>
+    ${factsHtml([[T('colIo'), escapeHtml(formatTokensText(io))], [T('colHit'), escapeHtml(formatHitRate(hit)), hitClass(hit)], [T('colSession'), escapeHtml(String(sess))], [T('colEstCost'), escapeHtml(`≈${formatUsd(cost)}`)]])}
+    ${hoursSvg}${modelsHtml}${chatNote}${projHtml}
+    <p class="nt">${escapeHtml(T('priceEstimateNote', { date: priceDate }))}</p>`;
+
+  return overlayShell('', body, { headHtml });
+}
+
+function monthSheetHtml(slice) {
+  const { buckets } = buildYearContext(slice.activity);
+  const ymOf = (b) => String(b?.start || b?.key || '').slice(0, 7);
+  const savedYm = String(selectedMonthByProvider[provider] || '').slice(0, 7);
+  const selYm = savedYm && buckets.some((b) => ymOf(b) === savedYm)
+    ? savedYm
+    : ymOf(buckets[buckets.length - 1]);
+  const idx = Math.max(0, buckets.findIndex((b) => ymOf(b) === selYm));
+  const b = buckets[idx];
+  if (!b) return overlayShell(T('details'), `<p class="nt">${escapeHtml(T('noDataMonth'))}</p>`);
+
+  const headHtml = `<button type="button" class="ico" data-month="${escapeHtml(ymOf(buckets[idx - 1]))}" ${idx > 0 ? '' : 'disabled'} aria-label="${escapeHtml(T('prevMonth'))}">${ICONS.bk}</button><b>${escapeHtml(formatMonthLabel(ymOf(b)))}</b><button type="button" class="ico" data-month="${escapeHtml(ymOf(buckets[idx + 1]))}" ${idx < buckets.length - 1 ? '' : 'disabled'} aria-label="${escapeHtml(T('nextMonth'))}">${ICONS.fw}</button>`;
+  const tot = b.totals || {};
+  if (!tot.tokens) {
+    return overlayShell('', `<p class="nt" style="margin-top:36px;text-align:center">${escapeHtml(T('noDataMonth'))}</p>`, { headHtml });
+  }
+  const hit = computeCacheHit(tot);
+  const models = dayModelsList({ tokens: tot.tokens || 0, models: Array.isArray(tot.models) ? tot.models : [] }, slice.activity);
+  const mSum = models.reduce((s, m) => s + (m.tokens || 0), 0) || 1;
+  const modelsHtml = models.length
+    ? `<div class="sh"><b>${escapeHtml(T('byModel'))}</b></div>
+       <div class="sbr">${models.map((m) => `<i class="${escapeHtml(m.className || '')}" style="flex:${(m.tokens || 0) / mSum};background:${escapeHtml(m.styleColor || 'var(--a)')}"></i>`).join('')}</div>
+       <div class="ml">${models.map((m) => `<div><i class="${escapeHtml(m.className || '')}" style="background:${escapeHtml(m.styleColor || 'var(--a)')}"></i><span>${escapeHtml(m.label || m.name)}</span><small>${Math.round(((m.tokens || 0) / mSum) * 100)}%</small><b>${escapeHtml(formatTokensText(m.tokens))}</b></div>`).join('')}</div>`
+    : '';
+
+  const monthDayTotal = Number(tot.dayCount) || daysInCalendarMonth(ymOf(b));
+  const priceDate = currentState?.priceTableDate || formatMonthDay(Date.now());
+  const body = `<div class="hd1">${formatTokensBigHtml(tot.tokens, true)}</div>
+    ${factsHtml([[T('colIo'), escapeHtml(formatTokensText(tot.ioTokens || 0))], [T('colHit'), escapeHtml(formatHitRate(hit)), hitClass(hit)], [T('activeDays'), escapeHtml(T('activeDaysRatio', { n: tot.activeDays || 0, total: monthDayTotal }))], [T('colEstCost'), escapeHtml(`≈${formatUsd(tot.costUsd || 0)}`)]])}
+    ${modelsHtml}
+    <p class="nt">${escapeHtml(T('priceEstimateNote', { date: priceDate }))}</p>`;
+  return overlayShell('', body, { headHtml });
+}
+
+function quotaSheetHtml(slice) {
+  const usage = slice.usage?.data;
+  const actWin = slice.activity?.data?.windows || {};
+  const w5 = actWin.fiveHour;
+  const w7 = actWin.week;
+  const plan = usage?.planType ? `<p class="nt pl">${escapeHtml(T('planPrefix', { plan: usage.planType }))}</p>` : '';
+
+  const row = (label, win) => {
+    if (!win) return `<tr><th>${escapeHtml(label)}</th><td>—</td><td>—</td><td>—</td></tr>`;
+    return `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(formatTokensText(win.tokens || 0))}</td><td>${escapeHtml(formatTokensText(win.ioTokens || 0))}</td><td>${escapeHtml(formatHitRate(computeCacheHit(win)))}</td></tr>`;
+  };
+  const table = `<table class="tb"><tr><th></th><th>${escapeHtml(T('colTotal'))}</th><th>${escapeHtml(T('colIo'))}</th><th>${escapeHtml(T('colHit'))}</th></tr>${row(T('row5h'), w5)}${row(T('rowWeek'), w7)}</table>`;
+
+  let extraHtml = '';
+  const sb = usage?.surfaceBreakdown;
+  const wOpts = buildQuotaOptions(slice.usage, provider, 'week');
+  const wRes = resolveQuotaOption(wOpts, provider, 'week');
+  const activeWeekWin = wRes.current?.window || usage?.secondaryWindow;
+  const isMainWeek = !wRes.current || wRes.current.key === 'secondary';
+  const attr = activeWeekWin ? CARDS.attributionModel(activeWeekWin, w7, { surfaces: isMainWeek ? sb : null }) : null;
+  if (attr?.ready && attr.rows.length) {
+    const unitStr = attr.perPointUsd != null
+      ? `1% ≈ ${formatUsd(attr.perPointUsd)}${attr.tokensPerPoint ? ` · ${formatTokensText(attr.tokensPerPoint)} token` : ''}`
+      : '';
+    const goRows = attr.rows.filter((r) => r.points > 0).map((r) => [
+      r.cloud ? T('chatCowork') : r.other > 0 ? CARDS.text(lang, 'attrOther', { n: r.other }) : (r.name || T('otherShort')),
+      r.points / Math.max(1, attr.usedPercent || 100),
+      r.cloud ? CARDS.text(lang, 'surfOfficial') : (r.costUsd != null ? formatUsd(r.costUsd) : CARDS.formatPoints(r.points)),
+      '',
+      '',
+      r.points / 100
+    ]);
+    if (goRows.length) {
+      extraHtml += `<div class="sh"><b>${escapeHtml(T('whereWeekWent'))}</b>${unitStr ? `<small>${escapeHtml(unitStr)}</small>` : ''}</div>${rowsBarHtml(goRows)}`;
+      extraHtml += `<p class="nt">${escapeHtml(CARDS.text(lang, attr.cloudPoints > 0 ? 'attrNoteCloud' : 'attrNote'))}</p>`;
+    }
+  } else if (attr && !attr.ready) {
+    extraHtml += `<p class="nt">${escapeHtml(CARDS.text(lang, attr.unpricedOnly ? 'attrUnpriced' : 'attrTooLittle'))}</p>`;
+  } else if (w7?.attribution?.projects?.length) {
+    const sum = w7.attribution.projects.reduce((s, p) => s + (p.costUsd || p.tokens || 0), 0) || 1;
+    extraHtml += `<div class="sh"><b>${escapeHtml(T('whereWeekWent'))}</b></div>${rowsBarHtml(w7.attribution.projects.map((p) => [p.name || T('otherShort'), (p.costUsd || p.tokens || 0) / sum, p.costUsd ? formatUsd(p.costUsd) : formatTokensText(p.tokens)]))}`;
+  }
+
+  // mobile-server.js 导出的入口拆分结构为 surfaceBreakdown.rows（每项含 key/label/sharePercent/limitPercent）
+  if (sb?.rows?.length) {
+    const localRow = sb.rows.find((r) => r.key === 'claude_code');
+    const cloudParts = sb.rows.filter((r) => r.key !== 'claude_code');
+    const cloudLimit = cloudParts.reduce((s, r) => s + (Number(r.limitPercent ?? r.sharePercent) || 0), 0);
+    const rows = [];
+    if (localRow && Number(localRow.limitPercent ?? localRow.sharePercent) > 0) {
+      rows.push([T('claudeCode'), Number(localRow.limitPercent ?? localRow.sharePercent) / 100, T('pctOfWeek')]);
+    }
+    if (cloudLimit > 0) {
+      rows.push([T('chatCowork'), cloudLimit / 100, T('pctOfWeek')]);
+    }
+    if (rows.length) {
+      extraHtml += `<div class="sh"><b>${escapeHtml(T('fromWhichSurface'))}</b></div>${rowsBarHtml(rows)}`;
+    }
+  } else if (sb && (sb.claudeCodePoints || sb.cloudPoints)) {
+    const tot = (sb.claudeCodePoints || 0) + (sb.cloudPoints || 0) || 1;
+    const rows = [];
+    if (sb.claudeCodePoints) rows.push([T('claudeCode'), sb.claudeCodePoints / tot, T('pctOfWeek')]);
+    if (sb.cloudPoints) rows.push([T('chatCowork'), sb.cloudPoints / tot, T('pctOfWeek')]);
+    extraHtml += `<div class="sh"><b>${escapeHtml(T('fromWhichSurface'))}</b></div>${rowsBarHtml(rows)}`;
+  } else if (provider === 'codex' && w7?.codexBreakdown?.rows?.length) {
+    const cbRows = w7.codexBreakdown.rows
+      .filter((r) => Number(r.limitPercent ?? r.sharePercent) > 0)
+      .map((r) => [r.label || r.key, Number(r.limitPercent ?? r.sharePercent) / 100, r.limitPercent != null ? T('pctOfWeek') : '']);
+    if (cbRows.length) {
+      extraHtml += `<div class="sh"><b>${escapeHtml(T('fromWhichSurface'))}</b></div>${rowsBarHtml(cbRows)}`;
+    }
+  }
+
+  const readAt = formatClock(slice.usage?.fetchedAt || lastGoodStateAt || Date.now());
+  const readOnlyNote = `<p class="nt">${escapeHtml(T('mobileReadOnlyFoot', { time: readAt, version: APP_VERSION }))}</p>`;
+  return overlayShell(T('quotaDetailTitle'), `${plan}${table}${extraHtml}${readOnlyNote}`);
+}
+
+function reportSheetHtml(slice) {
+  const rep = slice.activity?.data?.weeklyReport;
+  if (!rep) return overlayShell(T('lastWeek'), `<p class="nt">${escapeHtml(T('noUsage'))}</p>`);
+  const startDay = rep.start || rep.startDay;
+  const endDay = rep.end || rep.endDay;
+  const rangeTitle = startDay && endDay ? `${T('lastWeek')} ${formatMonthDay(startDay)}–${formatMonthDay(endDay)}` : T('lastWeek');
+  const total = Number(rep.tokens) || 0;
+  const prev = Number(rep.previousTokens);
+  const deltaStr = Number.isFinite(prev) && prev > 0
+    ? (total >= prev ? T('vsPrevWeekMore', { n: Math.round(((total - prev) / prev) * 100) }) : T('vsPrevWeekLess', { n: Math.round(((prev - total) / prev) * 100) }))
+    : '';
+  const hit = computeCacheHit(rep);
+
+  const models = Array.isArray(rep.models) ? rep.models : [];
+  const rawModelSum = models.reduce((s, m) => s + (Number(m.tokens) || 0), 0);
+  // 分母取整周总量与列表和的较大值，避免未知/折叠型号未计入分母导致占比虚高
+  const mDenom = Math.max(total, rawModelSum) || 1;
+  const modelRows = models
+    .filter((m) => m?.model && Number(m.tokens) > 0)
+    .map((m) => ({ model: String(m.model), value: Number(m.tokens) || 0 }));
+  const series = CARDS.makeSeries(
+    [...normalizedDays(slice.activity), { models: modelRows }],
+    slice.activity?.data?.modelColors || null
+  );
+  const dark = isDarkMode();
+  const styledModels = models.map((m) => {
+    const key = String(m.model || '');
+    const isOther = !key || Number(m.other) > 0;
+    const slot = isOther ? 'other' : ((series.slots instanceof Map ? series.slots.get(key) : null) || 'other');
+    const color = CARDS.slotColor(slot, dark);
+    const label = isOther
+      ? (Number(m.other) > 0 ? T('otherModels', { n: m.other }) : T('otherShort'))
+      : CARDS.modelLabel(key, lang);
+    return { ...m, slot, color, label };
+  });
+  const modelsHtml = styledModels.length
+    ? `<div class="sh"><b>${escapeHtml(T('byModel'))}</b></div>
+       <div class="sbr">${styledModels.map((m) => `<i class="series-${m.slot}" style="flex:${(Number(m.tokens) || 0) / mDenom};background:${escapeHtml(m.color)}"></i>`).join('')}</div>
+       <div class="ml">${styledModels.map((m) => `<div><i class="series-${m.slot}" style="background:${escapeHtml(m.color)}"></i><span>${escapeHtml(m.label)}</span><small>${Math.round(((Number(m.tokens) || 0) / mDenom) * 100)}%</small><b>${escapeHtml(formatTokensText(m.tokens))}</b></div>`).join('')}</div>`
+    : '';
+
+  const projs = Array.isArray(rep.projects) ? rep.projects : [];
+  const pSum = projs.reduce((s, p) => s + (p.tokens || p.costUsd || 0), 0) || 1;
+  const projHtml = projs.length
+    ? `<div class="sh"><b>${escapeHtml(T('byProject'))}</b></div>${rowsBarHtml(projs.map((p) => [p.other > 0 || !p.name ? T('otherShort') : p.name, (p.tokens || p.costUsd || 0) / pSum, p.costUsd ? formatUsd(p.costUsd) : formatTokensText(p.tokens)]))}`
+    : '';
+
+  const body = `<div class="hd1">${formatTokensBigHtml(total, true)}${deltaStr ? ` <span class="u">${escapeHtml(deltaStr)}</span>` : ''}</div>
+    ${factsHtml([[T('activeDays'), escapeHtml(T('activeDaysRatio', { n: rep.activeDays || 0, total: 7 }))], [T('colHit'), escapeHtml(formatHitRate(hit)), hitClass(hit)], [T('colSession'), escapeHtml(String(rep.sessions || 0))], [T('colEstCost'), escapeHtml(`≈${formatUsd(rep.costUsd || 0)}`)]])}
+    ${modelsHtml}${projHtml}
+    <p class="nt">${escapeHtml(T('recapFootnote'))}</p>`;
+  return overlayShell(rangeTitle, body);
+}
+
+function radarModelsSheetHtml(slice, animate) {
+  const { radar, scoreMode, items, selected } = radarSelectionContext(slice);
+  if (!items.length || !selected) return overlayShell(T('allModelsBtn'), `<p class="nt">${escapeHtml(T('radarNoDataTitle'))}</p>`, { animate });
+  const axis = radarAxisByProvider[provider] || 's';
+  const showAll = Boolean(radarShowAllByProvider[provider]);
+  const allFamilies = CHARTS.radarFamilies(items, selected, { scoreMode, all: true });
+  const shown = showAll ? allFamilies : CHARTS.radarFamilies(items, selected, { scoreMode, all: false });
+  const rest = Math.max(0, allFamilies.length - shown.length);
+
+  const cellVal = (it) => {
+    if (axis === 'c') {
+      const c = CHARTS.radarAverageCost(it);
+      return c == null ? '—' : c.toFixed(c >= 0.01 ? 2 : 3);
+    }
+    if (axis === 't') {
+      const t = CHARTS.radarAverageSeconds(it);
+      return t == null ? '—' : (t / 60).toFixed(t < 600 ? 1 : 0);
+    }
+    return String(Math.round(Number(it.score ?? it.s)));
+  };
+  const cellDepth = (it) => {
+    if (axis === 'c') {
+      const c = CHARTS.radarAverageCost(it) ?? 99;
+      return [1, 0.4, 0.12, 0.03].filter((k) => c <= k).length + 1;
+    }
+    if (axis === 't') {
+      const t = CHARTS.radarAverageSeconds(it) ?? 9999;
+      return [600, 300, 150, 80].filter((k) => t <= k).length + 1;
+    }
+    const s = Number(it.score ?? it.s) || 0;
+    return [90, 110, 125, 140].filter((k) => s >= k).length + 1;
+  };
+
+  const selName = selected.modelLabel || selected.n;
+  const selEff = selected.reasoningEffort || selected.e;
+  const rowsHtml = shown.map((f) => {
+    const shortN = f.n.replace(/^GPT-/, '');
+    const cells = CHARTS.RADAR_EFFORTS.map((ef) => {
+      const it = f.it.find((x) => (x.reasoningEffort || x.e) === ef);
+      if (!it) return '<span class="na"></span>';
+      const isSel = f.n === selName && ef === selEff;
+      const v = cellVal(it);
+      return `<button type="button" data-it="${escapeHtml(`${f.n}|${ef}`)}" data-v="${cellDepth(it)}" class="${isSel ? 'on' : ''}">${escapeHtml(v)}</button>`;
+    }).join('');
+    return `<b class="${f.n === selName ? 'on' : ''}">${escapeHtml(shortN)}</b>${cells}`;
+  }).join('');
+
+  const metrics = [['s', T('scoreTab')], ['c', T('costTab')], ['t', T('timeTab')]];
+  const headHtml = `<b>${escapeHtml(T('allModelsBtn'))}</b><span class="sg">${metrics.map(([k, label]) => `<button type="button" data-axis="${k}" class="${axis === k ? 'on' : ''}">${escapeHtml(label)}</button>`).join('')}</span>`;
+  const hint = axis === 'c' ? T('matrixHintCost') : axis === 't' ? T('matrixHintTime') : T('matrixHintScore');
+  const toggleBtn = rest > 0 || showAll
+    ? `<button type="button" data-radar-all>${escapeHtml(showAll ? T('hideOlderModels') : T('showOlderModels', { n: rest }))}</button>`
+    : '';
+  const sourceUrl = radar?.sourceUrl || 'https://codexradar.com/';
+
+  const body = `<div class="mt"><span></span>${CHARTS.RADAR_EFFORTS.map((e) => `<small>${escapeHtml(e)}</small>`).join('')}${rowsHtml}</div>
+    <div class="mf"><span>${escapeHtml(hint)}</span>${toggleBtn}</div>
+    <a class="lk ex" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(T('openRadarSite'))}${ICONS.go}</a>`;
+  return overlayShell('', body, { headHtml, animate });
+}
+
+function radarModelSheetHtml(slice, animate) {
+  const { radar, selected } = radarSelectionContext(slice);
+  if (!selected) return overlayShell(T('byTaskBtn'), `<p class="nt">${escapeHtml(T('radarNoDataTitle'))}</p>`, { cls: 'small', animate });
+  const title = `${selected.modelLabel || selected.n} · ${selected.reasoningEffort || selected.e || ''}`;
+  const scoreVal = Number(selected.score ?? selected.s);
+  const topFacts = factsHtml([
+    [T('totalScore'), escapeHtml(scoreVal.toFixed(1))],
+    [T('costPerTask'), escapeHtml(formatRadarUsd(CHARTS.radarAverageCost(selected)))],
+    [T('timePerTask'), escapeHtml(formatRadarDuration(CHARTS.radarAverageSeconds(selected)))]
+  ]);
+  const taskDefs = [
+    { key: 'combined', label: T('taskCombined'), max: 60 },
+    { key: 'pompeii', label: T('taskPompeii'), max: 45 },
+    { key: 'pelican', label: T('taskPelican'), max: 22.5 },
+    { key: 'candy', label: T('taskCandy'), max: 22.5 }
+  ];
+  const rawTasks = Array.isArray(selected.taskScores) ? selected.taskScores : [];
+  const tasksHtml = rawTasks.length >= 4
+    ? `<div class="sh"><b>${escapeHtml(T('fourTasksHead'))}</b></div>${taskDefs.map((td, i) => {
+      const found = rawTasks.find((t) => String(t.key || '').toLowerCase() === td.key) || rawTasks[i];
+      const max = Number(found?.max) || td.max;
+      const pts = Math.max(0, Number(found?.points) || 0);
+      const pct = Math.max(2, Math.min(100, (pts / max) * 100));
+      return `<div class="wr1"><span>${escapeHtml(td.label)}</span><u><i style="width:${pct.toFixed(1)}%"></i></u><b>${escapeHtml(pts.toFixed(1).replace(/\.0$/, ''))}<small>/${max}</small></b></div>`;
+    }).join('')}`
+    : '';
+  const batchDate = formatMonthDay(radar?.modelIq?.roundTestedAt || radar?.modelIq?.updatedAt || Date.now());
+  return overlayShell(title, `${topFacts}${tasksHtml}<p class="nt">${escapeHtml(T('radarBatchNote', { date: batchDate }))}</p>`, { cls: 'small', animate });
+}
+
+function radarWorthSheetHtml(slice, animate) {
+  const qr = slice.radar?.data?.quotaRadar;
+  const rows = Array.isArray(qr?.rows) ? qr.rows : [];
+  const maxVal = Math.max(1, ...rows.map((r) => Number(r.seven_d ?? r.weeklyUsd ?? r.value) || 0));
+  const sqMax = window.innerWidth <= 350 ? 96 : 112;
+  const squares = rows.length
+    ? `<div class="wq">${rows.map((r) => {
+      const val = Number(r.seven_d ?? r.weeklyUsd ?? r.value) || 0;
+      const side = Math.max(18, Math.round(Math.sqrt(val / maxVal) * sqMax));
+      return `<div><i style="width:${side}px;height:${side}px"></i><b>$${Math.round(val).toLocaleString('en-US')}</b><small>${escapeHtml(r.tier || r.label || '')}</small></div>`;
+    }).join('')}</div>`
+    : `<p class="nt">${escapeHtml(T('noUsage'))}</p>`;
+
+  const updated = formatMonthDay(qr?.updatedAt || Date.now());
+  const todayM = todayActivityModels(slice.activity);
+  const todayHtml = `<div class="sh"><b>${escapeHtml(T('todayModelsHead'))}</b><small>${escapeHtml(todayM.total ? `${formatTokensText(todayM.total)}${todayM.cost ? ` · ≈${formatUsd(todayM.cost)}` : ''}` : T('noUsage'))}</small></div>
+    ${todayM.rows.length ? rowsBarHtml(todayM.rows.map((r) => [r.name, r.share, formatTokensText(r.tokens), r.className, r.styleColor])) : `<p class="nt">${escapeHtml(T('noUsage'))}</p>`}`;
+
+  return overlayShell(T('worthTitle'), `${squares}<p class="nt">${escapeHtml(T('worthNote', { date: updated }))}</p>${todayHtml}`, { animate });
+}
+
+function renderOverlay(animate) {
+  if (!activeOverlay || !currentState) {
+    lastOverlayHtml = '';
+    els.sheetOverlay.hidden = true;
+    return;
+  }
+  const slice = providerSlice(provider);
+  let html = '';
+  if (activeOverlay === 'day') html = daySheetHtml(slice);
+  else if (activeOverlay === 'month') html = monthSheetHtml(slice);
+  else if (activeOverlay === 'quota') html = quotaSheetHtml(slice);
+  else if (activeOverlay === 'report') html = reportSheetHtml(slice);
+  else if (activeOverlay === 'models') html = radarModelsSheetHtml(slice);
+  else if (activeOverlay === 'model') html = radarModelSheetHtml(slice);
+  else if (activeOverlay === 'worth') html = radarWorthSheetHtml(slice);
+
+  if (!animate && !els.sheetOverlay.hidden && html === lastOverlayHtml) {
+    return;
+  }
+  const prevScr = els.sheetOverlay.querySelector('.scr');
+  const prevScrollTop = !animate && prevScr ? prevScr.scrollTop : 0;
+  els.sheetOverlay.innerHTML = html;
+  lastOverlayHtml = html;
+  els.sheetOverlay.hidden = !html;
+  const nextOver = els.sheetOverlay.querySelector('.over');
+  if (animate && nextOver) {
+    nextOver.classList.add('rise');
+  } else if (!animate && prevScrollTop > 0) {
+    const nextScr = els.sheetOverlay.querySelector('.scr');
+    if (nextScr) nextScr.scrollTop = prevScrollTop;
+  }
+}
+
+// ============================================================================
+// 交互事件绑定
+// ============================================================================
+
+// 顶栏平台切换
+els.providerSwitch.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-provider]');
+  if (!btn) return;
+  const next = btn.dataset.provider;
+  if (!next || next === provider) return;
+  provider = next;
+  closeOverlay();
+  render();
+});
+
+// 底栏视图切换
+els.viewSwitch.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-view]');
+  if (!btn || btn.hidden) return;
+  closeOverlay();
+  selectView(btn.dataset.view);
+  render();
+});
+
+// 用量 5 标签切换
+els.tokenRange.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-token-range]');
+  if (!btn) return;
+  const next = btn.dataset.tokenRange;
+  if (!next || next === tokenRange) return;
+  saveTokenRange(next);
+  render();
+});
+
+// 色块内点击（⇄ 切组、明细入口、雷达三目标、离线重试）
+els.app.addEventListener('click', (event) => {
+  const retryBtn = event.target.closest('[data-retry-conn]');
+  if (retryBtn) {
+    event.preventDefault();
+    if (connectionMode === 'cloud') refreshCloudState().catch(() => setConnection(false));
+    else reconnectEvents();
+    return;
+  }
+  const toggleBtn = event.target.closest('[data-quota-toggle]');
+  if (toggleBtn) {
+    event.preventDefault();
+    cycleQuotaGroup(provider);
+    return;
+  }
+  const goalBtn = event.target.closest('[data-goal]');
+  if (goalBtn) {
+    event.preventDefault();
+    radarGoalByProvider[provider] = goalBtn.dataset.goal;
+    radarSelectedByProvider[provider] = null;
+    render();
+    return;
+  }
+  const goBtn = event.target.closest('[data-go]');
+  if (goBtn) {
+    event.preventDefault();
+    openOverlay(goBtn.dataset.go);
+    return;
+  }
+  const closeBtn = event.target.closest('[data-close]');
+  if (closeBtn) {
+    event.preventDefault();
+    closeOverlay();
+    return;
+  }
+  // 7 天柱子 / 30 天格子点选
+  const dayNode = event.target.closest('.ch [data-d]');
+  if (dayNode && currentState) {
+    selectedDayByProvider[provider] = dayNode.dataset.d;
+    render();
+    return;
+  }
+  // 1 年月份点选
+  const monNode = event.target.closest('.ch [data-m]');
+  if (monNode && currentState) {
+    selectedMonthByProvider[provider] = monNode.dataset.m;
+    render();
+    return;
+  }
+  // 雷达选型图/强度条/矩阵点选
+  const itBtn = event.target.closest('[data-it]');
+  if (itBtn && currentState) {
+    event.preventDefault();
+    const [n, e] = String(itBtn.dataset.it).split('|');
+    radarSelectedByProvider[provider] = { n, e };
+    if (activeOverlay === 'models') closeOverlay();
+    render();
+    return;
+  }
+  // 矩阵切维 / 展开旧型号
+  const axisBtn = event.target.closest('[data-axis]');
+  if (axisBtn && currentState) {
+    event.preventDefault();
+    radarAxisByProvider[provider] = axisBtn.dataset.axis;
+    renderOverlay(false);
+    return;
+  }
+  if (event.target.closest('[data-radar-all]') && currentState) {
+    event.preventDefault();
+    radarShowAllByProvider[provider] = !radarShowAllByProvider[provider];
+    renderOverlay(false);
+    return;
+  }
+  // 单日 / 单月明细切天/切月（按连续 30 个日历日切换，空天展示「这一天没有用量」）
+  const stepBtn = event.target.closest('[data-step]');
+  if (stepBtn && !stepBtn.disabled && currentState) {
+    const slice = providerSlice(provider);
+    const days = buildCalendarDays(slice.activity, 30);
+    const idx = days.findIndex((d) => d.day === selectedDayByProvider[provider]);
+    const base = idx >= 0 ? idx : days.length - 1;
+    const next = days[base + Number(stepBtn.dataset.step)];
+    if (next) {
+      selectedDayByProvider[provider] = next.day;
+      renderOverlay(false);
+      renderUsageView(slice);
+    }
+    return;
+  }
+  const monStep = event.target.closest('[data-month]');
+  if (monStep && !monStep.disabled && monStep.dataset.month && currentState) {
+    selectedMonthByProvider[provider] = monStep.dataset.month;
+    renderOverlay(false);
+    renderUsageView(providerSlice(provider));
+  }
+});
+
+// Esc 关闭明细浮层
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && activeOverlay) {
+    event.preventDefault();
+    closeOverlay();
+  }
+});
+
+// 刷新按钮（保持原 /api/refresh POST 逻辑 + 旋转动效）
 els.refreshButton.addEventListener('click', async () => {
   if (els.refreshButton.disabled) return;
   els.refreshButton.disabled = true;
   els.refreshButton.setAttribute('aria-busy', 'true');
-  els.refreshButton.classList.add('loading');
+  els.refreshButton.classList.remove('spinning');
+  void els.refreshButton.offsetWidth;
+  els.refreshButton.classList.add('spinning');
   showToast(connectionMode === 'cloud' ? T('cloudConnecting') : T('refreshing'));
   try {
     if (connectionMode === 'cloud') await refreshCloudState();
@@ -3198,9 +3413,9 @@ els.refreshButton.addEventListener('click', async () => {
   } catch (error) {
     showToast(error.message === 'unauthorized' ? T('unauthorized') : T('refreshFailed'));
   } finally {
-    els.refreshButton.classList.remove('loading');
     els.refreshButton.disabled = false;
     els.refreshButton.removeAttribute('aria-busy');
+    setTimeout(() => els.refreshButton.classList.remove('spinning'), 600);
   }
 });
 
@@ -3209,17 +3424,15 @@ els.pairingInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') submitPairingCode();
 });
 els.syncDeviceButton.addEventListener('click', unpairCloudDevice);
-els.paceCard.addEventListener('pointerdown', showMiniTrendReadout);
-els.paceCard.addEventListener('pointermove', showMiniTrendReadout);
-els.paceCard.addEventListener('pointerup', hideMiniTrendReadout);
-els.paceCard.addEventListener('pointercancel', hideMiniTrendReadout);
-els.paceCard.addEventListener('pointerleave', hideMiniTrendReadout, true);
 
+// ---- 生命周期恢复与定时重绘（保持原逻辑） ----
 function resumeMobile() {
   if (document.hidden) return;
   if (connectionMode === 'cloud') {
     if (syncCredentials) refreshCloudState().catch(() => setConnection(false));
-  } else reconnectEvents();
+  } else {
+    reconnectEvents();
+  }
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -3236,20 +3449,18 @@ window.addEventListener('offline', () => {
   if (connectionMode === 'local') closeEvents();
   setConnection(false);
 });
+window.addEventListener('resize', () => {
+  syncAppearanceAndViewport();
+  if (currentState) scheduleRender();
+});
 window.setInterval(() => {
   if (!document.hidden && eventSource && Date.now() - lastStreamEvent > 65_000) reconnectEvents();
 }, 15_000);
-
-// 「多久后重置」要跟着时间走：数据没更新时也每半分钟检查一次，分钟数变了才会真的重画。
 window.setInterval(() => {
   if (!currentState || document.visibilityState !== 'visible') return;
   render();
   if (connectionMode === 'cloud') setConnection(connectionAlive);
 }, 30_000);
-
-// 曲线卡只在一屏放得下时出现：转屏、展开明细都要重新量一次。
-window.addEventListener('resize', () => fitPaceCard());
-document.addEventListener('toggle', () => fitPaceCard(), true);
 
 async function start() {
   if (window.CMM_MOBILE_MODE === 'cloud') {
@@ -3265,5 +3476,11 @@ async function start() {
   selectView(activeView);
   await reconnectEvents();
 }
+
+window.__CMM_MOBILE_HELPERS__ = {
+  buildCalendarDays,
+  buildQuotaOptions,
+  collectResetCards
+};
 
 start();

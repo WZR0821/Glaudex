@@ -289,9 +289,8 @@ const TOKEN_ACTIVITY_REFRESH_MS = 5 * 60_000;
 const PANEL_FOLLOW_MS = 500;
 const REQUEST_TIMEOUT_MS = 15_000;
 const PANEL_WIDTH = 406;
-// 面板高度跟随当前页内容，渲染层量好后通过 panel:content-height 报上来；
-// 这两个常量只是首帧的起点和上下限（附加平台没有 Token 区，内容仍比主平台短）。
-const PANEL_HEIGHT = 640;
+// 新界面面板固定 584px 高；屏幕很矮时 positionPanel 仍按 workArea 高度封顶。
+const PANEL_HEIGHT = 584;
 const PANEL_CONTENT_MIN_HEIGHT = 300;
 // 2.0.0 从 780 提到 840：单日明细加了按小时分布，展开「统计详情」后约 830，不用滚动；屏幕矮时仍按屏幕高度封顶。
 const PANEL_CONTENT_MAX_HEIGHT = 840;
@@ -992,12 +991,13 @@ function createSettingsWindow() {
     acceptFirstMouse: true,
     show: false,
     frame: true,
+    titleBarStyle: 'hiddenInset',
     resizable: false,
     fullscreenable: false,
     minimizable: false,
     maximizable: false,
     title: tr('settingsTitle', { name: app.getName() }),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#f2f2f5',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#3a3a42' : '#2a2a32',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
