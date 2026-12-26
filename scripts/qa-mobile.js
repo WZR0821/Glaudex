@@ -54,7 +54,7 @@ try {
   if (requestedDir && path.extname(requestedDir).toLowerCase() === '.png') {
     throw new QaUsageError(`qa-mobile writes several screenshots; expected an output directory, got ${requestedDir}`);
   }
-  statePath = path.resolve(positional[0] || path.join(__dirname, '..', 'test', 'fixtures', 'qa-state.json'));
+  statePath = positional[0] ? path.resolve(positional[0]) : null;
   quick = Boolean(options.quick);
   const names = [...NAV_CAPTURES, ...FULL_CAPTURES, 'failure'].map((name) => `mobile-${name}-qa.png`);
   outputs = planOutputs(requestedDir || freshOutputDir('glaudex-mobile'), names);
@@ -135,7 +135,7 @@ function assertNoConsoleErrors() {
   throw new QaStepError(first.step, first.selector, `renderer logged an error: ${first.text}`);
 }
 
-async function capture(name, { singleScreen = false, checkDyTop = null, checkRadarBottom = false, checkChartHeight = null, checkNoCompact = false } = {}) {
+async function capture(name, { singleScreen = false, checkRadarBottom = false } = {}) {
   assertNoConsoleErrors();
   at(`capture ${name}`);
   const file = outputs.get(`mobile-${name}-qa.png`);
@@ -154,11 +154,11 @@ async function capture(name, { singleScreen = false, checkDyTop = null, checkRad
     throw new QaStepError(current.step, '.ui *', `mobile overflow: ${JSON.stringify(overflow)}`);
   }
 
-  // 等待一次性进场动效（最长 320ms）播完进入真正静止态后，校验静止动画数为 0
+  // 包括暂停或已结束但填充样式的动画，静止时不应有遗留。
   await waitFor(`capture ${name}: animations settle`, 'document.getAnimations()',
-    `document.getAnimations().filter((a) => a.playState === 'running' && !a.effect?.target?.closest?.('#refreshButton.spinning')).length === 0`,
-    'animations to settle', 600).catch(() => {});
-  const runningAnims = await evaluate(`document.getAnimations().filter((a) => a.playState === 'running' && !a.effect?.target?.closest?.('#refreshButton.spinning')).length`);
+    'document.getAnimations().length === 0',
+    'animations to settle', 1000).catch(() => {});
+  const runningAnims = await evaluate('document.getAnimations().length');
   if (runningAnims > 0) {
     throw new QaStepError(current.step, 'document.getAnimations()', `expected 0 running animations at rest, got ${runningAnims}`);
   }
@@ -183,22 +183,8 @@ async function capture(name, { singleScreen = false, checkDyTop = null, checkRad
     if (vertical.pageScroll) {
       throw new QaStepError(current.step, dySelector, `mobile page requires vertical scroll: ${JSON.stringify(vertical)}`);
     }
-    if (vertical.dyBottom != null && vertical.navTop != null) {
-      if (vertical.dyBottom > vertical.navTop + 1) {
-        throw new QaStepError(current.step, dySelector, `bottom row occluded by nav (dyBottom=${vertical.dyBottom} > navTop=${vertical.navTop}): ${JSON.stringify(vertical)}`);
-      }
-      if (vertical.navTop - vertical.dyBottom > 2) {
-        throw new QaStepError(current.step, dySelector, `bottom row floating above nav (dyBottom=${vertical.dyBottom} < navTop=${vertical.navTop}): ${JSON.stringify(vertical)}`);
-      }
-    }
-    if (checkDyTop != null && vertical.dyTop != null && Math.abs(vertical.dyTop - checkDyTop) > 2) {
-      throw new QaStepError(current.step, dySelector, `dyTop expected ${checkDyTop}, got ${vertical.dyTop} (${JSON.stringify(vertical)})`);
-    }
-    if (checkChartHeight != null && vertical.chartH != null && Math.abs(vertical.chartH - checkChartHeight) > 1) {
-      throw new QaStepError(current.step, '#tokenCard .ch', `chart height expected ${checkChartHeight}, got ${vertical.chartH} (${JSON.stringify(vertical)})`);
-    }
-    if (checkNoCompact && vertical.hasCompact) {
-      throw new QaStepError(current.step, '#tokenCard .ch', `unexpected .compact class on roomy viewport (${JSON.stringify(vertical)})`);
+    if (vertical.dyBottom && Math.abs(vertical.navTop - vertical.dyBottom - 12) > 2) {
+      throw new QaStepError(current.step, dySelector, `expected a 10–14 px gap above navigation: ${JSON.stringify(vertical)}`);
     }
     console.log(`${name}: ${JSON.stringify(vertical)}`);
   }
@@ -321,7 +307,6 @@ async function checkPlatform(id) {
     await waitFor(step, VIEW_CONTENT[view], `(${VISIBLE_FN})(document.querySelector(${JSON.stringify(VIEW_CONTENT[view])}))`, `the ${view} view content`);
     await capture(`${id}-${view}`, {
       singleScreen: view === 'usage' && MAIN_PLATFORMS.includes(id),
-      checkDyTop: (view === 'usage' && MAIN_PLATFORMS.includes(id)) || view === 'radar' ? 713 : null,
       checkRadarBottom: view === 'radar'
     });
     if (view === 'radar') await checkRadar(id);
@@ -350,11 +335,11 @@ async function navigationCheck(state) {
   compareSet('platform switch', '#providerSwitch [data-provider]', 'platform', enabled, await visibleSet('platform switch', '#providerSwitch [data-provider]', 'provider'));
   for (const id of enabled) await checkPlatform(id);
 
-  // 矮屏 390×746 校验 .dy 顶边 643px
+  // 矮屏 390×746 校验底行到胶囊的距离
   await setViewport(390, 746);
   await selectPlatform('codex', 'codex (390×746)');
   await click('short-390x746: week', '[data-token-range="week"]', { wait: 180 });
-  await capture('short-390x746', { singleScreen: true, checkDyTop: 643 });
+  await capture('short-390x746', { singleScreen: true });
 
   // 极窄矮屏 320×568：三个主平台均不可横向溢出、一屏放完
   await setViewport(320, 568);
@@ -369,7 +354,7 @@ async function fullFlow(baseState) {
   await setViewport(390, 844);
   await selectPlatform('codex', 'codex (390×844)');
 
-  // 5 标签全部切换校验 dyTop === 713 + 补回图元点击切换检查（7 天柱子 / 30 天格子 / 1 年月份）
+  // 5 标签全部切换校验底行间距 + 补回图元点击切换检查（7 天柱子 / 30 天格子 / 1 年月份）
   for (const r of ['quota', 'week', 'month', 'year', 'recap']) {
     await click(`usage-${r}`, `[data-token-range="${r}"]`, { wait: 200 });
     if (r === 'week') {
@@ -432,7 +417,7 @@ async function fullFlow(baseState) {
       }
       await delay(120);
     }
-    await capture(`usage-${r}`, { singleScreen: true, checkDyTop: 713, checkChartHeight: 238, checkNoCompact: true });
+    await capture(`usage-${r}`, { singleScreen: true });
   }
 
   // 4 个用量明细浮层（单日 / 单月 / 额度 / 周报）+ 第 13 条自动刷新保留滚动位置检查
@@ -479,10 +464,10 @@ async function fullFlow(baseState) {
   await capture('claude-quota-detail');
   await click('claude-quota-detail: close', '#sheetOverlay [data-close]', { wait: 100 });
   await click('claude: week', '[data-token-range="week"]', { wait: 180 });
-  for (const [w, h, dyExp] of [[390, 844, 713], [390, 746, 643], [375, 667, null], [320, 568, null], [430, 932, null]]) {
+  for (const [w, h] of [[390, 844], [390, 746], [375, 667], [320, 568], [430, 932]]) {
     await setViewport(w, h);
     await checkWeekLayout(`claude-${w}x${h}`);
-    await capture(`claude-usage-${w}x${h}`, { singleScreen: true, checkDyTop: dyExp });
+    await capture(`claude-usage-${w}x${h}`, { singleScreen: true });
   }
 
   // Codex 375×667 / 320×568 / 430×932
@@ -493,11 +478,11 @@ async function fullFlow(baseState) {
     await capture(`usage-${w}x${h}`, { singleScreen: true });
   }
 
-  // 补齐 390×746 雷达底行顶边 643 校验
+  // 补齐 390×746 雷达底行间距校验
   await setViewport(390, 746);
   await selectPlatform('codex', 'radar-390x746: codex');
   await selectView('radar-390x746', 'radar');
-  await capture('radar-390x746', { checkRadarBottom: true, checkDyTop: 643 });
+  await capture('radar-390x746', { checkRadarBottom: true });
 
   // 带四题风筝图与安全区的全机型实测（iPhone 14 / iPhone 15 / Pro Max 59/34 / iPhone 13 mini / SE / Safari 390×664 / 安卓 360×800 / 412×915）
   const baseWithKite = JSON.parse(JSON.stringify(baseState));
@@ -518,13 +503,13 @@ async function fullFlow(baseState) {
 
   await selectPlatform('codex', 'safe-area: codex');
   const safeDevices = [
-    ['iphone14-safe', 390, 844, 47, 34, false],
-    ['iphone15-safe', 393, 852, 59, 34, false],
-    ['promax-safe', 430, 932, 59, 34, true],
-    ['iphone13mini-safe', 375, 812, 50, 34, false],
-    ['android-360x800', 360, 800, 0, 0, false]
+    ['iphone14-safe', 390, 844, 47, 34],
+    ['iphone15-safe', 393, 852, 59, 34],
+    ['promax-safe', 430, 932, 59, 34],
+    ['iphone13mini-safe', 375, 812, 50, 34],
+    ['android-360x800', 360, 800, 0, 0]
   ];
-  for (const [label, w, h, sat, sab, expectFullChart] of safeDevices) {
+  for (const [label, w, h, sat, sab] of safeDevices) {
     await setViewport(w, h);
     await setSafeArea(sat, sab);
     await selectView(`${label}: usage`, 'usage');
@@ -542,16 +527,11 @@ async function fullFlow(baseState) {
         };
       })()`);
       if (check.dyBottom != null && check.navTop != null) {
-        if (check.dyBottom > check.navTop + 1 || check.navTop - check.dyBottom > 2) {
-          throw new QaStepError(`${label} (${r})`, '#usageView .dy', `bottom row not flush with nav in ${w}x${h} (${sat}/${sab}): ${JSON.stringify(check)}`);
+        if (Math.abs(check.navTop - check.dyBottom - 12) > 2) {
+          throw new QaStepError(`${label} (${r})`, '#usageView .dy', `bottom row gap outside 10–14 px in ${w}x${h} (${sat}/${sab}): ${JSON.stringify(check)}`);
         }
       }
-      if (expectFullChart && (check.chartH !== 238 || check.hasCompact)) {
-        throw new QaStepError(`${label} (${r})`, '#tokenCard .ch', `expected chartH=238 without .compact on ${w}x${h}: ${JSON.stringify(check)}`);
-      }
-      if (r === 'week') {
-        await capture(`${label}-usage`, { singleScreen: true, checkChartHeight: expectFullChart ? 238 : null, checkNoCompact: expectFullChart });
-      }
+      if (r === 'week') await capture(`${label}-usage`, { singleScreen: true });
     }
     await selectView(`${label}: radar`, 'radar');
     await capture(`${label}-radar`, { checkRadarBottom: true });
@@ -559,14 +539,14 @@ async function fullFlow(baseState) {
   await setSafeArea(null, null);
 
   // 小屏/Safari/大屏安卓雷达风筝图与贴底全检（iPhone 14 Safari 390×664 / SE 375×667 / 安卓 412×915）
-  for (const [label, w, h, expectedDyTop] of [
-    ['iphone14-safari-radar', 390, 664, null],
-    ['iphonese-radar', 375, 667, 572],
-    ['android-412x915-radar', 412, 915, 784]
+  for (const [label, w, h] of [
+    ['iphone14-safari-radar', 390, 664],
+    ['iphonese-radar', 375, 667],
+    ['android-412x915-radar', 412, 915]
   ]) {
     await setViewport(w, h);
     await selectView(label, 'radar');
-    await capture(label, { checkRadarBottom: true, checkDyTop: expectedDyTop });
+    await capture(label, { checkRadarBottom: true });
   }
 
   // 第 1 条：周额度 ≤10% 白底卡防溢出 16+ 组合全检（430/390 × 中/英/日 × Claude 4% / Claude 0% / GPT 4% / Google 双 5%）
@@ -594,7 +574,7 @@ async function fullFlow(baseState) {
   if (!offlineCheck.banner || !offlineCheck.hasRetry) {
     throw new QaStepError('offline-banner', '#usageBanner', `missing offline banner or retry: ${JSON.stringify(offlineCheck)}`);
   }
-  await capture('offline-banner', { singleScreen: true, checkDyTop: 713 });
+  await capture('offline-banner', { singleScreen: true });
 }
 
 async function checkLowQuotaCards(baseState) {
@@ -939,8 +919,7 @@ async function checkRound3TextAndLayout(baseState) {
       || miniCheck.ftCount < 3
       || miniCheck.gap == null
       || miniCheck.gap < 4
-      || miniCheck.dyBottom > miniCheck.navTop + 1
-      || miniCheck.navTop - miniCheck.dyBottom > 2
+      || Math.abs(miniCheck.navTop - miniCheck.dyBottom - 12) > 2
     ) {
       throw new QaStepError(`r3-mini-offline ${prov}`, '#tokenCard .ft', `30-day facts pressed into bottom row on iPhone 13 mini offline: ${JSON.stringify(miniCheck)}`);
     }
@@ -963,7 +942,11 @@ function pushState(nextState) {
 async function main() {
   nativeTheme.themeSource = process.env.CMM_QA_APPEARANCE === 'dark' ? 'dark' : 'light';
   at('read state', statePath);
-  const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  // 旧的五平台 fixture 缺少 Google 额度，完整检查默认使用项目的八平台示例。
+  const state = JSON.parse(statePath ? await fs.readFile(statePath, 'utf8')
+    : require('node:child_process').execFileSync(process.execPath, [path.join(__dirname, 'make-demo-state.js')], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, maxBuffer: 16 * 1024 * 1024
+    }));
   liveState = state;
   const missingMain = MAIN_PLATFORMS.filter((id) => !enabledPlatforms(state).includes(id));
   if (quick && missingMain.length) {
@@ -1022,7 +1005,10 @@ async function main() {
   }
 
   await navigationCheck(state);
-  if (!quick) await fullFlow(state);
+  if (!quick) {
+    await require('./qa-mobile-layout')({ evaluate, setViewport, at });
+    await fullFlow(state);
+  }
   await delay(100);
   assertNoConsoleErrors();
   console.log(`mobile QA passed${quick ? ' (quick)' : ''}: ${written.length} screenshots in ${outputDir}`);

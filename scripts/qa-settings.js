@@ -1,16 +1,18 @@
 const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
 const path = require('path');
 const qrcode = require('qrcode-generator');
+const views = require('./qa-settings-views');
 const { exitUsage, freshOutputDir, parseArgs, planOutputs, QaUsageError, writePng } = require('./qa-output');
 
 // 用法：npm run qa:settings -- [--output <settings.png>]（旧写法：直接给一个 .png 路径也行）。
-// 除了主图（手机页），还在同一目录写 <名字>-top（通用）/ -alerts（提醒）/ -updates（更新和工具）/ -keys（平台密钥）/ -collapsed（首页六组）五张；没给输出时放进新建的临时目录。
+// 除了主图（手机页），还在同一目录写 <名字>-top（面板和语言）/ -alerts（提醒）/ -updates（更新和工具）/ -keys（平台密钥）/ -collapsed（设置首页）五张；没给输出时放进新建的临时目录。
 // 所有输出在开窗口之前一起核对（见 qa-output.js）：只能是 .png，不能落进源码目录，不覆盖已有的非 PNG 文件。
-const USAGE = 'usage: npm run qa:settings -- [--output <settings.png>]';
+const USAGE = 'usage: npm run qa:settings -- [--output <settings.png>] [--gallery <dir>]';
 const SECTION_SUFFIXES = ['top', 'alerts', 'updates', 'keys', 'collapsed'];
 let outputs;
+let gallery;
 try {
-  const { options, positional } = parseArgs(__filename, { values: ['output'] });
+  const { options, positional } = parseArgs(__filename, { values: ['output', 'gallery'] });
   if (positional.length > 1 || (positional.length && options.output)) {
     throw new QaUsageError(`expected a single output path, got: ${[options.output, ...positional].filter(Boolean).join(' ')}`);
   }
@@ -21,13 +23,14 @@ try {
   const name = parsed ? parsed.name : 'settings';
   const ext = parsed ? parsed.ext : '.png';
   outputs = planOutputs(dir, [`${name}${ext}`, ...SECTION_SUFFIXES.map((suffix) => `${name}-${suffix}${ext}`)]);
+  if (options.gallery) gallery = planOutputs(options.gallery, views.names);
 } catch (error) {
   exitUsage(error, USAGE);
 }
 const [outputPath, ...sectionPaths] = outputs.values();
 const sectionOutput = Object.fromEntries(SECTION_SUFFIXES.map((suffix, index) => [suffix, sectionPaths[index]]));
 
-const qaSave = { queue: Promise.resolve(), delayNext: 0, failNext: false, disk: null };
+const qaSave = { queue: Promise.resolve(), delayNext: 0, failNext: false, disk: null, actions: [] };
 let settings = {
   language: 'zh-CN',
   openAtLogin: true,
@@ -36,7 +39,8 @@ let settings = {
   notificationsEnabled: true,
   hotkeyEnabled: true,
   mobileEnabled: true,
-  mobileAccessToken: 'qa-mobile-token-20260723',
+  alertThresholds: '20,5',
+  appearance: process.env.CMM_QA_APPEARANCE === 'dark' ? 'dark' : 'light',
   mobileListenScope: 'tailscale',
   cloudSyncAvailable: false,
   cloudSyncEnabled: false,
@@ -47,11 +51,18 @@ let settings = {
     tailscaleInstalled: false,
     tailscaleState: 'not-installed',
     error: null,
-    localAccessUrl: 'http://127.0.0.1:43821/mobile/?token=qa-mobile-token-20260723',
+    localAccessUrl: 'http://127.0.0.1:43821/mobile/',
     remoteAccessUrl: null,
-    preferredAccessUrl: 'http://127.0.0.1:43821/mobile/?token=qa-mobile-token-20260723'
+    preferredAccessUrl: 'http://127.0.0.1:43821/mobile/'
   },
   provider: 'codex',
+  providerReadings: {
+    codex: { status: 'ok', fetchedAt: +new Date(2026, 11, 26, 14, 20) },
+    claude: { status: 'signed-out' },
+    antigravity: { status: 'ok', fetchedAt: +new Date(2026, 11, 26, 14, 18) },
+    kimi: { status: 'ok', fetchedAt: +new Date(2026, 11, 26, 14, 12) },
+    deepseek: { status: 'missing-key' }, glm: { status: 'missing-key' }, minimax: { status: 'missing-key' }
+  },
   providerSettings: {
     claude: { enabled: true, apiKeyStored: false },
     kimi: { enabled: true, apiKeyStored: true },
@@ -74,7 +85,7 @@ let settings = {
 
 if (process.env.CMM_QA_ROUTES === '1') {
   const remote = 'https://mac.example.ts.net';
-  const link = remote + '/mobile/?token=' + settings.mobileAccessToken;
+  const link = remote + '/mobile/';
   Object.assign(settings.mobileRuntime, {
     remoteBaseUrl: remote, remoteAccessUrl: link, preferredAccessUrl: link,
     tailscaleInstalled: true, tailscaleState: 'ready'
@@ -82,13 +93,16 @@ if (process.env.CMM_QA_ROUTES === '1') {
 }
 
 app.disableHardwareAcceleration();
-app.setPath('userData', require('fs').mkdtempSync(path.join(require('os').tmpdir(), 'glaudex-qa-settings-')));
+const profile = freshOutputDir('glaudex-qa-settings');
+app.setPath('userData', profile);
+app.on('window-all-closed', () => {});
 
 async function openGroup(window, groupId) {
   await window.webContents.executeJavaScript(`new Promise((resolve) => {
     const back = document.getElementById('settingsBack');
     if (back && !back.hidden) back.click();
-    if (${JSON.stringify(groupId)}) {
+    if (${JSON.stringify(groupId)} === 'gen') setActiveGroup('gen');
+    else if (${JSON.stringify(groupId)}) {
       const btn = document.querySelector('[data-open-group=${JSON.stringify(groupId)}]');
       if (!btn) throw new Error('missing group button: ' + ${JSON.stringify(groupId)});
       btn.click();
@@ -114,6 +128,7 @@ app.whenReady().then(async () => {
         providerSettings[id] = { ...providerSettings[id], enabled: Boolean(value?.enabled) };
       }
       settings = { ...settings, ...patch, providerSettings, harnessDirs: { ...settings.harnessDirs, ...patch.harnessDirs } };
+      if (qaSave.persist) await qaSave.persist(settings);
       qaSave.disk = JSON.parse(JSON.stringify(settings));
       return settings;
     });
@@ -122,7 +137,15 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('app:version', () => require('../package.json').version);
   ipcMain.handle('app:name', () => 'Glaudex');
-  ipcMain.handle('state:refresh', () => ({}));
+  for (const channel of ['state:refresh', 'app:open-radar', 'app:show-in-folder', 'app:quit',
+    'diagnostics:copy', 'mobile:open', 'mobile:copy-link', 'mobile:rotate-token', 'mobile:tailscale-status',
+    'mobile:tailscale-install', 'update:open', 'update:check', 'alerts:test-webhook']) {
+    ipcMain.handle(channel, () => {
+      qaSave.actions.push(channel);
+      if (channel === 'alerts:test-webhook') return { ok: true };
+      return settings;
+    });
+  }
   ipcMain.handle('mobile:get-qr', (_event, mode) => {
     const qr = qrcode(0, 'M');
     if (mode !== 'tailscale') throw new Error('Expected a Tailscale QR');
@@ -130,22 +153,23 @@ app.whenReady().then(async () => {
     qr.make();
     return qr.createDataURL(5, 4);
   });
-  ipcMain.handle('mobile:open', () => true);
-  ipcMain.handle('mobile:copy-link', () => true);
-  ipcMain.handle('mobile:rotate-token', () => settings);
-  ipcMain.handle('mobile:tailscale-status', () => settings);
   ipcMain.handle('mobile:tailscale-configure', () => ({ ok: false }));
-  ipcMain.handle('mobile:tailscale-install', () => true);
-  ipcMain.handle('provider:set-key', () => ({ ok: true, settings }));
-  ipcMain.handle('update:check', () => settings);
-  ipcMain.handle('update:open', () => true);
-  ipcMain.handle('diagnostics:copy', () => true);
+  function mockKey(id, saved) {
+    settings.providerSettings[id].apiKeyStored = saved;
+    settings.providerReadings[id] = { status: saved ? 'ok' : 'missing-key' };
+    return { ok: true, settings };
+  }
+  ipcMain.handle('provider:set-key', (_event, id, value) => mockKey(id, Boolean(value)));
+  ipcMain.handle('provider:import-glm', () => mockKey('glm', true));
 
-  const window = new BrowserWindow({
-    width: 390,
-    height: 520,
+  const createWindow = () => new BrowserWindow({
+    width: 406,
+    height: 584,
     show: false,
     frame: true,
+    fullscreenable: false,
+    minimizable: false,
+    maximizable: false,
     titleBarStyle: 'hiddenInset',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#3a3a42' : '#2a2a32',
     resizable: false,
@@ -153,16 +177,28 @@ app.whenReady().then(async () => {
       preload: path.join(__dirname, '..', 'src', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: false,
       sandbox: true
     }
   });
 
-  await window.loadFile(path.join(__dirname, '..', 'src', 'settings.html'));
+  const start = async () => {
+    const window = createWindow();
+    window.webContents.on('console-message', e => {
+      if (e.level === 'error') throw new Error('settings renderer error at line ' + e.lineNumber);
+    });
+    await window.loadFile(path.join(__dirname, '..', 'src', 'settings.html'));
+    return window;
+  };
+  const window = await start();
+  const baseline = structuredClone(settings);
   await checkGroups(window);
+  const memory = app.getAppMetrics().find(p => p.pid === window.webContents.getOSProcessId())?.memory;
+  if (memory) console.log('settings renderer after initial navigation MB', (memory.workingSetSize / 1024).toFixed(1));
 
   // 打开手机二级页并校验 Tailscale 路由与二维码
   await openGroup(window, 'phone');
-  await new Promise((resolve) => setTimeout(resolve, 140));
+  await new Promise((resolve) => setTimeout(resolve, 300));
   const routes = await window.webContents.executeJavaScript(`({
     cloud: Boolean(document.querySelector('.cloud-sync-section')?.getClientRects().length),
     scopes: [...document.getElementById('mobileListenScope').options].map(o => o.value),
@@ -175,13 +211,13 @@ app.whenReady().then(async () => {
     throw new Error('Tailscale-only route check failed ' + JSON.stringify(routes));
   }
 
-  // 逐页检查全部六个二级页面是否存在横向溢出
-  for (const groupId of ['gen', 'panel', 'alert', 'prov', 'phone', 'more']) {
+  // 首页加五个二级页面。旧的通用和面板入口都要能用。
+  for (const groupId of ['', 'gen', 'panel', 'alert', 'prov', 'phone', 'more']) {
     await openGroup(window, groupId);
     const overflow = await window.webContents.executeJavaScript(`({
       group: ${JSON.stringify(groupId)},
       page: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      rows: [...document.querySelectorAll('[data-group-page=${JSON.stringify(groupId)}] .si')]
+      rows: [...document.querySelectorAll('#settingsHome .si, [data-group-page]:not([inert]) .si')]
         .filter((row) => row.offsetParent && row.scrollWidth > row.clientWidth + 1)
         .map((row) => row.textContent.trim().slice(0, 24)),
       mobile: document.querySelector('.mobile-details')
@@ -199,17 +235,17 @@ app.whenReady().then(async () => {
   window.showInactive();
   await openGroup(window, 'phone');
   window.webContents.invalidate();
-  await new Promise((resolve) => setTimeout(resolve, 140));
+  await new Promise((resolve) => setTimeout(resolve, 300));
   await require('./qa-dom')(window.webContents);
   writePng(outputPath, await window.webContents.capturePage());
 
-  const views = [
+  const shots = [
     ['gen', 'top', null],
     ['alert', 'alerts', null],
     ['more', 'updates', null],
     ['prov', 'keys', '#kimiKeyRow']
   ];
-  for (const [groupId, suffix, scrollSelector] of views) {
+  for (const [groupId, suffix, scrollSelector] of shots) {
     await openGroup(window, groupId);
     if (scrollSelector) {
       await window.webContents.executeJavaScript(`new Promise((resolve) => {
@@ -217,12 +253,18 @@ app.whenReady().then(async () => {
         requestAnimationFrame(() => requestAnimationFrame(resolve));
       })`);
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 310));
     await require('./qa-dom')(window.webContents);
     writePng(sectionOutput[suffix], await window.webContents.capturePage());
   }
 
   await checkSettingsWrites(window);
+  const context = {
+    qaSave, profile, start, openGroup, gallery, baseline, nativeTheme,
+    get: () => settings, set: (value) => { settings = value; }
+  };
+  await views.check(window, context);
+  await require('./qa-settings-persistence')(window, context);
   console.log(`settings screenshots: ${path.dirname(outputPath)}`);
   for (const file of outputs.values()) console.log(`  ${path.basename(file)}`);
   app.quit();
@@ -231,7 +273,7 @@ app.whenReady().then(async () => {
   app.exit(1);
 });
 
-// 新设置首页（大版本号 + 六组一屏放完）与二级页导航验收
+// 新设置首页（状态、常用控件和分组入口一屏放完）与二级页导航验收
 async function checkGroups(window) {
   const page = (code) => window.webContents.executeJavaScript(code);
   const fail = (message, detail) => { throw new Error(`settings groups: ${message} ${JSON.stringify(detail)}`); };
@@ -248,7 +290,7 @@ async function checkGroups(window) {
       more: 'moreGroupStatus'
     };
     const status = Object.fromEntries(groups.map((g) => [g, document.getElementById(statusMap[g])?.textContent.trim() || '']));
-    const empty = groups.filter((g) => !status[g]);
+    const empty = Object.values(statusMap).filter(id => !document.getElementById(id)?.textContent.trim());
     const scr = document.querySelector('.settings-scroll');
     return {
       groups,
@@ -261,7 +303,7 @@ async function checkGroups(window) {
       view: scr.clientHeight
     };
   })()`);
-  if (state.groups.join(',') !== 'gen,panel,alert,prov,phone,more') fail('expected 6 top-level groups', state.groups);
+  if (state.groups.join(',') !== 'prov,alert,phone,panel,more') fail('expected five links and appearance on home', state.groups);
   if (!state.homeVisible || !state.backHidden) fail('settings should open on home view', state);
   if (!/^\d+\.\d+/.test(state.versionBig)) fail('missing hero version number', state.versionBig);
   if (state.height > state.view + 1) fail('home page should fit without scrolling', state);
@@ -269,7 +311,7 @@ async function checkGroups(window) {
 
   window.showInactive();
   window.webContents.invalidate();
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  await new Promise((resolve) => setTimeout(resolve, 300));
   await require('./qa-dom')(window.webContents);
   writePng(sectionOutput.collapsed, await window.webContents.capturePage());
 

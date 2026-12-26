@@ -79,7 +79,11 @@ let activeTokenDay = null;
 let hoverTokenDay = null;
 let activeTokenMonth = null;
 let hoverTokenMonth = null;
-let tokenRangeEnter = false;
+const chartInteractions = window.CMM_CHART_INTERACTIONS.bind({
+  root: els.tokenActivity, meters: els.meters, hideTip: hideChartTooltip
+});
+// 在同一份快照内最多复用三张静态图。悬停、选日和键盘移焦会改写图元，立即失效。
+const rangeMarkup = new Map();
 let activeSheet = null; // { type: 'day'|'month'|'quota'|'report'|'status'|'model'|'models'|'worth' }
 let claudeReconnect = { pending: false, failed: '' };
 let creditEditor = null;
@@ -358,6 +362,7 @@ function effectiveTokenRange(provider, usage) {
 function setTokenRange(range) {
   const next = CARDS.normalizeRange(range);
   if (next === tokenRange) return;
+  const previous = tokenRange;
   tokenRange = next;
   try {
     window.localStorage.setItem(TOKEN_RANGE_STORAGE_KEY, next);
@@ -367,9 +372,12 @@ function setTokenRange(range) {
   hoverTokenDay = null;
   hoverTokenMonth = null;
   hideChartTooltip();
-  tokenRangeEnter = true;
-  if (currentState) renderVisibleContent(currentState, 'usage');
-  tokenRangeEnter = false;
+  if (currentState) chartInteractions.switchRange(previous, next, () => {
+    const slices = activeSlices(currentState);
+    sectionSignatures.delete('tokens');
+    renderTokenActivity(currentState, slices);
+    refreshChartInteractions(currentState, slices);
+  });
 }
 
 function readQuotaCardMode() {
@@ -722,6 +730,7 @@ function setActiveTab(tab, {
       : tab;
   const previousTab = els.panel.dataset.activeTab || 'usage';
   const changed = previousTab !== allowed;
+  if (changed && previousTab === 'usage') chartInteractions.leave();
   els.panel.dataset.activeTab = allowed;
   els.panel.dataset.page = pageAttrForTab(allowed);
   hideChartTooltip();
@@ -1184,7 +1193,8 @@ function activeWeekQuotaContext(state, provider) {
       ? sample?.ex?.[activeWeek.extraName]
       : sample?.week;
     if (!Number.isFinite(t) || !Number.isFinite(Number(used))) return null;
-    return { t, usedPercent: Number(used) };
+    // 保留原图的采样和预测口径，试算只认有读数的时段。
+    return { t, usedPercent: Number(used), missing: used == null || used === '' };
   }).filter(Boolean);
 
   let fiveHourWindows = [];
@@ -1241,12 +1251,20 @@ function renderTokenRangeToggle(provider, usage) {
   CARDS.syncRange(els.tokenRange, active, lang, '', { showQuota });
 }
 
-function renderUsageBody(state, slices, chartHeight, { animateChart = false, hoverOnly = false } = {}) {
+function renderUsageBody(state, slices, chartHeight, { hoverOnly = false } = {}) {
   const provider = state.provider || 'codex';
   const usage = slices.usage?.data;
   const activity = slices.activity?.data;
   const range = effectiveTokenRange(provider, usage);
   const dark = isDarkMode();
+  const reusable = !hoverOnly && !hoverTokenDay && !hoverTokenMonth && ['week', 'month', 'year'].includes(range);
+  const key = reusable && JSON.stringify([provider, lang, dark, chartHeight, activeTokenDay, activeTokenMonth, formatIsoDate(new Date())]);
+  const cached = reusable && rangeMarkup.get(range);
+  if (cached && cached.key === key) {
+    els.tokenActivity.replaceChildren(...cached.nodes);
+    renderedMarkup.set(els.tokenActivity, cached.markup);
+    return;
+  }
   const days30 = buildLast30Days(activity);
   const today = days30[days30.length - 1];
   const anyUsage = hasAnyUsageHistory(activity, days30);
@@ -1342,6 +1360,8 @@ function renderUsageBody(state, slices, chartHeight, { animateChart = false, hov
         provider,
         paceKey: qCtx.paceKey,
         patternId: 'burn-hatch-desk',
+        disablePreview: Boolean(usage?.heldAt || qCtx.window.stale || qCtx.window.inactive || slices.usage?.status === 'error'
+          || PACE.isStale(slices.usage?.fetchedAt, slices.usage?.staleAfterMs)),
         sampleProgressText: emptyMsg
       });
     }
@@ -1452,11 +1472,13 @@ function renderUsageBody(state, slices, chartHeight, { animateChart = false, hov
   const existingSt = els.tokenActivity.querySelector(':scope > .st');
   const existingCh = els.tokenActivity.querySelector(':scope > .ch');
   const existingDy = els.tokenActivity.querySelector(':scope > .dy');
+  if (hoverOnly) rangeMarkup.delete(range);
   if (hoverOnly && existingSt && existingCh && existingDy) {
     existingSt.innerHTML = statHtml;
     existingCh.classList.remove('in');
     existingCh.style.height = `${chartHeight}px`;
     existingCh.innerHTML = chartMarkup;
+    chartInteractions.refreshLegend();
     existingDy.outerHTML = rowHtml;
     renderedMarkup.delete(els.tokenActivity);
     if (focusedDay) {
@@ -1466,20 +1488,21 @@ function renderUsageBody(state, slices, chartHeight, { animateChart = false, hov
     return;
   }
 
-  const animClass = animateChart && !reduceMotion.matches ? ' in' : '';
-  const markup = `<div class="st">${statHtml}</div><div class="ch${animClass}" style="height:${chartHeight}px">${chartMarkup}</div>${rowHtml}`;
-  if (updateHtml(els.tokenActivity, markup) && focusedDay) {
+  const markup = `<div class="st">${statHtml}</div><div class="ch" style="height:${chartHeight}px">${chartMarkup}</div>${rowHtml}`;
+  const changed = updateHtml(els.tokenActivity, markup);
+  if (reusable) rangeMarkup.set(range, { key, markup, nodes: [...els.tokenActivity.childNodes] });
+  if (changed && focusedDay) {
     const target = els.tokenActivity.querySelector(`.sq button[data-d="${CSS.escape(focusedDay)}"]`);
     if (target) target.focus({ preventScroll: true });
   }
 }
 
-function renderTokenActivity(state, slices, { animateChart = false, hoverOnly = false } = {}) {
+function renderTokenActivity(state, slices, { hoverOnly = false } = {}) {
   const provider = state.provider || 'codex';
   const noteH = renderUsageNotice(slices);
   renderTokenRangeToggle(provider, slices.usage?.data);
   const chartHeight = Math.max(96, DESK_CHART_H - noteH);
-  renderUsageBody(state, slices, chartHeight, { animateChart, hoverOnly });
+  renderUsageBody(state, slices, chartHeight, { hoverOnly });
 }
 
 // ---- 重置页占位与手动卡逻辑（第 3 期将全面升级为票根与时间线，这里先保证功能不断） ----
@@ -2563,6 +2586,11 @@ function hideChartTooltip() {
 
 // ---- 主渲染入口 ----
 
+function refreshChartInteractions(stateValue, slices) {
+  const provider = stateValue.provider || 'codex';
+  chartInteractions.refresh(provider, lang, [quotaCardModeVersion, stateValue.usageGeneration?.[provider]], slices.usage);
+}
+
 function renderVisibleContent(stateValue, tab, providedSlices = null) {
   const provider = stateValue.provider || 'codex';
   const slices = providedSlices || activeSlices(stateValue, provider);
@@ -2582,8 +2610,9 @@ function renderVisibleContent(stateValue, tab, providedSlices = null) {
       quotaCardModeVersion,
       clockBucket
     ], () => {
-      renderTokenActivity(stateValue, slices, { animateChart: tokenRangeEnter });
+      renderTokenActivity(stateValue, slices);
     });
+    refreshChartInteractions(stateValue, slices);
     return;
   }
   if (tab === 'reset') {
@@ -2602,6 +2631,7 @@ function renderVisibleContent(stateValue, tab, providedSlices = null) {
 }
 
 function render(state) {
+  rangeMarkup.clear();
   const previousProvider = currentState?.provider;
   currentState = state;
   const nextLanguage = I18N.normalizeLanguage(state.language);
@@ -2764,6 +2794,11 @@ els.tokenActivity?.addEventListener('click', (event) => {
 
 els.tokenActivity?.addEventListener('pointerover', (event) => {
   if (event.pointerType === 'touch' || !currentState) return;
+  if (chartInteractions.previewBusy()) return;
+  if (event.target.closest('.burn-handle')) {
+    showTrendTooltip(T('uiQuotaDragHint'), event);
+    return;
+  }
   const burn = event.target.closest('[data-burn-tip]');
   if (burn && els.tokenActivity.contains(burn)) {
     showTrendTooltip(burn.dataset.burnTip, event);
@@ -2791,6 +2826,11 @@ els.tokenActivity?.addEventListener('pointerover', (event) => {
 });
 
 els.tokenActivity?.addEventListener('pointermove', (event) => {
+  if (event.pointerType === 'touch' || chartInteractions.previewBusy()) return;
+  if (event.target.closest('.burn-handle')) {
+    showTrendTooltip(T('uiQuotaDragHint'), event);
+    return;
+  }
   const burn = event.target.closest('[data-burn-tip]');
   if (burn && els.tokenActivity.contains(burn)) {
     showTrendTooltip(burn.dataset.burnTip, event);
@@ -2822,6 +2862,7 @@ els.tokenActivity?.addEventListener('keydown', (event) => {
       End: cells.length - 1
     }[event.key];
     if (target < 0 || target >= cells.length) return;
+    rangeMarkup.delete('month');
     cells.forEach((cell) => { cell.tabIndex = cell === cells[target] ? 0 : -1; });
     cells[target].focus({ preventScroll: true });
     return;
@@ -2996,6 +3037,7 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
 window.codexMeter.onState(requestRender);
 window.codexMeter.onPanelMotion((motion) => {
   if (motion === 'opening') armStrayFocusGuard();
+  if (motion === 'opening' || motion === 'closing') chartInteractions.setVisible(motion === 'opening');
 });
 
 // 立即启动首屏就绪计时器：数据就位后最快 220ms 通知主进程显示面板；

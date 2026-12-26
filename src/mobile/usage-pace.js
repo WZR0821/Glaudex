@@ -10,6 +10,7 @@
   const DAY_MS = 24 * HOUR_MS;
   const FIVE_HOUR_MS = 5 * HOUR_MS;
   const WEEK_MS = 7 * DAY_MS;
+  const RESTART_DROP_POINTS = 10;
 
   // 窗口刚开始时平均速度噪声很大（开窗 5 分钟用了 3% 会外推成 180%），
   // 已过时间不到窗口的 5%（且不少于 10 分钟）时只标「刚开始」，不给用尽预测。
@@ -24,6 +25,62 @@
 
   function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
+  }
+
+  // 与燃尽图共用同一条归零判据。下一次读数弹回时，保留原周期。
+  function detectRestartIndexes(samples, valueOf = (s) => s.used) {
+    const out = new Set();
+    const list = [];
+    (Array.isArray(samples) ? samples : []).forEach((sample, index) => {
+      const raw = valueOf(sample);
+      if (raw != null && raw !== '' && Number.isFinite(Number(raw))) list.push([index, Number(raw)]);
+    });
+    for (let i = 1; i < list.length - 1; i++) {
+      const limit = list[i - 1][1] - RESTART_DROP_POINTS;
+      if (list[i][1] <= limit && list[i + 1][1] <= limit) out.add(list[i][0]);
+    }
+    return out;
+  }
+
+  // 只取实测相邻点，不把图上的起点、匀速线或「现在」补入历史。
+  function activeBurnRate(samples, { now, startAt }) {
+    const points = [];
+    for (const s of Array.isArray(samples) ? samples : []) {
+      if (!s || s.missing || s.stale || s.heldAt) continue;
+      const t = s.t ?? s.timestamp ?? s[0];
+      const used = s.used ?? s.usedPercent;
+      const left = s.left ?? s.remainingPercent ?? s[1] ?? (Number.isFinite(used) ? 100 - used : null);
+      if (Number.isFinite(t) && t >= startAt && t <= now && Number.isFinite(left)) {
+        points.push({ t, left: clamp(left, 0, 100) });
+      }
+    }
+    points.sort((a, b) => a.t - b.t);
+    if (points.length < 3) return null;
+    // 最新一点疑似重置，尚不能确认，先不提供试算。
+    if (points.at(-1).left - points.at(-2).left >= RESTART_DROP_POINTS) return null;
+    const resets = detectRestartIndexes(points, (p) => 100 - p.left);
+    let elapsed = 0;
+    let drop = 0;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      if (resets.has(i)) {
+        drop = elapsed = 0;
+      } else if (b.t > a.t && b.left < a.left) {
+        elapsed += Math.min(HOUR_MS, b.t - a.t);
+        drop += a.left - b.left;
+      }
+    }
+    return elapsed >= 2 * HOUR_MS && drop >= 3 ? drop * HOUR_MS / elapsed : null;
+  }
+
+  function whatIf({ left, rate, hours, now, resetAt }) {
+    const duration = clamp(hours, 0, Math.min(24, Math.max(0, resetAt - now) / HOUR_MS));
+    const balance = clamp(left, 0, 100);
+    const remaining = Math.max(0, balance - Math.max(0, rate) * duration);
+    const exhausted = remaining <= 1e-9;
+    const runOutAt = exhausted ? now + (balance > 0 ? Math.round(balance / rate * HOUR_MS) : 0) : null;
+    return { left: exhausted ? 0 : remaining, exhausted, runOutAt };
   }
 
   function windowDurationMs(key, provider) {
@@ -211,6 +268,10 @@
     DAY_MS,
     FIVE_HOUR_MS,
     WEEK_MS,
+    RESTART_DROP_POINTS,
+    detectRestartIndexes,
+    activeBurnRate,
+    whatIf,
     AHEAD_WARNING,
     AHEAD_SERIOUS,
     windowDurationMs,

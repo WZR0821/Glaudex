@@ -5,7 +5,7 @@
 // 连接、事件流、鉴权、云同步与本地缓存逻辑原样保留，仅升级展示与交互层。
 // ============================================================================
 
-const APP_VERSION = '5.0.0';
+const APP_VERSION = '5.1.0';
 
 const PROVIDER_META = {
   codex: { id: 'codex', label: 'GPT', switchLabel: 'GPT', colorFamily: 'gpt', resetTab: true, radar: true, noQuota: false, lightHero: '#0a58ca', darkHero: '#133478' },
@@ -788,6 +788,9 @@ const els = {
 const TOKEN_WEEK = window.CMM_TOKEN_WEEK;
 const CARDS = window.CMM_CARDS;
 const CHARTS = window.CMM_CHARTS;
+const chartInteractions = window.CMM_CHART_INTERACTIONS.bind({
+  root: els.tokenCard, meters: els.quotaGrid, phone: true
+});
 const PACE = window.CMM_PACE || null;
 
 // ---- 连接与同步状态（保持原语义） ----
@@ -823,10 +826,12 @@ let activeView = 'usage';
 let activeOverlay = null; // null | 'day' | 'month' | 'quota' | 'report' | 'status' | 'models' | 'model' | 'worth'
 let lastOverlayHtml = '';
 let renderFrame = null;
+let renderDeferred = false;
 let toastTimer = null;
 
 const selectedDayByProvider = {};
 const selectedMonthByProvider = {};
+const selectedWeekByProvider = {};
 const radarGoalByProvider = {};
 const radarSelectedByProvider = {};
 const radarAxisByProvider = {};
@@ -988,14 +993,18 @@ function daysInCalendarMonth(ym) {
 
 function splitAmount(tokens) {
   const v = Number(tokens) || 0;
+  const scaled = (unit, digits) => {
+    const text = (v / unit).toFixed(digits);
+    return text.includes('.') ? text.replace(/\.?0+$/, '') : text;
+  };
   if (lang === 'en-US') {
-    if (v >= 1e9) return [(v / 1e9).toFixed(2).replace(/\.?0+$/, ''), 'B'];
-    if (v >= 1e6) return [(v / 1e6).toFixed(v >= 1e8 ? 0 : 1).replace(/\.0$/, ''), 'M'];
-    if (v >= 1e3) return [(v / 1e3).toFixed(v >= 1e5 ? 0 : 1).replace(/\.0$/, ''), 'K'];
+    if (v >= 1e9) return [scaled(1e9, 2), 'B'];
+    if (v >= 1e6) return [scaled(1e6, v >= 1e8 ? 0 : 1), 'M'];
+    if (v >= 1e3) return [scaled(1e3, v >= 1e5 ? 0 : 1), 'K'];
     return [String(Math.round(v)), ''];
   }
-  if (v >= 1e8) return [(v / 1e8).toFixed(v >= 1e10 ? 0 : 2).replace(/\.?0+$/, ''), '亿'];
-  if (v >= 1e4) return [(v / 1e4).toFixed(v >= 1e6 ? 0 : 1).replace(/\.0$/, ''), '万'];
+  if (v >= 1e8) return [scaled(1e8, v >= 1e10 ? 0 : 2), lang === 'ja-JP' ? '億' : '亿'];
+  if (v >= 1e4) return [scaled(1e4, v >= 1e6 ? 0 : 1), '万'];
   return [String(Math.round(v)), ''];
 }
 
@@ -1713,47 +1722,31 @@ function todayActivityModels(activity) {
 function getChartWidth() {
   const pad = window.innerWidth <= 350 ? 28 : 40;
   const measured = els.tokenCard?.clientWidth || (window.innerWidth - pad);
-  return Math.max(240, Math.min(390, Math.floor(measured)));
+  return Math.max(240, window.innerHeight < 480 ? measured : Math.min(390, measured));
 }
 
-function getChartHeight(hasBanner) {
-  const short = window.innerHeight <= 780;
-  let ceiling;
-  if (!short) {
-    ceiling = 238;
-  } else if (window.innerHeight > 690) {
-    ceiling = 212;
-  } else {
-    ceiling = 182;
-  }
-  const target = Math.max(88, ceiling - (hasBanner ? 34 : 0));
-  const navTop = els.viewSwitch?.getBoundingClientRect()?.top || 0;
-  const cardTop = els.tokenCard?.getBoundingClientRect()?.top || 0;
-  if (navTop > cardTop && cardTop > 0) {
-    // 顶部与底部安全区（刘海/灵动岛/Home 指示条）会压缩视口中间白页空间，以实测可用高做动态约束；
-    // 无安全区的 390×844 / 390×746 与大屏 430×932 下可用高大于 ceiling，仍精确保持 238 / 212。
-    const overhead = short ? 104 : 120;
-    const avail = Math.floor(navTop - cardTop - overhead);
-    return Math.max(88, Math.min(target, avail));
-  }
-  return target;
-}
-
-function getRadarScatterHeight(hasBanner) {
-  const short = window.innerHeight <= 780;
-  let ceiling;
-  if (!short) ceiling = 210;
-  else if (window.innerHeight > 690) ceiling = 204;
-  else ceiling = 156;
-  const target = Math.max(84, ceiling - (hasBanner ? 34 : 0));
-  const navTop = els.viewSwitch?.getBoundingClientRect()?.top || 0;
-  const bodyTop = els.radarBody?.getBoundingClientRect()?.top || 0;
-  if (navTop > bodyTop && bodyTop > 0) {
-    const overhead = short ? 142 : 158;
-    const avail = Math.floor(navTop - bodyTop - overhead);
-    return Math.max(84, Math.min(target, avail));
-  }
-  return target;
+// 顶部安全区、标签、提示、统计和底行都用实际占高。hero 和图共享其余高度。
+// offsetHeight 不含切换和按压过程的 transform，避免测量跟着手指漂移。
+function fitMobileChart(body, hero, draw) {
+  const previous = body.querySelector('.ch')?.offsetHeight || 180;
+  draw(previous);
+  const ch = body.querySelector('.ch');
+  const row = body.querySelector('.dy');
+  const meter = hero.querySelector('.q, .rd, .cn');
+  if (!ch || !row || !meter) return;
+  const spacing = (el) => {
+    const style = getComputedStyle(el);
+    return parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+  };
+  const fixed = [...body.children].reduce((sum, el) => {
+    if (el === row) return sum + row.offsetHeight + 10;
+    return sum + spacing(el) + (el === ch ? 0 : el.offsetHeight);
+  }, 0);
+  const pool = body.clientHeight + meter.offsetHeight - fixed;
+  const minMeter = hero === els.radarHero ? 100 : 108;
+  const height = Math.max(120, Math.min(340, Math.round(pool * .6), pool - minMeter));
+  hero.style.setProperty('--meter-h', Math.max(0, pool - height) + 'px');
+  if (height !== previous) draw(height);
 }
 
 function computeMobileKiteOptions(code) {
@@ -1834,6 +1827,7 @@ function renderStaticText() {
 }
 
 function selectView(view) {
+  if (activeView === 'usage' && view !== 'usage') chartInteractions.leave();
   let target = ['usage', 'reset', 'radar'].includes(view) ? view : 'usage';
   if (target === 'radar' && !providerHasRadar(provider)) target = 'usage';
   if (target === 'reset' && !providerHasReset(provider)) target = 'usage';
@@ -1859,6 +1853,9 @@ function selectView(view) {
     btn.classList.toggle('on', v === target);
     btn.setAttribute('aria-current', v === target ? 'page' : 'false');
   }
+  const views = [...els.viewSwitch.querySelectorAll('button:not([hidden])')];
+  els.viewSwitch.style.setProperty('--views', views.length);
+  els.viewSwitch.style.setProperty('--view-index', views.findIndex((b) => b.dataset.view === target));
 }
 
 function renderProviders() {
@@ -1895,6 +1892,11 @@ function renderEmptyOffline(revoked) {
 
 function render() {
   if (!currentState) return;
+  if (gestures.busy()) {
+    renderDeferred = true;
+    return;
+  }
+  renderDeferred = false;
   syncAppearanceAndViewport();
   document.body.dataset.provider = provider;
   els.app.dataset.p = provider;
@@ -1943,7 +1945,7 @@ function resetFooterText(win, isWeek) {
   return T('resetIn', { t: formatDurationShort(leftMs) });
 }
 
-function renderUsageHero(slice) {
+function usageHeroHtml(slice, provider) {
   const meta = metaOf(provider);
   const usage = slice.usage;
   const activity = slice.activity;
@@ -1974,7 +1976,7 @@ function renderUsageHero(slice) {
     } else {
       rightFoot = calToday.costUsd ? `≈${formatUsd(calToday.costUsd)}` : T('noQuotaTitle');
     }
-    els.quotaGrid.innerHTML = `<div class="q">
+    return `<div class="q">
       <div>
         <div class="l"><span>${escapeHtml(T('todayTokens'))}</span></div>
         <div class="n num big">${formatTokensBigHtml(calToday.tokens)}</div>
@@ -1986,19 +1988,16 @@ function renderUsageHero(slice) {
         <div class="r"><span class="rt">${escapeHtml(rightFoot)}</span></div>
       </div>
     </div>`;
-    return;
   }
 
   const data = usage?.data;
   if (!data) {
     const status = String(usage?.status || 'idle');
     if (status === 'loading' || status === 'idle' || status === 'refreshing') {
-      els.quotaGrid.innerHTML = `<div class="cn"><h3>${escapeHtml(T('loadingShort'))}</h3><p>${escapeHtml(T('loadingQuotaHint'))}</p></div>`;
-      return;
+      return `<div class="cn"><h3>${escapeHtml(T('loadingShort'))}</h3><p>${escapeHtml(T('loadingQuotaHint'))}</p></div>`;
     }
     const errText = usage?.error || T('noQuotaAvailableBanner');
-    els.quotaGrid.innerHTML = `<div class="cn"><h3>${escapeHtml(meta.label)}</h3><p>${escapeHtml(errText)}</p><button type="button" data-retry-conn>${escapeHtml(T('retry'))}</button></div>`;
-    return;
+    return `<div class="cn"><h3>${escapeHtml(meta.label)}</h3><p>${escapeHtml(errText)}</p><button type="button" data-retry-conn>${escapeHtml(T('retry'))}</button></div>`;
   }
 
   const fOpts = buildQuotaOptions(usage, provider, 'five');
@@ -2058,7 +2057,7 @@ function renderUsageHero(slice) {
     ? `<button type="button" class="chip" data-quota-toggle>${escapeHtml(wRes.current.label)} ⇄${hiddenLow ? '<i class="al" aria-hidden="true"></i>' : ''}</button>`
     : `<span class="rt">${escapeHtml(weekPaceText || resetFooterText(wWin, true))}</span>`;
 
-  els.quotaGrid.innerHTML = `<div class="q">
+  return `<div class="q">
     <div class="${fLow ? 'crit' : ''}">
       <div class="l"><span>${escapeHtml(T('fiveHourLeft'))}</span>${fiveChip}</div>
       ${fiveMain}
@@ -2130,40 +2129,41 @@ function renderBannerHtml(banner) {
   return `<div class="${cls}"><i class="${dotCls}"></i><span>${escapeHtml(banner.text)}</span>${link}${btn}</div>`;
 }
 
-function renderTokenTabByRange(slice, W, H, calDays, chatDays, modelColors, compact = false) {
+function renderTokenTabByRange(slice, W, H, calDays, chatDays, modelColors, compact = false, range = tokenRange) {
   const activity = slice.activity;
-  if (tokenRange !== 'quota') {
+  if (range !== 'quota') {
     const actStatus = String(activity?.status || 'idle');
     const hasRecords = normalizedDays(activity).length > 0 || Boolean(activity?.data?.weeklyReport);
     if (!activity?.data && (actStatus === 'loading' || actStatus === 'idle' || actStatus === 'refreshing')) {
-      els.tokenCard.innerHTML = `<div class="em" style="min-height:${H}px"><span>${escapeHtml(T('loadingActivityHint'))}</span></div>`;
-      return;
+      return `<div class="em" style="min-height:${H}px"><span>${escapeHtml(T('loadingActivityHint'))}</span></div>`;
     }
     if (actStatus === 'error' && !hasRecords) {
       const reason = activity?.error ? `<small style="display:block;margin-top:6px;color:var(--ink2);font-size:12px">${escapeHtml(activity.error)}</small>` : '';
-      els.tokenCard.innerHTML = `<div class="em" style="min-height:${H}px;flex-direction:column;text-align:center;padding:0 12px"><b>${escapeHtml(T('activityErrorTitle'))}</b>${reason}</div>`;
-      return;
+      return `<div class="em" style="min-height:${H}px;flex-direction:column;text-align:center;padding:0 12px"><b>${escapeHtml(T('activityErrorTitle'))}</b>${reason}</div>`;
     }
   }
-  if (tokenRange === 'quota') {
-    renderQuotaTab(slice, W, H, calDays, compact);
-  } else if (tokenRange === 'week') {
-    renderWeekTab(slice, W, H, calDays, chatDays, modelColors, compact);
-  } else if (tokenRange === 'month') {
-    renderMonthTab(slice, W, H, calDays, chatDays, compact);
-  } else if (tokenRange === 'year') {
-    renderYearTab(slice, W, H, activity, compact);
+  if (range === 'quota') {
+    return renderQuotaTab(slice, W, H, calDays, compact);
+  } else if (range === 'week') {
+    return renderWeekTab(slice, W, H, calDays, chatDays, modelColors, compact);
+  } else if (range === 'month') {
+    return renderMonthTab(slice, W, H, calDays, chatDays, compact);
+  } else if (range === 'year') {
+    return renderYearTab(slice, W, H, activity, compact);
   } else {
-    renderRecapTab(slice, W, H, activity, calDays, compact);
+    return renderRecapTab(slice, W, H, activity, calDays, compact);
   }
 }
 
 function renderUsageView(slice) {
-  renderUsageHero(slice);
+  const heroHtml = usageHeroHtml(slice, provider);
+  if (els.quotaGrid._markup !== heroHtml || !els.quotaGrid.querySelector('.q')) {
+    els.quotaGrid.innerHTML = heroHtml;
+    els.quotaGrid._markup = heroHtml;
+  }
 
   const banner = buildUsageBanner(slice);
   els.usageBanner.innerHTML = renderBannerHtml(banner);
-  const hasBanner = Boolean(banner);
 
   // 5 标签（无额度平台自动藏掉「额度」标签）
   const showQuota = providerHasQuota(provider);
@@ -2175,49 +2175,36 @@ function renderUsageView(slice) {
   ).join('');
 
   const W = getChartWidth();
-  let H = getChartHeight(hasBanner);
   const activity = slice.activity;
   const calDays = buildCalendarDays(activity, 30);
   const chatDays = activity?.data?.chatDays || {};
   const modelColors = activity?.data?.modelColors || null;
 
-  renderTokenTabByRange(slice, W, H, calDays, chatDays, modelColors, H < 196);
+  fitMobileChart(els.tokenCard, els.usageHero, (height) => {
+    els.tokenCard.innerHTML = renderTokenTabByRange(slice, W, height, calDays, chatDays, modelColors, height < 196);
+  });
+  fitSummary(els.tokenCard);
+  chartInteractions.refresh(provider, lang, [mobileQuotaMode, slice.usageGeneration], slice.usage);
+}
 
-  // 渲染后二次校准：仅当底部 .dy 真正超出底栏顶边（> 0.5px）时按精确溢出量收紧图高；
-  // 正常贴底（dy.bottom === navTop）绝不误判为溢出，避免无故缩小图高或套用 compact。
-  const navTop = els.viewSwitch?.getBoundingClientRect()?.top || 0;
-  for (let pass = 0; pass < 2 && navTop > 0; pass += 1) {
-    const dy = els.tokenCard.querySelector('.dy');
-    if (!dy) break;
-    const rawOverflow = dy.getBoundingClientRect().bottom - navTop;
-    if (rawOverflow <= 0.5) break;
-    const overflow = Math.ceil(rawOverflow);
-    const nextH = Math.max(84, H - overflow);
-    if (nextH === H) {
-      const ch = els.tokenCard.querySelector('.ch');
-      if (ch) {
-        ch.classList.add('compact');
-        ch.style.height = `${Math.max(76, H - overflow)}px`;
-        ch.style.overflow = 'hidden';
-      }
-      break;
-    }
-    H = nextH;
-    renderTokenTabByRange(slice, W, H, calDays, chatDays, modelColors, true);
-  }
+function summaryHtml(label, sessions, cost) {
+  const parts = [
+    label && `<span>${escapeHtml(label)}</span>`,
+    sessions > 0 && `<span class="sessions">${escapeHtml(T('sessionsShort', { n: sessions }))}</span>`,
+    cost > 0 && `<span class="cost">≈${escapeHtml(formatUsd(cost))}</span>`
+  ].filter(Boolean);
+  return `<span class="sp metrics">${parts.join('') || escapeHtml(T('noUsage'))}</span>`;
+}
 
-  // 30 天视图防压底行校验：若三项统计下边距离底行分隔线不足 4px（如 iPhone 13 mini 带断线提示条），
-  // 切换 .tight 收小格子与统计行距，保证统计完整保留且与底行保持至少 4px 间距。
-  if (tokenRange === 'month') {
-    const ch = els.tokenCard.querySelector('.ch[data-chart="month"]');
-    const ft = ch?.querySelector('.ft');
-    const dy = els.tokenCard.querySelector('.dy');
-    if (ch && ft && dy) {
-      const gap = dy.getBoundingClientRect().top - ft.getBoundingClientRect().bottom;
-      if (gap < 4) {
-        ch.classList.add('compact', 'tight');
-      }
-    }
+// 色条先由 flex 缩短。若仍不够，按实际文字宽度整段取舍，金额不截断。
+function fitSummary(body) {
+  const metrics = body.querySelector('.dy .metrics');
+  const last = metrics?.lastElementChild;
+  if (!last) return;
+  for (const field of metrics.querySelectorAll('.sessions, .cost')) {
+    // scrollWidth 会取整，差不到一个像素时仍可能出现省略号。
+    if (last.getBoundingClientRect().right <= metrics.getBoundingClientRect().right) break;
+    field.hidden = true;
   }
 }
 
@@ -2232,17 +2219,12 @@ function daySummaryFooterHtml(dayObj, chatDays, activity, clickGo = 'day') {
   const segBar = models.length && total > 0
     ? `<span class="mx">${models.slice(0, 4).map((m) => `<i class="${escapeHtml(m.className || '')}" style="flex:${Math.max(0.04, (m.tokens || 0) / total)};background:${escapeHtml(m.styleColor || 'var(--a)')}"></i>`).join('')}</span>`
     : '';
-  const parts = [];
-  if (hit != null && total > 0) parts.push(T('hitSummary', { hit: formatHitRate(hit) }));
-  const sess = Number(dayObj.sessions ?? dayObj.threads) || 0;
-  if (sess > 0) parts.push(T('sessionsShort', { n: sess }));
-  const cost = Number(dayObj.costUsd) || 0;
-  if (cost > 0 && window.innerWidth > 350) parts.push(`≈${formatUsd(cost)}`);
+  const hitText = hit == null ? '' : T('hitSummary', { hit: formatHitRate(hit) });
   const chatCount = Number(chatDays?.[dayObj.day]) || 0;
-  const text = total > 0
-    ? parts.join(' · ')
-    : chatCount > 0 ? T('normalChatsNote', { n: chatCount }).replace(/[，,].*$/, '') : T('noUsage');
-  return `<button type="button" class="dy" data-go="${clickGo}"><b>${escapeHtml(md)}</b>${segBar}<span class="sp">${escapeHtml(text)}</span>${ICONS.go}</button>`;
+  const summary = total > 0
+    ? summaryHtml(hitText, dayObj.sessions ?? dayObj.threads, dayObj.costUsd)
+    : summaryHtml(chatCount > 0 ? T('normalChatsNote', { n: chatCount }).replace(/[，,].*$/, '') : T('noUsage'));
+  return `<button type="button" class="dy" data-go="${clickGo}"><b>${escapeHtml(md)}</b>${segBar}${summary}${ICONS.go}</button>`;
 }
 
 function renderQuotaTab(slice, W, H, calDays, compact = false) {
@@ -2327,6 +2309,8 @@ function renderQuotaTab(slice, W, H, calDays, compact = false) {
     provider,
     paceKey: wRes.current?.paceKey || 'week'
   }, {
+    disablePreview: Boolean(!resetAt || wLeft == null || wWin?.inactive || wWin?.stale || data?.heldAt
+      || usage?.status === 'error' || PACE.isStale(usage?.fetchedAt, usage?.staleAfterMs)),
     width: W,
     height: H,
     lang: langCode(),
@@ -2336,7 +2320,7 @@ function renderQuotaTab(slice, W, H, calDays, compact = false) {
   });
 
   const lastDay = calDays[calDays.length - 1] || null;
-  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="quota" style="height:${H}px">${svg}</div>${daySummaryFooterHtml(lastDay, slice.activity?.data?.chatDays, slice.activity, 'day')}`;
+  return `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="quota" style="height:${H}px">${svg}</div>${daySummaryFooterHtml(lastDay, slice.activity?.data?.chatDays, slice.activity, 'day')}`;
 }
 
 function renderWeekTab(slice, W, H, calDays, chatDays, modelColors, compact = false) {
@@ -2373,7 +2357,7 @@ function renderWeekTab(slice, W, H, calDays, chatDays, modelColors, compact = fa
     modelColors
   });
 
-  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="week" style="height:${H}px">${chartHtml}</div>${daySummaryFooterHtml(selDay, chatDays, slice.activity, 'day')}`;
+  return `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="week" style="height:${H}px">${chartHtml}</div>${daySummaryFooterHtml(selDay, chatDays, slice.activity, 'day')}`;
 }
 
 function renderMonthTab(slice, W, H, calDays, chatDays, compact = false) {
@@ -2394,17 +2378,18 @@ function renderMonthTab(slice, W, H, calDays, chatDays, compact = false) {
     <div><small>${escapeHtml(`${T('recent30d')}${deltaTag}`)}</small><strong>${formatTokensBigHtml(sum30, true)}</strong></div>
   </div>`;
 
-  // charts.js monthChart 内置 3×10 格阵、H>=230 时的少多图例、以及最忙/有用量/最长连续三项统计
+  // monthChart 按可用高度选择格阵行列数，同时保留摘要。
   const gridHtml = CHARTS.monthChart({ days: last30 }, {
     width: W,
     height: H,
+    phone: true,
     lang: langCode(),
     dark: isDarkMode(),
     selectedDay: selDay?.day || ''
   });
 
   const tight = H < 155;
-  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}${tight ? ' tight' : ''}" data-chart="month" style="height:${H}px">${gridHtml}</div>${daySummaryFooterHtml(selDay, chatDays, slice.activity, 'day')}`;
+  return `${statHtml}<div class="ch${compact ? ' compact' : ''}${tight ? ' tight' : ''}" data-chart="month" style="height:${H}px">${gridHtml}</div>${daySummaryFooterHtml(selDay, chatDays, slice.activity, 'day')}`;
 }
 
 function buildYearContext(activity) {
@@ -2424,17 +2409,19 @@ function renderYearTab(slice, W, H, activity, compact = false) {
   const selYm = savedYm && buckets.some((b) => ymOf(b) === savedYm)
     ? savedYm
     : ymOf(lastBucket);
+  const selectedWeek = weeks.find((w) => w.end === selectedWeekByProvider[provider]);
   const selBucket = buckets.find((b) => ymOf(b) === selYm) || lastBucket;
   const sumYear = buckets.reduce((s, b) => s + (b.totals?.tokens || 0), 0);
 
   const selMonthNum = Number(selYm.slice(5, 7));
   const isCurrentMonth = selBucket && lastBucket && ymOf(selBucket) === ymOf(lastBucket);
-  const leftLabel = isCurrentMonth && selMonthNum
+  const interval = selectedWeek && `${formatMonthDay(selectedWeek.start)}–${formatMonthDay(selectedWeek.end)}`;
+  const leftLabel = interval || (isCurrentMonth && selMonthNum
     ? T('thisMonthToDate', { m: selMonthNum, monthEn: EN_MONTHS[selMonthNum - 1] })
-    : formatMonthLabel(selYm);
+    : formatMonthLabel(selYm));
 
   const statHtml = `<div class="st">
-    <div><small>${escapeHtml(leftLabel)}</small><strong>${formatTokensBigHtml(selBucket?.totals?.tokens || 0)}</strong></div>
+    <div><small>${escapeHtml(leftLabel)}</small><strong>${formatTokensBigHtml(selectedWeek?.tokens ?? selBucket?.totals?.tokens ?? 0)}</strong></div>
     <div><small>${escapeHtml(T('recent1y'))}</small><strong>${formatTokensBigHtml(sumYear, true)}</strong></div>
   </div>`;
 
@@ -2443,7 +2430,7 @@ function renderYearTab(slice, W, H, activity, compact = false) {
     height: H,
     lang: langCode(),
     dark: isDarkMode(),
-    selectedMonth: selYm
+    phone: true, selectedWeek: selectedWeek?.end, selectedMonth: selYm
   });
 
   // 底部摘要行（选中月）
@@ -2453,9 +2440,10 @@ function renderYearTab(slice, W, H, activity, compact = false) {
   const parts = [];
   if (hit != null && tot.tokens > 0) parts.push(T('hitSummary', { hit: formatHitRate(hit) }));
   if (actDays > 0) parts.push(T('activeDaysShort', { n: actDays }));
+  if (selectedWeek) parts.splice(0, parts.length, interval, formatTokensText(selectedWeek.tokens));
   const foot = `<button type="button" class="dy" data-go="month"><b>${escapeHtml(formatMonthLabel(selYm))}</b><span class="sp">${escapeHtml(parts.join(' · ') || T('noUsage'))}</span>${ICONS.go}</button>`;
 
-  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="year" style="height:${H}px">${svg}</div>${foot}`;
+  return `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="year" style="height:${H}px">${svg}</div>${foot}`;
 }
 
 function renderRecapTab(slice, W, H, activity, calDays, compact = false) {
@@ -2476,12 +2464,10 @@ function renderRecapTab(slice, W, H, activity, calDays, compact = false) {
   const startDay = rep?.start || rep?.startDay;
   const endDay = rep?.end || rep?.endDay;
   const rangeText = startDay && endDay ? `${formatMonthDay(startDay)}–${formatMonthDay(endDay)}` : '';
-  const sessText = rep?.sessions ? T('sessionsShort', { n: rep.sessions }) : '';
-  const costText = rep?.costUsd ? `≈${formatUsd(rep.costUsd)}` : '';
-  const summary = [rangeText, sessText, costText].filter(Boolean).join(' · ') || T('noUsage');
-  const foot = `<button type="button" class="dy" data-go="report"><b>${escapeHtml(T('lastWeek'))}</b><span class="sp">${escapeHtml(summary)}</span><span>${escapeHtml(T('fullRecap'))}</span>${ICONS.go}</button>`;
+  const summary = summaryHtml(rangeText, rep?.sessions, rep?.costUsd);
+  const foot = `<button type="button" class="dy" data-go="report"><b>${escapeHtml(T('lastWeek'))}</b>${summary}<span>${escapeHtml(T('fullRecap'))}</span>${ICONS.go}</button>`;
 
-  els.tokenCard.innerHTML = `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="recap" style="height:${H}px">${chartHtml}</div>${foot}`;
+  return `${statHtml}<div class="ch${compact ? ' compact' : ''}" data-chart="recap" style="height:${H}px">${chartHtml}</div>${foot}`;
 }
 
 // ============================================================================
@@ -2547,7 +2533,7 @@ function collectResetCards(slice) {
   return { cards, meta: rc };
 }
 
-function renderResetView(slice) {
+function renderResetView(slice, provider = els.app.dataset.p, preview = false) {
   const now = Date.now();
   const usage = slice.usage?.data;
   const isCodexUnl = provider === 'codex' && (usage?.fiveHourUnlimited || slice.activity?.data?.fiveHourUnlimited);
@@ -2589,7 +2575,9 @@ function renderResetView(slice) {
     <div class="r">${escapeHtml(earliest ? T('earliestExpire', { date: formatMonthDay(earliest) }) : T('noResetCardsShort'))}</div>
   </div>`;
 
-  els.resetHero.innerHTML = `<div class="q">${leftHero}${rightHero}</div>`;
+  const hero = `<div class="q">${leftHero}${rightHero}</div>`;
+  if (preview) return hero;
+  els.resetHero.innerHTML = hero;
 
   // 白页：重置卡票根（只读）+ 接下来时间线
   const ticketsHtml = cards.length
@@ -2673,6 +2661,7 @@ function renderResetView(slice) {
     : `<p class="nt">${escapeHtml(T('noDataDay'))}</p>`;
 
   els.resetCards.innerHTML = `
+    ${!connectionAlive ? renderBannerHtml(buildUsageBanner(slice)) : ''}
     <div class="sh"><b>${escapeHtml(T('resetCardsHead'))}</b><span class="ro-hint">${escapeHtml(T('addOnMac'))}</span></div>
     ${ticketsHtml}
     ${withheldNote}
@@ -2794,11 +2783,9 @@ function renderRadarView(slice) {
   // 提示条
   const banner = buildRadarBanner(slice, items);
   els.radarBanner.innerHTML = renderBannerHtml(banner);
-  const hasBanner = Boolean(banner);
 
   // 选型图（radarMapChart 已自带外层 .ch 容器）
   const W = getChartWidth();
-  let H = getRadarScatterHeight(hasBanner);
 
   // 同型号六档强度
   const selName = selected.modelLabel || selected.n;
@@ -2838,22 +2825,8 @@ function renderRadarView(slice) {
     `;
   };
 
-  drawRadarBody(H, H < 120);
+  fitMobileChart(els.radarBody, els.radarHero, (height) => drawRadarBody(height, innerHeight <= 690));
 
-  // 渲染后二次校准：仅当底行真正超出导航栏（> 0.5px）时才按精确溢出量收缩散点图高；
-  // 正常贴底（dy.bottom === navTop）绝不触发收缩，且 .dy 始终保留 margin-top: auto 贴着底栏。
-  const navTop = els.viewSwitch?.getBoundingClientRect()?.top || 0;
-  for (let pass = 0; pass < 2 && navTop > 0; pass += 1) {
-    const dy = els.radarBody.querySelector('.dy');
-    if (!dy) break;
-    const rawOverflow = dy.getBoundingClientRect().bottom - navTop;
-    if (rawOverflow <= 0.5) break;
-    const overflow = Math.ceil(rawOverflow);
-    const nextH = Math.max(66, H - overflow);
-    if (nextH === H) break;
-    H = nextH;
-    drawRadarBody(H, true);
-  }
 }
 
 // ============================================================================
@@ -2868,6 +2841,7 @@ function openOverlay(kind) {
 function closeOverlay() {
   activeOverlay = null;
   lastOverlayHtml = '';
+  els.app.classList.remove('detail-open');
   els.sheetOverlay.hidden = true;
   els.sheetOverlay.innerHTML = '';
 }
@@ -2875,7 +2849,7 @@ function closeOverlay() {
 function overlayShell(title, bodyHtml, { cls = '', headHtml = '' } = {}) {
   const head = headHtml || `<b>${escapeHtml(title)}</b>`;
   // 生成确定性 HTML（不写死 rise 类），刷新重绘对比相同则跳过 DOM 重写以保留 .scr 滚动位置。
-  return `<div class="over ${cls}"><div class="oh">${head}<span class="sp"></span><button type="button" class="ico" data-close aria-label="${escapeHtml(T('close'))}">${ICONS.x}</button></div><div class="scr">${bodyHtml}</div></div>`;
+  return `<div class="over ${cls}"><i class="sheet-grip" aria-hidden="true"></i><div class="oh">${head}<span class="sp"></span><button type="button" class="ico" data-close aria-label="${escapeHtml(T('close'))}">${ICONS.x}</button></div><div class="scr">${bodyHtml}</div></div>`;
 }
 
 function factsHtml(items) {
@@ -3226,6 +3200,7 @@ function radarWorthSheetHtml(slice, animate) {
 function renderOverlay(animate) {
   if (!activeOverlay || !currentState) {
     lastOverlayHtml = '';
+    els.app.classList.remove('detail-open');
     els.sheetOverlay.hidden = true;
     return;
   }
@@ -3247,6 +3222,7 @@ function renderOverlay(animate) {
   els.sheetOverlay.innerHTML = html;
   lastOverlayHtml = html;
   els.sheetOverlay.hidden = !html;
+  els.app.classList.toggle('detail-open', Boolean(html));
   const nextOver = els.sheetOverlay.querySelector('.over');
   if (animate && nextOver) {
     nextOver.classList.add('rise');
@@ -3260,24 +3236,71 @@ function renderOverlay(animate) {
 // 交互事件绑定
 // ============================================================================
 
+function changeProvider(next) {
+  provider = next;
+  closeOverlay();
+  render();
+}
+
+function changeRange(next) {
+  if (next !== tokenRange) chartInteractions.resetLegend();
+  saveTokenRange(next);
+  render();
+}
+
+function rangeHtml(range) {
+  const slice = providerSlice();
+  const activity = slice.activity;
+  const height = els.tokenCard.querySelector('.ch')?.offsetHeight || 180;
+  return renderTokenTabByRange(slice, getChartWidth(), height, buildCalendarDays(activity, 30),
+    activity?.data?.chatDays || {}, activity?.data?.modelColors, height < 196, range);
+}
+
+function scrubDate(key, yearly) {
+  if (yearly) {
+    if (selectedWeekByProvider[provider] === key) return false;
+    selectedWeekByProvider[provider] = key;
+    selectedMonthByProvider[provider] = key.slice(0, 7);
+  } else {
+    if (selectedDayByProvider[provider] === key) return false;
+    selectedDayByProvider[provider] = key;
+  }
+  chartInteractions.resetLegend();
+  els.tokenCard.innerHTML = rangeHtml(tokenRange);
+  fitSummary(els.tokenCard);
+  return true;
+}
+
+const gestures = window.bindPhoneGestures(els, {
+  cancelCharts: chartInteractions.cancel,
+  rangeHtml, fitSummary, range: changeRange, provider: changeProvider, scrub: scrubDate,
+  providerHtml: (id) => activeView === 'reset' && providerHasReset(id)
+    ? renderResetView(providerSlice(id), id, true) : usageHeroHtml(providerSlice(id), id),
+  close: closeOverlay,
+  view(view) {
+    closeOverlay();
+    selectView(view);
+    render();
+  },
+  resume() { if (renderDeferred) scheduleRender(); }
+});
+
 // 顶栏平台切换
 els.providerSwitch.addEventListener('click', (event) => {
   const btn = event.target.closest('[data-provider]');
   if (!btn) return;
   const next = btn.dataset.provider;
   if (!next || next === provider) return;
-  provider = next;
-  closeOverlay();
-  render();
+  gestures.cancel();
+  changeProvider(next);
+  gestures.haptic();
 });
 
 // 底栏视图切换
 els.viewSwitch.addEventListener('click', (event) => {
   const btn = event.target.closest('[data-view]');
   if (!btn || btn.hidden) return;
-  closeOverlay();
-  selectView(btn.dataset.view);
-  render();
+  gestures.slideNav(btn.dataset.view);
 });
 
 // 用量 5 标签切换
@@ -3286,8 +3309,32 @@ els.tokenRange.addEventListener('click', (event) => {
   if (!btn) return;
   const next = btn.dataset.tokenRange;
   if (!next || next === tokenRange) return;
-  saveTokenRange(next);
-  render();
+  gestures.cancel();
+  chartInteractions.switchRange(tokenRange, next, () => changeRange(next));
+  gestures.haptic();
+});
+
+// 图表使用一个 Tab 停靠点，方向键移焦，回车/空格与点按共用相同选择逻辑。
+els.tokenCard.addEventListener('keydown', (event) => {
+  const attr = ['data-d', 'data-end', 'data-m'].find((a) => event.target.hasAttribute(a));
+  if (!attr) return;
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    event.target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    els.tokenCard.querySelector(`[${attr}][aria-pressed=true]`)?.focus({ preventScroll: true });
+    return;
+  }
+  const items = [...els.tokenCard.querySelectorAll(`[${attr}]`)];
+  const index = items.indexOf(event.target);
+  const cols = Number(event.target.closest('.sq')?.style.getPropertyValue('--cols')) || 1;
+  const next = { ArrowLeft: index - 1, ArrowRight: index + 1, ArrowDown: index + cols,
+    ArrowUp: index - cols, Home: 0, End: items.length - 1 }[event.key];
+  if (next == null) return;
+  event.preventDefault();
+  if (items[next]) {
+    items.forEach((item, i) => item.setAttribute('tabindex', i === next ? '0' : '-1'));
+    items[next].focus({ preventScroll: true });
+  }
 });
 
 // 色块内点击（⇄ 切组、明细入口、雷达三目标、离线重试）
@@ -3328,13 +3375,27 @@ els.app.addEventListener('click', (event) => {
   // 7 天柱子 / 30 天格子点选
   const dayNode = event.target.closest('.ch [data-d]');
   if (dayNode && currentState) {
+    if (selectedDayByProvider[provider] !== dayNode.dataset.d) gestures.haptic();
     selectedDayByProvider[provider] = dayNode.dataset.d;
     render();
     return;
   }
-  // 1 年月份点选
+  // 透明月份热区在柱子上面。点到柱身选周，日期或空白处仍按月选择。
   const monNode = event.target.closest('.ch [data-m]');
+  let week = event.target.closest('.hl [data-end]');
+  if (monNode && event.detail) {
+    week = [...els.tokenCard.querySelectorAll('.hl [data-end]')].find((line) => {
+      const r = line.getBoundingClientRect();
+      return Math.abs(event.clientX - r.left) <= 3 && event.clientY >= r.top && event.clientY <= r.bottom;
+    });
+  }
+  if (week && currentState) {
+    if (scrubDate(week.dataset.end, true)) gestures.haptic();
+    return;
+  }
   if (monNode && currentState) {
+    if (selectedMonthByProvider[provider] !== monNode.dataset.m) gestures.haptic();
+    delete selectedWeekByProvider[provider];
     selectedMonthByProvider[provider] = monNode.dataset.m;
     render();
     return;
@@ -3380,6 +3441,7 @@ els.app.addEventListener('click', (event) => {
   }
   const monStep = event.target.closest('[data-month]');
   if (monStep && !monStep.disabled && monStep.dataset.month && currentState) {
+    delete selectedWeekByProvider[provider];
     selectedMonthByProvider[provider] = monStep.dataset.month;
     renderOverlay(false);
     renderUsageView(providerSlice(provider));

@@ -15,7 +15,7 @@
   const WEEK_MS = 7 * 24 * 3_600_000;
   const LEGEND_WIDTH = 104;
   const LEGEND_GAP = 12;
-  const RESTART_DROP_POINTS = 10;
+  const { RESTART_DROP_POINTS, detectRestartIndexes } = PACE;
   const RADAR_SCORE_FLOOR = 125;
   const RADAR_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
   const RADAR_TASKS = Object.freeze([
@@ -114,9 +114,9 @@
     return `<text x="${Number(x).toFixed(1)}" y="${y}" text-anchor="${opts.a || 'start'}" class="${opts.c || ''}">${content}</text>`;
   }
 
-  function svgWrap(w, h, inner, label, extraClass = '') {
+  function svgWrap(w, h, inner, label, extraClass = '', role = 'img') {
     const cls = extraClass ? `gx ${extraClass}` : 'gx';
-    return `<svg class="${cls}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escapeHtml(label)}">${inner}</svg>`;
+    return `<svg class="${cls}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="${role}" aria-label="${escapeHtml(label)}">${inner}</svg>`;
   }
 
   function polylinePath(points) {
@@ -328,7 +328,7 @@
           if (segH > 0) {
             const cls = m.slot ? `ly series-${escapeHtml(m.slot)}` : 'ly';
             const fill = m.slot ? `var(--series-color, ${escapeHtml(m.color)})` : escapeHtml(m.color);
-            layers += `<path d="${topRoundedRectPath(+x.toFixed(1), +(B - segH).toFixed(1), +bw.toFixed(1), +segH.toFixed(1), 8)}" style="fill:${fill}" class="${cls}"/>`;
+            layers += `<path d="${topRoundedRectPath(+x.toFixed(1), +(B - segH).toFixed(1), +bw.toFixed(1), +segH.toFixed(1), 8)}" style="--layer-fill:${fill}" class="${cls}" data-model="${escapeHtml(m.id)}" data-amount="${(m.value / unit[0]).toFixed(unit[2])}"/>`;
           }
           top = Math.max(0, top - (m.value / d.tokens) * full);
         });
@@ -340,9 +340,9 @@
         ? todayText
         : String(Number(d.day.slice(8)) || i + 1);
       const chatOnly = d.tokens === 0 && Number(options.chatDays?.[d.day]) > 0;
-      const colAria = chatOnly
-        ? ` aria-label="${escapeHtml(`${formatMd(d.day)} · —`)}"`
-        : '';
+      const colAria = phone
+        ? ` role="button" tabindex="${d === sel ? 0 : -1}" aria-pressed="${d === sel}" aria-label="${escapeHtml(formatMd(d.day) + ' · ' + (chatOnly ? '—' : formatAmount(d.tokens, lang)))}"`
+        : chatOnly ? ` aria-label="${escapeHtml(`${formatMd(d.day)} · —`)}"` : '';
       return `<g data-d="${escapeHtml(d.day)}" class="bc ${d === sel ? 'sel' : ''}" style="--i:${i}"${colAria}>`
         + `<rect x="${(i * cw).toFixed(1)}" y="0" width="${cw.toFixed(1)}" height="${H}" class="hz"/>`
         + `<g class="gr">${layers}</g>${valText}`
@@ -368,17 +368,25 @@
       ? (isEn ? `In ${unit[1]} tokens` : isJa ? `単位 ${unit[1]}` : `柱顶单位 ${unit[1]}`)
       : (isEn ? 'In tokens' : isJa ? '単位 token' : '柱顶单位 token');
 
-    const row = (color, name, val, slot = null) => {
+    const row = (color, name, val, slot = null, model = null) => {
+      const share = Math.round((val / (totalSel || 1)) * 100);
+      let attrs = '';
+      if (model) {
+        const label = isEn ? `${model.name}, ${share}%, press to isolate`
+          : isJa ? `${model.name}、割合 ${share}%、押すとこのモデルだけを表示`
+            : `${model.name}，占 ${share}%，点按只看它`;
+        attrs = ` data-model="${escapeHtml(model.id)}" role="button" tabindex="0" aria-pressed="false" aria-label="${escapeHtml(label)}"`;
+      }
       const dotClass = slot ? ` class="series-${escapeHtml(slot)}"` : '';
       const dotBg = slot ? `var(--series-color, ${escapeHtml(color)})` : escapeHtml(color);
-      return `<li data-val="${val}"><i${dotClass} style="background:${dotBg}"></i>`
+      return `<li data-val="${val}"${attrs}><i${dotClass} style="background:${dotBg}"></i>`
         + `<span>${escapeHtml(name)}</span>`
-        + `<b>${Math.round((val / (totalSel || 1)) * 100)}%</b>`
+        + `<b>${share}%</b>`
         + `<small>${escapeHtml(formatAmount(val, lang))}</small></li>`;
     };
 
     const legend = totalSel > 0
-      ? shown.map((m) => row(m.color, shortModelName(m.name), m.value, m.slot)).join('')
+      ? shown.map((m) => row(m.color, shortModelName(m.name), m.value, m.slot, m)).join('')
         + (restValue > 0 ? row('var(--ink3)', restLabel(restCount), restValue) : '')
       : `<li class="no">${noUsageLabel}</li>`;
 
@@ -388,8 +396,10 @@
         ? `過去7日間の使用量、${formatMd(sel.day)} ${formatAmount(sel.tokens, lang)}`
         : `近 7 天用量，${formatMd(sel.day)} ${formatAmount(sel.tokens, lang)}`;
 
-    return `<div class="wk" style="grid-template-columns:${w0}px ${LEGEND_WIDTH}px;gap:${LEGEND_GAP}px">`
-      + `${svgWrap(w0, H, grid + cols, ariaLabel)}`
+    const lines = shown.length + (restValue > 0 ? 1 : 0);
+    const gapLimit = phone && lines > 1 ? `;--legend-gap:${Math.max(7, Math.floor((H - 31 - lines * 30) / (lines - 1)))}px` : '';
+    return `<div class="wk" style="grid-template-columns:${w0}px ${LEGEND_WIDTH}px;gap:${LEGEND_GAP}px${gapLimit}">`
+      + `${svgWrap(w0, H, grid + cols, ariaLabel, '', phone ? 'group' : 'img')}`
       + `<div class="lg"><ul>${legend}</ul><em>${escapeHtml(unitLabel)}</em></div></div>`;
   }
 
@@ -410,8 +420,9 @@
     const levels = computeHeatLevels(ds.map((d) => d.tokens));
     const cur = options.hoverDay || options.selectedDay || ds[ds.length - 1].day;
     const rows = [];
-    for (let i = 0; i < ds.length; i += 10) {
-      rows.push({ offset: i, items: ds.slice(i, i + 10) });
+    const columns = options.phone && H >= 234 ? 6 : 10;
+    for (let i = 0; i < ds.length; i += columns) {
+      rows.push({ offset: i, items: ds.slice(i, i + columns) });
     }
 
     let top = ds[0];
@@ -466,7 +477,7 @@
       : '';
 
     const factsHtml = `<dl class="ft">${facts.map(([k, v]) => `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>`;
-    return `<div class="sq">${gridHtml}</div>${rampHtml}${factsHtml}`;
+    return `<div class="sq"${options.phone ? ` style="--cols:${columns};--rows:${rows.length}"` : ''}>${gridHtml}</div>${rampHtml}${factsHtml}`;
   }
 
   // =========================================================================
@@ -530,7 +541,10 @@
         return `<circle cx="${x(i).toFixed(1)}" cy="${B - 3}" r="1" class="nd"/>`;
       }
       const yTop = Math.min(B - 3, y(w.tokens));
-      return `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${B - 1.5}" y2="${yTop.toFixed(1)}" class="${monthOf(i) === cur ? 'on' : ''}"/>`;
+      const selected = options.selectedWeek === w.end;
+      const attrs = options.phone
+        ? ` role="button" tabindex="${selected || (!options.selectedWeek && i === n - 1) ? 0 : -1}" aria-pressed="${selected}" aria-label="${escapeHtml(formatMd(w.start) + '–' + formatMd(w.end) + ' · ' + formatAmount(w.tokens, lang))}"` : '';
+      return `<line data-start="${escapeHtml(w.start)}" data-end="${escapeHtml(w.end)}" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${B - 1.5}" y2="${yTop.toFixed(1)}" class="${(options.selectedWeek ? selected : monthOf(i) === cur) ? 'on' : ''}"${attrs}/>`;
     }).join('');
 
     const curveSvg = pts.length >= 2 ? `<path d="${monotoneCurvePath(pts)}" class="cv"/>` : '';
@@ -575,7 +589,9 @@
             c: on ? 'on' : ''
           })
         : '';
-      const mAria = options.monthAria?.[m.m] ? ` aria-label="${escapeHtml(options.monthAria[m.m])}"` : '';
+      const mAria = options.phone
+        ? ` role="button" tabindex="${on ? 0 : -1}" aria-pressed="${on}" aria-label="${escapeHtml(m.m)}"`
+        : options.monthAria?.[m.m] ? ` aria-label="${escapeHtml(options.monthAria[m.m])}"` : '';
       return `${labelSvg}<rect x="${a.toFixed(1)}" y="0" width="${(b - a).toFixed(1)}" height="${H}" data-m="${escapeHtml(m.m)}" class="ht0"${mAria}/>`;
     }).join('');
 
@@ -584,29 +600,13 @@
       W,
       H,
       `<line x1="0" x2="${W}" y1="${B + 0.5}" y2="${B + 0.5}" class="bl"/><g class="hl">${bars}</g>${curveSvg}${endPoint}${peakSvg}${monthsSvg}`,
-      ariaLabel
+      ariaLabel, '', options.phone ? 'group' : 'img'
     );
   }
 
   // =========================================================================
   // 4. 额度燃尽图（固定斜纹 id、周中归零分段、点数不足空态、悬停读数）
   // =========================================================================
-  // 周中归零检测：与 src/cowork-estimate.js 的 RESTART_DROP_POINTS (10) 保持一致。
-  // 已用百分比骤降 >= 10 个点，且下一次读数没有弹回，才判定为周中归零。
-  function detectRestartIndexes(samples, valueOf = (s) => s.used) {
-    const out = new Set();
-    const list = (Array.isArray(samples) ? samples : [])
-      .map((sample, index) => [index, finiteNumber(valueOf(sample))])
-      .filter(([, value]) => value !== null);
-    for (let at = 1; at < list.length - 1; at += 1) {
-      const before = list[at - 1][1];
-      if (before - list[at][1] < RESTART_DROP_POINTS) continue;
-      if (list[at + 1][1] > before - RESTART_DROP_POINTS) continue;
-      out.add(list[at][0]);
-    }
-    return out;
-  }
-
   function normalizeQuotaSamples(rawSamples, startAt, resetAt) {
     if (!Array.isArray(rawSamples)) return [];
     const out = [];
@@ -656,6 +656,14 @@
     return out;
   }
 
+  function whatIfLabel(lang, hours, { left, exhausted, runOutAt }) {
+    const time = exhausted ? formatDateTimeMdHm(runOutAt).slice(-5) : '';
+    const pct = Math.round(left);
+    if (lang === 'en') return `Run ${hours}h more: ${exhausted ? `out at ${time}` : `${pct}% left`}`;
+    if (lang === 'ja') return `あと${hours}時間使うと、${exhausted ? `${time} に使い切り` : `残り ${pct}%`}`;
+    return `再跑 ${hours} 小时：${exhausted ? `${time} 用完` : `剩 ${pct}%`}`;
+  }
+
   function quotaChart(data, options = {}) {
     const lang = normalizeLang(options.lang);
     const isEn = lang === 'en';
@@ -673,7 +681,8 @@
     const startAt = resetAt !== null ? resetAt - durationMs : now - durationMs;
     const effectiveResetAt = resetAt !== null ? resetAt : startAt + durationMs;
 
-    const samples = normalizeQuotaSamples(data?.samples ?? data?.cyc ?? [], startAt, effectiveResetAt);
+    const rawSamples = data?.samples ?? data?.cyc ?? [];
+    const samples = normalizeQuotaSamples(rawSamples, startAt, effectiveResetAt);
     if (samples.length < 3) {
       const emptyMsg = options.sampleProgressText
         || options.emptyText
@@ -872,22 +881,35 @@
       ? svgText(clampedNowX, H - 4, escapeHtml(nowLabel), { a: 'middle', c: 'on' })
       : '';
 
+    // 试算只携带本次绘图的坐标和实测速度，不修改预测或历史。
+    const rate = resetAt > now && currentLeft > 0 && !options.disablePreview
+      ? PACE.activeBurnRate(rawSamples, { now, startAt }) : null;
+    const maxHours = Math.min(24, Math.floor((resetAt - now) / PACE.HOUR_MS * 2) / 2);
+    const size = options.phone ? 44 : 16;
+    const sliderName = isEn ? 'Now, extra hours of use' : isJa ? '今から使う時間' : '现在，再跑几小时';
+    const handle = rate && maxHours > 0
+      ? `<rect class="burn-handle" role="slider" tabindex="0" aria-label="${sliderName}" aria-valuemin="0" aria-valuemax="${maxHours}" aria-valuenow="0"`
+        + ` x="${clamp(nx - size / 2, 0, W - size).toFixed(1)}" y="${clamp(ny - size / 2, 0, H - size).toFixed(1)}" width="${size}" height="${size}"`
+        + ` data-rate="${rate}" data-now="${now}" data-reset="${resetAt}" data-left="${currentLeft}" data-bottom="${B}" data-right="${PW}" data-lang="${lang}"/>`
+        + `<circle class="burn-focus" aria-hidden="true" cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="9"/>`
+      : '';
+
     const inner = `<defs><pattern id="${escapeHtml(patternId)}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" x2="0" y1="0" y2="5" class="ha ${warn}"/></pattern></defs>`
       + `<line x1="0" x2="${PW}" y1="${B + 0.5}" y2="${B + 0.5}" class="bl"/>`
       + `<path d="${hatchPath}" fill="url(#${escapeHtml(patternId)})"/>`
       + `<path d="M0 ${y(100).toFixed(1)}L${PW} ${y(0).toFixed(1)}" class="pc"/>`
       + `${prevPaths}`
       + `<path d="${polylinePath(activePoints)}" class="cv"/>`
-      + `${projectionSvg}`
+      + (projectionSvg ? `<g class="projection">${projectionSvg}</g>` : '')
       + `<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="5" class="pt"/>`
       + `<g class="tg"><rect x="${tagX.toFixed(1)}" y="${tagY.toFixed(1)}" width="38" height="19" rx="9.5"/>${svgText(tagX + 19, Math.max(14, ny - 15), `${Math.round(currentLeft)}%`, { a: 'middle' })}</g>`
       + `${winsSvg}${capSvg}`
       + `${svgText(0, H - 4, escapeHtml(startLabel))}`
       + `${nowLabelSvg}`
       + `${svgText(PW, H - 4, escapeHtml(resetLabel), { a: 'middle' })}`
-      + `${hoverTargets}`;
+      + `${hoverTargets}${handle}`;
 
-    return svgWrap(W, H, inner, ariaLabel);
+    return svgWrap(W, H, inner, ariaLabel, '', handle ? 'group' : 'img');
   }
 
   // =========================================================================
@@ -1440,6 +1462,7 @@
     monthChart,
     yearChart,
     quotaChart,
+    whatIfLabel,
     recapChart,
     hoursChart,
     kiteChart,

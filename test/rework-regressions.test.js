@@ -158,6 +158,22 @@ function collectCallArgAt(code, callRegex, argIndex) {
   return results;
 }
 
+// 只运行手机端格式化函数，不启动页面或连接任何服务。
+test('mobile splitAmount keeps integer zeros after rounding and localizes 亿 / 億 / B', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'mobile', 'mobile.js'), 'utf8');
+  const fn = src.match(/function splitAmount\(tokens\) \{[\s\S]*?\n\}/)[0];
+  const cases = [
+    [99.5, '99.5', '9.95'], [100, '100', '10'], [110, '110', '11'], [200, '200', '20'],
+    [319.8, '320', '31.98'], [321, '321', '32.1'], [1000, '1000', '100']
+  ];
+  for (const [lang, unit] of [['zh-CN', '亿'], ['ja-JP', '億'], ['en-US', 'B']]) {
+    const split = vm.runInNewContext(`(${fn})`, { lang });
+    for (const [value, asian, english] of cases) {
+      assert.deepEqual([...split(value * 1e8)], [lang === 'en-US' ? english : asian, unit], lang + ' ' + value);
+    }
+  }
+});
+
 test('every i18n and cards/mobile copy key referenced in code (including ternaries) exists in all 3 locales', () => {
   const root = path.join(__dirname, '..');
   const i18nSrc = fs.readFileSync(path.join(root, 'src', 'i18n.js'), 'utf8');

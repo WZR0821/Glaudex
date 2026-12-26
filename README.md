@@ -4,9 +4,9 @@
 
 Track coding activity, remaining quota and reset times from the macOS menu bar. Glaudex reads local sessions from eight providers, separates models used through other clients, and lets you check the same dashboard on your phone.
 
-**Glaudex 5.0 was designed and reviewed by Claude Opus 5.6 and built in Google Antigravity.** Maintained by Jerry Wong. [What changed in 5.0](docs/RELEASE-5.0.0.md) · [All releases](https://github.com/WZR0821/Glaudex/releases)
+**Glaudex 5.1 was designed and reviewed by Claude Opus 5.6 and built by GPT-6.3 Astra.** Maintained by Jerry Wong. [What changed in 5.1](docs/RELEASE-5.1.0.md) · [All releases](https://github.com/WZR0821/Glaudex/releases)
 
-[Download for Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v5.0.0/Glaudex-macOS26-AppleSilicon-5.0.0.dmg) · [Download for Intel](https://github.com/WZR0821/Glaudex/releases/download/v5.0.0/Glaudex-macOS26-Intel-5.0.0.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v5.0.0/SHA256SUMS-5.0.0.txt)
+[Download for Apple Silicon](https://github.com/WZR0821/Glaudex/releases/download/v5.1.0/Glaudex-macOS26-AppleSilicon-5.1.0.dmg) · [Download for Intel](https://github.com/WZR0821/Glaudex/releases/download/v5.1.0/Glaudex-macOS26-Intel-5.1.0.dmg) · [SHA-256 checksums](https://github.com/WZR0821/Glaudex/releases/download/v5.1.0/SHA256SUMS-5.1.0.txt)
 
 <p>
   <img src="docs/screenshots/claude-v5.png" width="46%" alt="Claude quota and seven days of activity by model">

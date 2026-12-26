@@ -417,12 +417,11 @@
 }
 
 .A.phone .hero {
-  height: 344px;
+  height: auto;
   padding: 0 20px 44px;
 }
 
 .A.phone.short .hero {
-  height: 296px;
   padding-bottom: 40px;
 }
 
@@ -1077,14 +1076,6 @@
   color: var(--bad);
 }
 
-.phone .nav {
-  height: 80px;
-  padding: 9px 24px 26px;
-  justify-content: space-around;
-  font-size: 11px;
-  background: var(--card);
-}
-
 .phone .nav button {
   padding: 0;
   min-width: 64px;
@@ -1111,11 +1102,6 @@
 .phone .nav .on {
   color: var(--at);
   font-weight: 600;
-}
-
-.phone.short .nav {
-  height: 58px;
-  padding: 7px 24px;
 }
 
 /* --------------------------------------------------------------------------
@@ -1169,8 +1155,117 @@
 }
 
 .gx .ly {
+  fill: var(--layer-fill);
   stroke: var(--card);
   stroke-width: 1.2;
+}
+
+/* 每层一直画到柱底。用两种不透明颜色混合，避免下一层透出。 */
+.gx .ly.muted {
+  fill: color-mix(in srgb, var(--layer-fill) 22%, var(--card));
+}
+
+.gx .ly, .lg li[role="button"] {
+  transition: fill .14s, opacity .14s;
+}
+
+.lg li[role="button"] {
+  cursor: pointer;
+  margin: -3px 0 -4px;
+  padding: 3px 0 4px;
+  min-height: 34px;
+}
+
+.lg li.muted {
+  opacity: .48;
+}
+
+.range-motion, .range-exit, .range-motion i {
+  position: absolute;
+  pointer-events: none;
+}
+
+.range-motion, .range-exit {
+  inset: 0;
+}
+
+.gx .burn-handle {
+  fill: transparent;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  outline: none;
+}
+
+/* 命中区会在图边缘向内移，焦点环始终和“现在”的圆点同心。 */
+.gx .burn-focus {
+  pointer-events: none;
+  fill: none;
+  stroke: none;
+}
+body:is(.keyboard-focus, .phone-surface) .gx .burn-handle:focus-visible + .burn-focus {
+  stroke: var(--a);
+  stroke-width: 2;
+}
+
+.gx .burn-preview {
+  pointer-events: none;
+}
+
+.gx .burn-preview text {
+  font-weight: 600;
+  stroke: var(--card);
+  stroke-width: 4px;
+  paint-order: stroke;
+  stroke-linejoin: round;
+}
+
+.gx .burn-preview path.bad {
+  stroke: var(--bad);
+}
+
+.digit-roll {
+  display: inline-block;
+  position: relative;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.digit-roll > .digit-value, .projection .rolling {
+  opacity: 0;
+}
+
+.digit-roll + span { display: inline-block; }
+
+/* 三位数滚入时，单位仍与数字共用同一行，不挤掉下方的进度条。 */
+.A .q .n:has(> .digit-roll) { white-space: nowrap; }
+
+.digit-roll > .digit-track {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.digit-track > span {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.digit-track > span::before {
+  content: attr(data-glyph);
+}
+
+.projection-roll {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  line-height: 1;
+  transform: translateY(-50%);
+}
+
+.gx .hl {
+  transform-box: fill-box;
+  transform-origin: center bottom;
 }
 
 .gx .hl line {
@@ -3127,6 +3222,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ui *,
+  .chart-tooltip,
   .over {
     transition: none !important;
     animation: none !important;
@@ -3685,13 +3781,7 @@ body.phone-surface .ui.phone {
 }
 
 body.phone-surface .ui.phone.A .hero {
-  height: calc(344px + var(--sat));
   padding-top: calc(16px + var(--sat));
-}
-
-body.phone-surface .ui.phone.A .nav {
-  height: calc(80px + max(0px, var(--sab) - 26px));
-  padding: 9px 24px max(26px, var(--sab));
 }
 
 body.phone-surface .ui.phone.A .q .n.num.big {
@@ -3890,7 +3980,8 @@ body.phone-surface .ui.phone.A .dy {
 }
 
 body.phone-surface .ui.phone.A .dy .mx {
-  flex: 0 1 92px;
+  flex: 1 0 18px;
+  min-width: 18px;
   max-width: 92px;
 }
 
@@ -3900,6 +3991,13 @@ body.phone-surface .ui.phone.A .dy .sp {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+#mobileApp .dy .sp.metrics {
+  flex: 0 1 auto;
+  margin-right: auto;
+}
+#mobileApp .dy .metrics > span:not([hidden]) ~ span::before { content: " · "; }
+#mobileApp .dy svg { flex: none; }
 
 body.phone-surface .ui.phone.A .dy .lk {
   flex: none;
@@ -3918,7 +4016,7 @@ body.phone-surface .ui.phone.A #resetView {
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
-  padding-bottom: 12px;
+  overscroll-behavior-y: contain;
 }
 
 body.phone-surface .ui.phone.A .ro-hint {
@@ -3936,14 +4034,8 @@ body.phone-surface .ui.phone.A .token-body {
 
 /* 矮屏（视口高度 <= 780px，例如 390×746 / 375×667 / 320×568） */
 body.phone-surface .ui.phone.short.A .hero {
-  height: calc(296px + var(--sat));
   padding-top: calc(12px + var(--sat));
   padding-bottom: 40px;
-}
-
-body.phone-surface .ui.phone.short.A .nav {
-  height: calc(58px + var(--sab));
-  padding: 7px 24px max(7px, var(--sab));
 }
 
 body.phone-surface .ui.phone.short.A .over {
@@ -3953,7 +4045,6 @@ body.phone-surface .ui.phone.short.A .over {
 /* 极矮屏（如 375×667 / 320×568）：保持一屏不滚动且无横向溢出 */
 @media (max-height: 690px) {
   body.phone-surface .ui.phone.short.A .hero {
-    height: calc(236px + var(--sat));
     padding-top: calc(8px + var(--sat));
     padding-bottom: 30px;
   }
@@ -4093,10 +4184,6 @@ body.phone-surface .ui.phone.short.A .over {
   body.phone-surface .ui.phone.A .dy {
     font-size: 11.5px;
     gap: 6px;
-  }
-  body.phone-surface .ui.phone.A .nav {
-    padding-left: 12px;
-    padding-right: 12px;
   }
   body.phone-surface .ui.phone.A .wk {
     gap: 6px;
@@ -4263,4 +4350,218 @@ html.dark .pairing-submit {
 html.dark .toast {
   background: rgba(245, 245, 248, .92);
   color: #1a1a1c;
+}
+
+/* 手机页的安全区只在顶部和胶囊底部计算一次。白页铺到屏底。 */
+#mobileApp {
+  --nav-bottom: max(10px, var(--sab) - 12px);
+  --nav-space: calc(54px + 12px + var(--nav-bottom));
+  --meter-h: clamp(132px, 22vh, 208px);
+  background: var(--card);
+  -webkit-user-select: none;
+  user-select: none;
+  overscroll-behavior: none;
+}
+#mobileApp .sheet {
+  padding-bottom: var(--nav-space);
+  position: relative;
+  overflow: hidden;
+}
+#mobileApp .nav {
+  position: absolute;
+  inset: auto 20px var(--nav-bottom);
+  height: 54px;
+  gap: 0;
+  padding: 5px;
+  background: var(--card);
+  border: 0;
+  border-radius: 27px;
+  box-shadow: 0 2px 16px rgba(0,0,0,.12), inset 0 0 0 1px var(--line);
+  font-size: 14px;
+}
+@supports ((backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px))) {
+  #mobileApp .nav {
+    background: color-mix(in srgb, var(--card) 82%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(1.6);
+    backdrop-filter: blur(20px) saturate(1.6);
+  }
+}
+#mobileApp .nav button { flex: 1; position: relative; }
+#mobileApp .nav .n { display: flex; align-items: center; justify-content: center; gap: 7px; }
+#mobileApp .nav svg { width: 20px; height: 20px; }
+.nav-selection {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: calc((100% - 10px) / var(--views, 2));
+  height: 44px;
+  background: rgba(var(--ar), .12);
+  border-radius: 22px;
+  transform: translateX(calc(var(--view-index, 0) * 100%));
+  pointer-events: none;
+}
+#mobileApp .q > div, #mobileApp .hero .cn, #mobileApp .rd { height: var(--meter-h); }
+#mobileApp .hero { padding-bottom: 36px; }
+#mobileApp #resetCards .sh:first-child, #mobileApp #radarBody .sh { margin-top: 0; }
+#mobileApp #resetCards .nb { margin-top: 0; }
+#mobileApp #resetCards .nb + .sh { margin-top: 4px; }
+#mobileApp .q > .crit { height: calc(var(--meter-h) + 14px); }
+#mobileApp .q > div { justify-content: space-between; }
+#mobileApp .q .n { margin-top: 0; }
+#mobileApp .q .bar { flex: none; margin: 4px 0; }
+#mobileApp .q .n.big:not(.num,.two) {
+  font-size: clamp(36px, calc(var(--meter-h) - 70px), 25vw);
+}
+#mobileApp .q .n.sm:not(.num) {
+  font-size: clamp(27px, calc(var(--meter-h) * .3), 14vw);
+  padding: 0;
+}
+#mobileApp .q .n.txt { padding-bottom: 0; }
+#mobileApp .rd .rl { grid-row: 1 / 3; justify-content: center; }
+#mobileApp .rd .rn { margin-top: 0; }
+#mobileApp .rd { grid-template-rows: minmax(0, 1fr) 0; }
+#mobileApp .rd .kt { max-height: 100%; margin-top: 0; }
+#mobileApp .dy, #mobileApp .st, #mobileApp .tabs, #mobileApp .ef,
+#mobileApp .token-body > .sh { flex: none; }
+#mobileApp .ch { margin-top: clamp(6px, 1.45vh, 14px); }
+#mobileApp .lg ul { gap: min(var(--legend-gap, 14px), clamp(8px, 1.4vh, 14px)); }
+#mobileApp .lg { justify-content: flex-start; }
+#mobileApp .lg em { margin-top: 10px; }
+#mobileApp .lg li[role=button] { margin-block: -3px -4px; }
+#mobileApp .ch[data-chart=month] {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(6px, 1.2vh, 12px);
+}
+#mobileApp .ch .sq {
+  container-type: size;
+  grid-template-columns: 34px repeat(var(--cols), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  gap: 6px 5px;
+  justify-items: center;
+}
+#mobileApp .sq small { justify-self: start; }
+#mobileApp .ch .sq button {
+  width: min(100%, calc((100cqh + 6px) / var(--rows) - 6px));
+  height: auto;
+  aspect-ratio: 1;
+}
+#mobileApp .ch .ft, #mobileApp .ch .rm { margin: 0; }
+#mobileApp .rw { grid-template-columns: 38% minmax(0, 1fr); gap: 12px; }
+#mobileApp .rw dl, #mobileApp .rw dl div { min-width: 0; }
+#mobileApp .rw dt { flex: none; }
+/* 时间线滚过悬浮底栏，尾部的留白随列表一起滚。短列表只用剩余空间。 */
+#mobileApp[data-page=reset] .hero { padding-bottom: 32px; }
+#mobileApp[data-page=reset] .sheet { padding-block: 0; }
+#mobileApp #resetCards {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 100%;
+  padding-block: 20px var(--nav-space);
+}
+#resetCards > * { flex-shrink: 0; }
+#resetCards .tl { display: flex; flex: 1; flex-direction: column; }
+#resetCards .tl li { flex: 1 0 auto; }
+
+@media (max-height: 690px) {
+  #mobileApp .rd .n.big { font-size: 44px; margin-block: 2px; }
+  #mobileApp .q .r { height: 20px; font-size: 12px; }
+  #mobileApp .q .l { min-height: 17px; }
+  #mobileApp .q .bar { --bh: 6px; }
+  #mobileApp .lg ul { gap: 7px; }
+  #mobileApp .lg em { margin-top: 4px; }
+  #mobileApp .rw dl div { font-size: 12px; gap: 3px; }
+  #mobileApp .n.two { font-size: 42px !important; }
+  #mobileApp .n.two .u { font-size: 14px; }
+  #mobileApp .gl button { padding-block: 3px; }
+  #mobileApp .ef button { padding-block: 2px; }
+  #mobileApp .hero { padding-bottom: 30px; }
+  #mobileApp .rd { margin-top: 2px; }
+  #mobileApp .gl { margin-top: 2px; }
+  #mobileApp .ch .ft dd { font-size: 13px; }
+}
+
+/* 触摸预览位于原面板内，不参与排版。 */
+#mobileApp .hero, #usageView, #tokenRange, #providerSwitch { position: relative; }
+#mobileApp .hero { z-index: 0; }
+#mobileApp .sheet { z-index: 1; }
+#mobileApp .nav { z-index: 2; }
+#mobileApp .hero, #mobileApp .nav, #mobileApp .oh, #mobileApp .sheet-grip,
+#usageView .bc, #usageView .sq, #usageView [data-chart=year] { touch-action: none; }
+#usageView, #mobileApp .scr { touch-action: pan-y; }
+#mobileApp .bc, #mobileApp [data-m], #mobileApp .burn-handle { transform-box: fill-box; transform-origin: center; }
+#mobileApp button, #mobileApp a, #mobileApp [role=button] { -webkit-touch-callout: none; }
+#mobileApp button:active, #mobileApp [role=button]:active { background-color: rgba(0,0,0,.08); }
+#mobileApp .slide-copy {
+  position: absolute;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+}
+#mobileApp .hero-copy { display: block; }
+#mobileApp .hero-copy .q { margin-top: 0; }
+#mobileApp[data-drag=provider] .hero { transition: none; }
+#mobileApp[data-drag=provider] .ps .p.on { background: transparent; }
+#mobileApp[data-drag=provider] .ps .p { position: relative; z-index: 1; }
+#mobileApp[data-drag=range] .tabs .on::after { visibility: hidden; }
+.range-marker, .provider-cursor {
+  position: absolute;
+  pointer-events: none;
+  transform-origin: left center;
+}
+.range-marker { left: 0; bottom: 6px; height: 2px; border-radius: 2px; background: var(--a); }
+.provider-cursor { background: #fff; border-radius: 20px; }
+#mobileApp[data-drag=pull] .hero::before {
+  content: "";
+  position: absolute;
+  inset: -142px 0 auto;
+  height: 144px;
+  background: inherit;
+}
+.sheet-grip {
+  display: block;
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  margin: -3px auto 3px;
+  background: var(--ink3);
+  opacity: .4;
+  flex: none;
+}
+#mobileApp.detail-open > :is(.hero,.sheet,.nav) {
+  transform: scale(.96);
+  pointer-events: none;
+}
+#mobileApp.detail-open .hero { transform-origin: center bottom; }
+#mobileApp.detail-open .sheet { transform-origin: center top; }
+#mobileApp.detail-open:not([data-drag]) > :is(.hero,.sheet,.nav) {
+  transition: transform .22s cubic-bezier(.2,.8,.2,1);
+}
+#mobileApp .over .scr { padding-bottom: max(18px, var(--sab)); }
+#mobileApp .over.small { max-height: calc(100% - var(--sat) - 24px); }
+
+/* 横屏等低视口沿用竖屏排版，使整页能滚动，避免压扁额度卡或嵌套滚动。 */
+@media (max-height: 479px) {
+  html.phone-root { height: auto; overflow-y: auto; }
+  html.phone-root:has(.detail-open) { overflow-y: hidden; }
+  body.phone-surface { height: auto; overflow: visible; }
+  #mobileApp {
+    min-height: calc(600px + var(--sat) + var(--sab));
+    overflow: clip;
+    overscroll-behavior: auto;
+  }
+  #mobileApp .nav, #mobileApp .overlay-host { position: fixed; }
+  #mobileApp .hero, #usageView .bc, #usageView .sq, #usageView [data-chart=year] { touch-action: pan-y; }
+  #mobileApp[data-page=reset] { height: auto; min-height: 100vh; }
+  #mobileApp[data-page=reset] .sheet, #mobileApp #resetView {
+    flex: 1 0 auto;
+    overflow: visible;
+    overscroll-behavior: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast { transition: none; }
 }

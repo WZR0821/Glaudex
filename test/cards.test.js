@@ -575,7 +575,7 @@ test('cloud usage is one legend item without the estimate wording; expanded deta
   const crowdedHtml = CARDS.chartHtml(CARDS.buildView('week', crowded, { now }), { lang: 'zh-CN', skin: 'desktop', selectedKey: '2026-12-02' });
   const crowdedLegend = crowdedHtml.slice(crowdedHtml.indexOf('<div class="lg">'));
   assert.match(crowdedLegend, /其余 5 个/);
-  const legendVals = [...crowdedLegend.matchAll(/<li data-val="(\d+)">/g)].map((m) => Number(m[1]));
+  const legendVals = [...crowdedLegend.matchAll(/<li data-val="(\d+)"[^>]*>/g)].map((m) => Number(m[1]));
   assert.equal(legendVals.reduce((sum, v) => sum + v, 0), 1000);
 });
 

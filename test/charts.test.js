@@ -70,7 +70,7 @@ test('weekChart: 8 个型号放不下时合并成「其余 N 个」，且各项�
   const deskHtml = CHARTS.weekChart({ days }, { width: 370, height: 174, phone: false, lang: 'zh' });
   assertNoBadNumbers(deskHtml);
   assert.match(deskHtml, /其余 5 个/);
-  const deskVals = [...deskHtml.matchAll(/<li data-val="(\d+)">/g)].map((m) => Number(m[1]));
+  const deskVals = [...deskHtml.matchAll(/<li data-val="(\d+)"[^>]*>/g)].map((m) => Number(m[1]));
   assert.equal(deskVals.length, 4);
   assert.equal(deskVals.reduce((a, b) => a + b, 0), dayTotal);
 
@@ -78,7 +78,7 @@ test('weekChart: 8 个型号放不下时合并成「其余 N 个」，且各项�
   const phoneHtml = CHARTS.weekChart({ days }, { width: 350, height: 238, phone: true, lang: 'en' });
   assertNoBadNumbers(phoneHtml);
   assert.match(phoneHtml, /4 more/);
-  const phoneVals = [...phoneHtml.matchAll(/<li data-val="(\d+)">/g)].map((m) => Number(m[1]));
+  const phoneVals = [...phoneHtml.matchAll(/<li data-val="(\d+)"[^>]*>/g)].map((m) => Number(m[1]));
   assert.equal(phoneVals.length, 5);
   assert.equal(phoneVals.reduce((a, b) => a + b, 0), dayTotal);
 });
@@ -357,4 +357,40 @@ test('登记校验：charts.js 与 ui.css 已在两端 HTML 与白名单登记',
   assert.match(serverJs, /\['\/mobile\/ui\.css',\s*'ui\.css'\]/);
 
   assert.match(uiCss, /body:not\(\.keyboard-focus\) :focus-visible \{\s*outline: none !important;/);
+});
+
+test('week legend uses stable IDs, segment units, and opaque theme-aware fills for overlapping paths', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../src/mobile/ui.css'), 'utf8');
+  const muted = css.match(/\.gx \.ly\.muted\s*\{([^}]*)\}/)[1];
+  assert.match(muted, /fill:\s*color-mix\(in srgb, var\(--layer-fill\) 22%, var\(--card\)\)/);
+  assert.doesNotMatch(muted, /opacity/);
+  for (const dark of [false, true]) {
+    const days = [{ day: '2026-12-26', tokens: 60000, models: [
+      { id: 'one&two', label: 'Same', tokens: 40000, color: '#116622' },
+      { id: 'other-id', label: 'Same', tokens: 20000, color: '#884433' }
+    ] }];
+    const html = CHARTS.weekChart({ days }, { dark, lang: 'zh' });
+    assert.match(html, /<path [^>]+--layer-fill:#884433[^>]+data-model="other-id" data-amount="2.0"/);
+    assert.match(html, /<path [^>]+--layer-fill:#116622[^>]+data-model="one&amp;two" data-amount="4.0"/);
+    assert.match(html, /<li [^>]+data-model="one&amp;two" role="button" tabindex="0" aria-pressed="false" aria-label="Same，占 67%，点按只看它"/);
+  }
+});
+
+test('quota preview requires two active hours and a current window, has a 44 px phone hit area and three languages', () => {
+  const samples = [[0, 100], [HOUR, 94], [2 * HOUR, 90]];
+  const chart = (options, now = 2 * HOUR) => CHARTS.quotaChart({ samples, now, resetAt: WEEK }, options);
+  assert.match(chart({ phone: true }), /class="burn-handle"[^>]*width="44" height="44" data-rate="5"/);
+  assert.doesNotMatch(chart({ disablePreview: true }), /burn-handle/);
+  assert.doesNotMatch(chart({}, HOUR), /burn-handle/);
+  assert.doesNotMatch(chart({}, WEEK), /burn-handle/);
+  const partial = CHARTS.quotaChart({
+    samples: [{ t: 0, left: 100 }, { t: HOUR, left: 95, missing: true }, { t: 2 * HOUR, left: 90 }],
+    now: 72 * HOUR, resetAt: WEEK
+  });
+  assert.match(partial, /class="projection"/);
+  assert.doesNotMatch(partial, /burn-handle/);
+  const result = { left: 41, exhausted: false };
+  assert.equal(CHARTS.whatIfLabel('zh', 3, result), '再跑 3 小时：剩 41%');
+  assert.match(CHARTS.whatIfLabel('en', 3, result), /41% left/);
+  assert.match(CHARTS.whatIfLabel('ja', 3, result), /残り 41%/);
 });

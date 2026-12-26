@@ -25,6 +25,8 @@ const STATIC_FILES = new Map([
   ['/mobile/token-week.js', 'token-week.js'],
   ['/mobile/cards.js', 'cards.js'],
   ['/mobile/charts.js', 'charts.js'],
+  ['/mobile/chart-interactions.js', 'chart-interactions.js'],
+  ['/mobile/phone-gestures.js', 'phone-gestures.js'],
   ['/mobile/mobile.js', 'mobile.js'],
   ['/mobile/manifest.webmanifest', 'manifest.webmanifest'],
   ['/mobile/icon.svg', 'icon.svg'],
@@ -594,6 +596,7 @@ function createMobilePayload(state) {
     if (!enabled.includes(id)) continue;
     providers[id] = {
       label: switchLabel, capabilities,
+      ...(Number.isSafeInteger(state.usageGeneration?.[id]) ? { usageGeneration: state.usageGeneration[id] } : {}),
       manualCredits: normalizeBatches(state.manualCredits?.[id]),
       usage: sanitizeUsageSlice(sliceFor(state, id, 'usage')),
       activity: capabilities.localActivity ? sanitizeActivitySlice(sliceFor(state, id, 'activity')) : null,

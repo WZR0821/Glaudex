@@ -986,8 +986,8 @@ function isPointInsideBounds(point, bounds, padding = 0) {
 
 function createSettingsWindow() {
   settingsWindow = new BrowserWindow({
-    width: 390,
-    height: 520,
+    width: 406,
+    height: 584,
     acceptFirstMouse: true,
     show: false,
     frame: true,
@@ -1252,6 +1252,22 @@ function applySystemSettings() {
 }
 
 let localDetection = {};
+// 设置只展示面板已有的读取结果，不发送用量、原始错误、账号或历史。
+function settingsReadings() {
+  return Object.fromEntries(PROVIDER_IDS.map((id) => {
+    const usage = sliceFor(state, id, 'usage');
+    const activity = sliceFor(state, id, 'activity');
+    const source = PROVIDER_BY_ID[id].capabilities.quota === 'none' ? activity : usage;
+    let status = source?.status;
+    if ((usage?.status === 'error' && usage.errorCode === 'no-api-key')
+      || (id === 'deepseek' && usage?.status === 'ok' && usage.data?.localOnly)) status = 'missing-key';
+    else if (usage?.status === 'error' && (CLAUDE_RECONNECT_CODES.has(usage.errorCode)
+      || (id === 'codex' && usage.errorCode === 'http-401'))) status = 'signed-out';
+    else if (activity?.status === 'error' || usage?.data?.heldAt) status = 'error';
+    return [id, { status, fetchedAt: source?.fetchedAt }];
+  }));
+}
+
 function getSettingsSnapshot() {
   const localAccessUrl = mobileRuntime.localBaseUrl
     ? createMobileAccessUrl(mobileRuntime.localBaseUrl)
@@ -1261,6 +1277,7 @@ function getSettingsSnapshot() {
     : null;
   return {
     ...settings,
+    providerReadings: settingsReadings(),
     // 密钥只在主进程里用：设置页只知道存没存，不拿明文。
     providerSettings: Object.fromEntries(Object.entries(settings.providerSettings || {}).map(([id, entry]) => [id, {
       enabled: Boolean(entry?.enabled),
@@ -3991,6 +4008,9 @@ function selectSampleAccount(provider, key) {
   if (!key || key === sampleAccounts[provider]) return;
   const { archive, samples } = swapSamples(sampleArchive[provider], usageHistory[provider], sampleAccounts[provider], key, Date.now() - USAGE_HISTORY_RETENTION_MS);
   if (sampleAccounts[provider]) {
+    // 渲染器只需知道两次读数是否属于同一账号。序号仅在内存里，不传账号标识。
+    state.usageGeneration ??= {};
+    state.usageGeneration[provider] = (state.usageGeneration[provider] || 0) + 1;
     sampleArchive[provider] = archive;
     usageHistory[provider] = samples;
     refreshUsageHistoryView(provider);
@@ -5333,6 +5353,9 @@ function flushState() {
   mobileServer?.broadcast(state);
   if (panel && !panel.isDestroyed()) {
     panel.webContents.send('state:update', state);
+  }
+  if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) {
+    settingsWindow.webContents.send('state:update', { providerReadings: settingsReadings() });
   }
 }
 

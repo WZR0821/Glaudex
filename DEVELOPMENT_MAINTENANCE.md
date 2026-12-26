@@ -1,4 +1,4 @@
-# Maintaining Glaudex 4
+# Maintaining Glaudex
 
 The application is an Electron menu bar utility for macOS. It has an isolated renderer, a settings window, a read-only phone dashboard, a native floating panel module and an optional Swift Touch Bar helper. See the [user guide](README.md) and [adapter guide](docs/LOCAL-HARNESSES.md). The [3.x engineering record](https://github.com/WZR0821/Glaudex/blob/61793be878d3ffb4c409a06e2ac95dd136603bbb/DEVELOPMENT_MAINTENANCE.md) preserves the original implementation notes, migration history and retired cloud procedures.
 
@@ -22,7 +22,7 @@ CMM_USER_DATA_DIR="$WORK" CMM_DISABLE_TOUCHBAR=1 npm start
 | Local parsing | `src/transcript-reader.js` tracks file identities, offsets and partial lines. `src/core/codex-scan.js` parses large rollouts in workers. `src/core/zstd-frames.js` walks independent compressed frames. |
 | Attribution | `src/core/harness-router.js` normalizes model IDs. `src/activity-windows.js`, `src/usage-recap.js`, `src/codex-breakdown.js` and `src/cowork-estimate.js` aggregate usage and estimates. |
 | Archive | `src/daily-store.js` normalizes and merges source records. `src/history-backfill.js` tracks signatures, retry state and coverage. `src/model-pricing.js` handles price tiers. |
-| Presentation | `src/renderer.js` and `src/settings.js` render the desktop. Both load one stylesheet, `src/mobile/ui.css`, and draw every chart with `src/mobile/charts.js`. They also share card, pace, model color and date-range helpers under `src/mobile/`. |
+| Presentation | `src/renderer.js` and `src/settings.js` render the desktop. Both load `src/mobile/ui.css` and draw every chart with `src/mobile/charts.js`. Settings adds `src/settings.css`. `src/mobile/chart-interactions.js` holds the chart transitions, legend focus and pace preview shared with the phone, and `src/mobile/phone-gestures.js` the touch gestures. They also share card, pace, model color and date-range helpers under `src/mobile/`. |
 | Native | `native/` contains the Swift Touch Bar process and the AppKit window module. The packaged app loads them from Resources. |
 | Remote viewing | `src/mobile-server.js` handles loopback requests, session cookies, sanitized summaries and events. `src/tailscale.js` handles Tailscale status. `cloud/` contains the paused encrypted sync backend. |
 

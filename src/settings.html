@@ -5,68 +5,76 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>设置</title>
     <link rel="stylesheet" href="./mobile/ui.css" />
+    <link rel="stylesheet" href="./settings.css" />
   </head>
-  <body class="settings-surface">
-    <main class="ui desk A" data-page="set" data-group="" id="settingsApp">
+  <body class="settings-surface keyboard-focus">
+    <main class="ui desk A" data-page="set" data-p="codex" data-group="" id="settingsApp">
       <div class="hero">
         <div class="pv">
           <button type="button" class="ico" id="settingsBack" hidden aria-label="返回">
             <svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg>
           </button>
-          <b class="ht1" id="settingsTitle" data-i18n="title">设置</b>
+          <span id="settingsHeading" class="section-name"><b class="ht1" id="settingsTitle">设置</b></span>
           <span class="sp"></span>
-          <span id="saveState" class="save-state">已同步</span>
+          <span id="saveState" class="save-state" aria-live="polite"></span>
         </div>
         <div class="ver" id="settingsVersionHero">
-          <b id="appVersionBig">--</b>
-          <span id="appVersionState"></span>
+          <button type="button" id="settingsHealth" disabled>
+            <b></b><svg class="next" viewBox="0 0 10 14" aria-hidden="true"><path d="M3 3l4 4-4 4"/></svg>
+          </button>
+          <div class="build-line"><span id="appVersionBig">--</span><span id="appVersionState"></span></div>
           <span id="appMeta" class="sr-only">Glaudex</span>
         </div>
       </div>
 
       <div class="sheet">
         <div class="scr settings-scroll">
-          <!-- 首页六组入口 -->
           <div id="settingsHome" class="settings-home">
-            <button type="button" class="gi" data-open-group="gen">
-              <i><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.5 2 2.5 12 0 14M10 3c-2.5 2-2.5 12 0 14"/></svg></i>
-              <span><b data-i18n="grpGeneral">通用</b><small id="generalGroupStatus"></small></span>
-              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            <div class="home-providers">
+              <button type="button" class="home-row" data-open-group="prov">
+                <span class="section-name" data-name="prov"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.8"/><rect x="11" y="3" width="6" height="6" rx="1.8"/><rect x="3" y="11" width="6" height="6" rx="1.8"/><rect x="11" y="11" width="6" height="6" rx="1.8"/></svg><b data-i18n="uiSetGroupProv"></b></span>
+                <span class="sr-only" id="providersGroupStatus"></span>
+                <span class="see-all" data-i18n="setAll"></span><svg class="next" viewBox="0 0 10 14" aria-hidden="true"><path d="M3 3l4 4-4 4"/></svg>
+              </button>
+              <div id="providerDots"></div>
+            </div>
+            <div class="home-appearance">
+              <span class="section-name" data-name="appearance"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 3a7 7 0 0 0 0 14Z" fill="currentColor"/></svg><b data-i18n="appearance"></b></span>
+              <div class="previews" data-seg-for="appearance">
+                <button type="button" data-val="light"><i class="mini" aria-hidden="true"></i><span data-i18n="appearanceLight">浅色</span></button>
+                <button type="button" data-val="system"><i class="mini" aria-hidden="true"></i><span data-i18n="appearanceSystem">跟随系统</span></button>
+                <button type="button" data-val="dark"><i class="mini" aria-hidden="true"></i><span data-i18n="appearanceDark">深色</span></button>
+              </div>
+              <select id="appearance" class="sr-select" aria-hidden="true" tabindex="-1">
+                <option value="light" data-i18n="appearanceLight">浅色</option>
+                <option value="system" data-i18n="appearanceSystem">跟随系统</option>
+                <option value="dark" data-i18n="appearanceDark">深色</option>
+              </select>
+            </div>
+            <button type="button" class="home-alert" data-open-group="alert">
+              <span class="home-row"><span class="section-name" data-name="alert"><svg viewBox="0 0 20 20"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8.5 17.5h3"/></svg><b data-i18n="uiSetGroupAlert"></b></span><small id="alertsGroupStatus"></small><svg class="next" viewBox="0 0 10 14" aria-hidden="true"><path d="M3 3l4 4-4 4"/></svg></span>
+              <span class="quota-scale" aria-hidden="true"></span>
             </button>
-
-            <button type="button" class="gi" data-open-group="panel">
-              <i><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M3 8h14"/></svg></i>
-              <span><b data-i18n="uiSetGroupPanel">面板和快捷键</b><small id="panelGroupStatus"></small></span>
-              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            <div class="home-phone">
+              <button type="button" class="home-row" data-open-group="phone">
+                <span class="section-name" data-name="phone"><svg viewBox="0 0 20 20"><rect x="6" y="2.5" width="8" height="15" rx="2"/><path d="M9 15h2"/></svg><b data-i18n="uiSetGroupPhone"></b></span><small id="mobileGroupStatus"></small><svg class="next" viewBox="0 0 10 14" aria-hidden="true"><path d="M3 3l4 4-4 4"/></svg>
+              </button>
+              <label class="si sw-row" for="homeMobileEnabled">
+                <input type="checkbox" class="sr-check" id="homeMobileEnabled" />
+                <i class="sw" aria-hidden="true"></i>
+              </label>
+            </div>
+            <button type="button" class="home-row" data-open-group="panel">
+              <span class="section-name" data-name="panel"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M3 8h14"/></svg><b data-i18n="setPanelLanguage"></b></span>
+              <small><span id="generalGroupStatus"></span><span id="panelGroupStatus"></span></small><svg class="next" viewBox="0 0 10 14" aria-hidden="true"><path d="M3 3l4 4-4 4"/></svg>
             </button>
-
-            <button type="button" class="gi" data-open-group="alert">
-              <i><svg viewBox="0 0 20 20"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8.5 17.5h3"/></svg></i>
-              <span><b data-i18n="uiSetGroupAlert">提醒</b><small id="alertsGroupStatus"></small></span>
-              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
-            </button>
-
-            <button type="button" class="gi" data-open-group="prov">
-              <i><svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.8"/><rect x="11" y="3" width="6" height="6" rx="1.8"/><rect x="3" y="11" width="6" height="6" rx="1.8"/><rect x="11" y="11" width="6" height="6" rx="1.8"/></svg></i>
-              <span><b data-i18n="uiSetGroupProv">平台</b><small id="providersGroupStatus"></small></span>
-              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
-            </button>
-
-            <button type="button" class="gi" data-open-group="phone">
-              <i><svg viewBox="0 0 20 20"><rect x="6" y="2.5" width="8" height="15" rx="2"/><path d="M9 15h2"/></svg></i>
-              <span><b data-i18n="uiSetGroupPhone">手机</b><small id="mobileGroupStatus"></small></span>
-              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
-            </button>
-
-            <button type="button" class="gi" data-open-group="more">
-              <i><svg viewBox="0 0 20 20"><path d="M10 3v8M6.5 8L10 11.5 13.5 8M4 13v3h12v-3"/></svg></i>
-              <span><b data-i18n="uiSetGroupMore">更新和工具</b><small id="moreGroupStatus"></small></span>
-              <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
+            <button type="button" class="home-row" data-open-group="more">
+              <span class="section-name" data-name="more"><svg viewBox="0 0 20 20"><path d="M10 3v8M6.5 8L10 11.5 13.5 8M4 13v3h12v-3"/></svg><b data-i18n="uiSetGroupMore"></b></span><small id="moreGroupStatus"></small><svg class="next" viewBox="0 0 10 14" aria-hidden="true"><path d="M3 3l4 4-4 4"/></svg>
             </button>
           </div>
 
-          <!-- 二级页 1：通用 -->
-          <section class="settings-page" data-group-page="gen" hidden>
+          <!-- gen、panel 两个旧入口共用此页 -->
+          <section class="settings-page" data-group-page="panel" hidden>
             <div class="si col">
               <span data-i18n="language">语言</span>
               <div class="sg w" data-seg-for="language">
@@ -81,20 +89,6 @@
               </select>
             </div>
 
-            <div class="si col">
-              <span data-i18n="appearance">外观</span>
-              <div class="sg w" data-seg-for="appearance">
-                <button type="button" data-val="light" data-i18n="appearanceLight">浅色</button>
-                <button type="button" data-val="system" data-i18n="appearanceSystem">跟随系统</button>
-                <button type="button" data-val="dark" data-i18n="appearanceDark">深色</button>
-              </div>
-              <select id="appearance" class="sr-select" aria-hidden="true" tabindex="-1">
-                <option value="light" data-i18n="appearanceLight">浅色</option>
-                <option value="system" data-i18n="appearanceSystem">跟随系统</option>
-                <option value="dark" data-i18n="appearanceDark">深色</option>
-              </select>
-            </div>
-
             <label class="si sw-row" for="openAtLogin">
               <span>
                 <strong data-i18n="openAtLogin">开机自启动</strong>
@@ -103,10 +97,6 @@
               <input id="openAtLogin" type="checkbox" class="sr-check" />
               <i class="sw" aria-hidden="true"></i>
             </label>
-          </section>
-
-          <!-- 二级页 2：面板和快捷键 -->
-          <section class="settings-page" data-group-page="panel" hidden>
             <label class="si sw-row" for="autoHideWithMenuBar">
               <span>
                 <strong data-i18n="autoHide">跟随菜单栏收起</strong>
@@ -127,7 +117,7 @@
 
             <label class="si sw-row" for="hotkeyEnabled">
               <span>
-                <strong data-i18n="hotkey">全局快捷键 ⌥⌘U</strong>
+                <strong class="shortcut"><span data-i18n="setShortcut"></span> <kbd>⌥</kbd><kbd>⌘</kbd><kbd>U</kbd></strong>
                 <small data-i18n="hotkeyHint">在任何应用中按 ⌥⌘U 呼出/收起面板</small>
               </span>
               <input id="hotkeyEnabled" type="checkbox" class="sr-check" />
@@ -135,7 +125,6 @@
             </label>
           </section>
 
-          <!-- 二级页 3：提醒 -->
           <section class="settings-page alerts-section" data-group-page="alert" hidden>
             <label class="si sw-row" for="notificationsEnabled">
               <span>
@@ -146,8 +135,9 @@
               <i class="sw" aria-hidden="true"></i>
             </label>
 
-            <div class="si col">
+            <div class="si col alert-options">
               <span data-i18n="alertThresholds">提醒阈值</span>
+              <span class="quota-scale" aria-hidden="true"></span>
               <div class="sg w" data-seg-for="alertThresholds">
                 <button type="button" data-val="20,5" data-i18n="uiAlertSeg205">20 / 5%</button>
                 <button type="button" data-val="30,10" data-i18n="uiAlertSeg3010">30 / 10%</button>
@@ -160,6 +150,10 @@
                 <option value="50,20,5" data-i18n="alertThresholds50205">剩余 50% / 20% / 5%</option>
                 <option value="0" data-i18n="alertThresholds0">仅用尽时</option>
               </select>
+              <div class="notification" aria-live="polite">
+                <i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8.5 17.5h3"/></svg></i>
+                <div><strong id="sampleTitle"></strong><small id="sampleBody"></small></div>
+              </div>
             </div>
 
             <label class="si sw-row" for="paceAlertsEnabled">
@@ -189,7 +183,7 @@
               <i class="sw" aria-hidden="true"></i>
             </label>
 
-            <div class="si col">
+            <div class="si col webhook-row">
               <span>
                 <strong data-i18n="webhookUrl">推送到手机</strong>
                 <small id="webhookHint" data-i18n="webhookHint">填写 Bark 或 ntfy 地址后，提醒会同时推送到手机；留空则不推送</small>
@@ -198,34 +192,14 @@
                 <input id="webhookUrl" type="url" placeholder="https://api.day.app/… · https://ntfy.sh/…" autocomplete="off" spellcheck="false" />
                 <button id="testWebhook" class="sec" type="button" data-i18n="webhookTest">发送测试</button>
               </div>
+              <small id="webhookResult" role="status" hidden></small>
             </div>
           </section>
 
-          <!-- 二级页 4：平台 -->
           <section class="settings-page" data-group-page="prov" hidden>
-            <label class="si sw-row" for="claudeEnabled">
-              <span>
-                <strong>Claude</strong>
-                <small data-i18n="claudeHint">在面板、菜单栏和 Touch Bar 中显示 Claude</small>
-              </span>
-              <input id="claudeEnabled" type="checkbox" class="sr-check" />
-              <i class="sw" aria-hidden="true"></i>
-            </label>
-
-            <label class="si sw-row" for="antigravityEnabled">
-              <span>
-                <strong>Google</strong>
-                <small data-i18n="antigravityHint">显示 Google（Antigravity）的额度和本机 Token 记录；Antigravity 关着时在后台读取</small>
-              </span>
-              <input id="antigravityEnabled" type="checkbox" class="sr-check" />
-              <i class="sw" aria-hidden="true"></i>
-            </label>
-
-            <div class="sh"><b data-i18n="uiSetOtherProviders">其他平台</b></div>
             <div id="harnessRows"></div>
           </section>
 
-          <!-- 二级页 5：手机 -->
           <section class="settings-page mobile-section" data-group-page="phone" hidden>
             <label class="si sw-row" for="mobileEnabled">
               <span>
@@ -271,6 +245,7 @@
                 <button id="rotateMobileToken" class="sec" type="button" data-i18n="mobileRotate">更换密钥</button>
               </div>
 
+              <small class="rescan" data-i18n="setRescan"></small>
               <button class="si tailscale-si" id="tailscaleAction" type="button">
                 <span>
                   <strong id="tailscaleTitle">安装 Tailscale</strong>
@@ -324,8 +299,8 @@
             </div>
           </section>
 
-          <!-- 二级页 6：更新和工具 -->
           <section class="settings-page update-section" data-group-page="more" hidden>
+            <h2 data-i18n="setUpdates"></h2>
             <label class="si sw-row" for="updateCheckEnabled">
               <span>
                 <strong data-i18n="updateCheck">检查新版本</strong>
@@ -349,6 +324,7 @@
               <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
             </button>
 
+            <h2 data-i18n="setData"></h2>
             <button class="si" id="refreshData" type="button">
               <span>
                 <strong data-i18n="refreshData">刷新数据</strong>
@@ -357,9 +333,10 @@
               <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
             </button>
 
+            <h2 data-i18n="setHelp"></h2>
             <button class="si" id="openRadar" type="button">
               <span>
-                <strong data-i18n="openRadar">打开 GPT 雷达</strong>
+                <strong data-i18n="setRadarSite">打开 GPT 雷达</strong>
                 <small data-i18n="openRadarHint">在浏览器打开 Codex Radar（第三方评测）</small>
               </span>
               <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
@@ -367,7 +344,7 @@
 
             <button class="si" id="showApp" type="button">
               <span>
-                <strong data-i18n="showApp">显示应用位置</strong>
+                <strong data-i18n="setFinder">显示应用位置</strong>
                 <small data-i18n="showAppHint">在访达中定位这个 App</small>
               </span>
               <svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4"/></svg>
@@ -382,7 +359,7 @@
             </button>
 
             <button class="si bad" id="quitApp" type="button">
-              <span data-i18n="quitApp">退出程序</span>
+              <span data-i18n="quitAppHint">退出程序</span>
             </button>
           </section>
         </div>
